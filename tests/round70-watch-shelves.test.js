@@ -75,6 +75,9 @@ describe("round 70 — the watch shelves, named and ordered", () => {
     // …then exactly three prints, sorted by the date YouTube added them
     expect(stacks).toContain("slice(0, 3)");
     expect(stacks).toContain("localeCompare");
+    // cache generation v2: pre-publishedAt caches are discarded, so the sort
+    // always has real add-dates to work with
+    expect(read("../src/utils/youtube.js")).toContain("omkar_yt_shelf_${playlistId}_v2");
     expect(css).toMatch(/\.stack-photo:nth-child\(1\) \{[^}]*z-index: 3;/);
     // the deck stays inside the card's own box — nothing drools out
     expect(css).toMatch(/\.stack-card \{[^}]*overflow: hidden;/);

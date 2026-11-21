@@ -141,7 +141,11 @@ export const playlistUrl = (playlistId) =>
 const SHELF_MAX = 50;
 
 function shelfCacheKey(playlistId) {
-  return `omkar_yt_shelf_${playlistId}_v1`;
+  // v2 (round 75): entries now carry publishedAt, the date YouTube added the
+  // video to the playlist. Caches written before that field existed hold no
+  // dates at all, so the newest-first sort would silently no-op on them —
+  // a new generation discards them on sight.
+  return `omkar_yt_shelf_${playlistId}_v2`;
 }
 
 function readShelfCache(playlistId) {
