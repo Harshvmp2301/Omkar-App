@@ -135,8 +135,9 @@ With `VITE_YOUTUBE_API_KEY` set (and `VITE_YOUTUBE_CHANNEL_ID` for the
 uploads feed), two live parts wake up:
 
 - the three **stack cards** read each program's playlist
-  (`playlistItems`, up to 50 videos, cached 6 h per program; the fan shows
-  the three newest adds, sorted by `publishedAt`);
+  (`playlistItems`, up to 50 videos, cached 1 h per program; one `videos`
+  call stamps each row with its true upload date and the fan shows the
+  three newest uploads, most recent on top);
 - the in-tab / push "new video" reminder compares the channel's newest
   upload against what this browser already announced.
 

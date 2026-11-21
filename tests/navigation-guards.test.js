@@ -125,7 +125,7 @@ describe("round 70 — the watch shelves replace the recordings grid", () => {
     expect(stacks).toContain("fetchPlaylistItems(p.playlistId)");
     expect(stacks).toContain("href={playlistUrl(p.playlistId)}");
     expect(stacks).toContain("slice(0, 3)");
-    expect(stacks).toContain("publishedAt");
+    expect(stacks).toContain("uploadDate");
     expect(stacks).not.toContain("watch-pill");
     expect(css).toMatch(/\.watch-stacks \{[^}]*gap: 26px;/);
     expect(css).toMatch(/@media \(min-width: 768px\) \{\s*\.watch-stacks \{ flex-wrap: nowrap; \}/);

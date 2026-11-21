@@ -58,13 +58,14 @@ export default function WatchStacks({ t, lang }) {
           const videos = shelves[p.playlistId];
           // newest ADDED to the playlist first — the top of the fan is the
           // freshest video, exactly as the owner asked.
-          // Newest ADDED to the playlist first — publishedAt is the date
-          // YouTube recorded the add. The top of the fan is therefore always
-          // the most recent addition, never merely the playlist's first row;
-          // entries without a date (impossible since cache v2) fall last.
+          // Newest UPLOADED first (round 76): uploadDate is the video's own
+          // publish date, stamped by the videos endpoint. A row's add-date
+          // only orders the fan when that extra call failed — so a re-added
+          // old video can never outrank last month's upload again.
           const newest = videos && videos.length
             ? [...videos].sort((a, b) =>
-                String(b.publishedAt || "").localeCompare(String(a.publishedAt || "")))
+                String(b.uploadDate || b.addedAt || "").localeCompare(
+                  String(a.uploadDate || a.addedAt || "")))
             : [];
           const fan = newest.slice(0, 3);
           return (

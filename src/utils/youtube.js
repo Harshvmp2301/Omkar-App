@@ -41,7 +41,7 @@ const CHANNEL = import.meta.env.VITE_YOUTUBE_CHANNEL_ID;
 /** The owner spec: show only the newest uploads, not the whole back catalogue. */
 const LATEST_COUNT = 3;
 
-const TTL_MS = 6 * 60 * 60 * 1000;
+const TTL_MS = 60 * 60 * 1000; // round 76: one hour, so "latest" never lags
 const CACHE_KEY = "omkar_yt_uploads_v1";
 
 export const youtubeEnabled = Boolean(
@@ -141,11 +141,10 @@ export const playlistUrl = (playlistId) =>
 const SHELF_MAX = 50;
 
 function shelfCacheKey(playlistId) {
-  // v2 (round 75): entries now carry publishedAt, the date YouTube added the
-  // video to the playlist. Caches written before that field existed hold no
-  // dates at all, so the newest-first sort would silently no-op on them —
-  // a new generation discards them on sight.
-  return `omkar_yt_shelf_${playlistId}_v2`;
+  // v3 (round 76): entries carry the video's true UPLOAD date, fetched from
+  // the videos endpoint. A playlist row's add-date can lie — an old video
+  // re-added yesterday outranks a fresh upload — so v2 caches are discarded.
+  return `omkar_yt_shelf_${playlistId}_v3`;
 }
 
 function readShelfCache(playlistId) {
@@ -198,12 +197,36 @@ export async function fetchPlaylistItems(playlistId) {
             (thumbs.medium && thumbs.medium.url) ||
             (thumbs.default && thumbs.default.url) ||
             "",
-          // when YouTube added this video to the playlist — the fan's order
-          publishedAt: sn.publishedAt || "",
+          // when YouTube added this row to the playlist — fallback order only
+          addedAt: sn.publishedAt || "",
         };
       })
       .filter(Boolean);
     if (!videos.length) return null;
+
+    // Round 76, the owner's ruling: the fan's top print is the most recently
+    // UPLOADED video, never a stale row date. One videos call stamps every
+    // row with its true upload date; if that call fails (quota, network) the
+    // add-dates still order the fan — the shelf degrades, never breaks.
+    const uploadDates = {};
+    try {
+      const ids = videos.map((v) => v.id).join(",");
+      const res2 = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos` +
+          `?part=snippet&maxResults=50&id=${encodeURIComponent(ids)}` +
+          `&key=${encodeURIComponent(KEY)}`,
+      );
+      if (res2.ok) {
+        const j2 = await res2.json();
+        for (const it of j2.items || []) {
+          uploadDates[it.id] = (it.snippet && it.snippet.publishedAt) || "";
+        }
+      }
+    } catch {
+      /* keep the add-dates */
+    }
+    for (const v of videos) v.uploadDate = uploadDates[v.id] || v.addedAt || "";
+
     writeShelfCache(playlistId, videos);
     return videos;
   } catch {
