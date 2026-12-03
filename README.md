@@ -4,18 +4,18 @@ Omkar Samithi is a bilingual (English/Kannada) community platform for the Oman K
 
 ## Features
 
-- ✨ **Scroll-driven logo animation (every tab)** — at `scrollY = 0` the single Omkar logo sits large and exactly centred over the full-screen hero while the title, tagline and diya row are anchored to the bottom of the screen (the original first-deployment composition); scrolling shrinks and glides the logo into its slot in the sticky navbar within the first 15% of the page's scroll, and scrolling back up glides it out again — on every tab. Clearance logic lifts the flight only when needed, so the logo never overlaps the hero copy or the content below it (one element, no duplicates)
+- ✨ **Scroll-driven logo animation (every tab)** — at `scrollY = 0` the single Omkar logo sits large and exactly centred over the full-screen hero while the title, tagline and diya row are anchored to the bottom of the screen (the original first-deployment composition); scrolling shrinks and glides the logo into its slot in the sticky navbar within the first 15% of the page's scroll, and scrolling back up glides it out again — on every tab. Clearance logic lifts the flight only when needed, so the logo never overlaps the hero copy or the content below it (one element, no duplicates). The mark itself ships as a crisp WebP ladder (220w/512w) re-encoded from the 512px emblem, so it stays sharp at every screen scaling
 - 📅 **Upcoming programs — a living list** with live countdowns, per-event reminders and a permanent one-click **Add to Calendar** (.ics) button — dimmed until the date is announced. The dashboard adds, renames, dates, times and deletes events (any number of them); the three standing programmes survive as the fallback when the database is empty. A stored date repeats every year on its own, so nothing needs updating in January, and a stored time of day prints beside the date on every card, in the homepage bar and inside the .ics file
 - 🪔 **Diya lamps that follow the year** — each lamp lights 30 days before its own program and, once lit, stays lit until New Year. The row fills up through the year (one lamp, then two, then all three) and goes dark again on 1 January — see `src/utils/diya.js`
 - 🗓️ **Festival calendar** — a wall-calendar month grid with every festival and program under its date and today highlighted in gold; click a chip to download the .ics. The festival dates are **worked out from the panchang for whatever year is on screen** (sun and moon, Lahiri ayanamsa, sunrise over Muscat — see `src/utils/panchang.js`), so they move with the moon year after year and nobody maintains a list
 - ✉️ **About & Contact** — one merged tab (last in the nav): mission pillars, support call-out, message form and the contact emails. Contact details appear nowhere else
 - 🔔 Browser notifications for event reminders
-- 🎥 **Watch the Programs** — three fanned stack-cards, one per standing program (Jnanamrutha, Naadamrutha, Anjaneya Pooje), overlapping like scattered prints; each card fans the three newest thumbnails of its playlist (newest added on top) and springs open with a staggered CSS spring on hover or keyboard focus. One click on a card goes straight to that program's YouTube playlist. Without the API key the cards still stand and still lead to their playlists, fans resting empty
+- 🎥 **Watch the Programs** — three stack-cards, one per standing program (Jnanamrutha, Naadamrutha, Anjaneya Pooje), in one horizontal row on desktop and a single column on phones; each card holds a fan of its playlist's three newest **uploads** inside its own frame (sorted by each video's true upload date, so a re-added old row can never outrank a fresh one) and the fan springs open with a staggered CSS spring on hover or keyboard focus. One click on a card goes straight to that program's YouTube playlist. Without the API key the cards still stand and still lead to their playlists, fans resting empty
 - 🖼️ **Photo gallery** — real photos pulled from the Samithi blog posts, with a keyboard-navigable lightbox
 - 🇬🇧🇮🇳 Bilingual support (English/Kannada), persisted between visits
 - 📱 Mobile-responsive, dark gold-accented design with accessibility support (focus states, reduced motion)
 - 📲 **PWA-ready** — web app manifest (installed as **Omkar Samithi**, on Android and as the iOS home-screen title) + service worker for offline fallback
-- 🔗 Instagram, Facebook Group, YouTube Channel and Feedback Form links live in the Pranaams footer on every page
+- 🔗 Instagram, Facebook Group, YouTube Channel, the Samithi's own blog (**Omkar Samithi Blog** → omkarsamithi.blogspot.com) and Feedback Form links live in the Pranaams footer on every page
 - #️⃣ Hash-based routing (`#/hub`, `#/events`, `#/gallery`, `#/about`) so views are deep-linkable (the retired `#/seva` link falls home)
 
 ## Tech
@@ -129,7 +129,7 @@ script. The live site reads the same names from Vercel → Project → Settings
 
 Blank values are always safe: the site falls back to the curated content.
 
-### The YouTube key — shelves and the new-video reminder
+### The YouTube key — the stack cards and the new-video reminder
 
 With `VITE_YOUTUBE_API_KEY` set (and `VITE_YOUTUBE_CHANNEL_ID` for the
 uploads feed), two live parts wake up:
@@ -151,10 +151,13 @@ fans and a quiet note, still linking to their playlists, and the reminder
 simply stays quiet; the page can never break. The key ships in the page (that is what `VITE_` means), so it is
 referrer-restricted in Google Cloud to the two production origins.
 
-There is deliberately **no blog anywhere in the UI** (round 70): the Omkar
-Sandesh blog, its festival notes and its footer link are retired from the
-site and the PWA. The blog survives in exactly one place — server-side, as
-the photograph source for the gallery sync below.
+There is deliberately **no Omkar Sandesh anywhere in the UI** (round 70):
+that blog, its festival notes and its footer link are retired from the site
+and the PWA, and the old brand name appears in no user-facing copy. What the
+footer does carry (round 73) is the Samithi's **own** blogspot —
+omkarsamithi.blogspot.com, labelled "Omkar Samithi Blog" / "ಓಂಕಾರ ಸಮಿತಿ
+ಬ್ಲಾಗ್" — a plain link, nothing more. Server-side, the blog feed survives in
+exactly one place: the photograph source for the gallery sync below.
 
 ### Optional: form endpoint
 
@@ -226,6 +229,9 @@ src/
 │   ├── events.js           # stored rows over the fallback list, ordering
 │   ├── route.js            # fragment → view (auth-callback safe)
 │   ├── supabase.js         # the only place the SDK is touched
+│   ├── youtube.js          # playlists, upload dates, shelf cache, dev key door
+│   ├── reminders.js        # per-event and new-video reminder bookkeeping
+│   ├── push-text.js        # bilingual push and notification copy
 │   └── panchang.js         # sun/moon astronomy for the festival calendar
 ├── admin/                  # code-split dashboard (#/admin)
 │   ├── AdminApp.jsx        # tabs: Messages · Events · Push
@@ -234,7 +240,8 @@ src/
     ├── Header.jsx          # logo, language toggle, notifications, nav tabs
     ├── Hero.jsx / Diya.jsx
     ├── NextProgram.jsx     # homepage feature card + its calendar button
-    ├── ContentHub.jsx      # videos, blog, festival notes
+    ├── ContentHub.jsx      # homepage: next program, what we do, watch, strip
+    ├── WatchStacks.jsx     # the three fanned playlist cards
     ├── EventsView.jsx      # program list + add-to-calendar + lightbox-free rows
     ├── FestivalCalendar.jsx # yellow month-grid festival calendar
     ├── GalleryView.jsx     # gallery grid + lightbox
@@ -253,7 +260,7 @@ vercel.json                 # Vercel build config (Vite → dist/)
 
 ## Content updates
 
-All text — videos, blog posts, festival names, gallery captions and every label in both languages — is edited in **`src/data/content.js`** under the `en` and `kn` blocks. **Events themselves live in the dashboard**, not in this file: what remains here is the curated fallback the public list shows when the database is empty (and the Kannada pairing a row falls back to when its Kannada name is left blank). Event dates use ISO format (`YYYY-MM-DD`) which powers countdowns and calendar downloads automatically.
+All text — program copy, festival names, gallery captions, the watch-section labels and every label in both languages — is edited in **`src/data/content.js`** under the `en` and `kn` blocks. The watch cards' videos are not text: they arrive live from each YouTube playlist. **Events themselves live in the dashboard**, not in this file: what remains here is the curated fallback the public list shows when the database is empty (and the Kannada pairing a row falls back to when its Kannada name is left blank). Event dates use ISO format (`YYYY-MM-DD`) which powers countdowns and calendar downloads automatically.
 
 Dates are not text, and none of them need a yearly edit:
 

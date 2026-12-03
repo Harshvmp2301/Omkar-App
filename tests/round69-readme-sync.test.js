@@ -41,3 +41,15 @@ describe("round 69 — README matches the app", () => {
     expect(readme).toContain("NotifyPanel.jsx");
   });
 });
+
+describe("round 77 — the README describes today's site", () => {
+  it("names the horizontal row, the upload-date fan and the Samithi blog link", () => {
+    expect(readme).toContain("one horizontal row on desktop");
+    expect(readme).toContain("newest **uploads**");
+    expect(readme).toContain("omkarsamithi.blogspot.com, labelled");
+    expect(readme).toContain("WatchStacks.jsx");
+    expect(readme).toContain("youtube.js");
+    expect(readme).not.toContain("overlapping like scattered prints");
+    expect(readme).not.toContain("videos, blog posts, festival names");
+  });
+});
