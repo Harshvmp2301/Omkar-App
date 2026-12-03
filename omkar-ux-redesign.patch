@@ -1,115 +1,604 @@
-From 32a9dd01e380a41459e7ed6516f0716d791ed5e7 Mon Sep 17 00:00:00 2001
+From a5c51154f5f3e1e3df44296441f8529c07dfe06b Mon Sep 17 00:00:00 2001
 From: Arena Agent <agent@arena.local>
-Date: Thu, 3 Dec 2026 16:50:29 +0000
-Subject: [PATCH] Round 77: the README describes the site and PWA as they stand
+Date: Thu, 3 Dec 2026 17:51:53 +0000
+Subject: [PATCH] Round 79: the CSP names its scripts by hash; contact lives in
+ content; events speak schema.org
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
+Audit phase 6 + the two queued micro-fixes:
+- vercel.json script-src drops 'unsafe-inline' for four sha256 hashes, one
+  per executable inline script in index.html (theme boot, GA guard, Kannada
+  font loader, new webfont media swap). Both GA loader halves untouched.
+- index.html: the font link's inline onload attribute (which a hash-based
+  CSP does not execute) becomes a hashed swap script; noscript fallback kept.
+- Contact.jsx hardcodes no address; contactEmailAlt joins both dictionaries.
+- events.js gains eventSchemaOrg(); EventsView renders ld+json Event markup
+  beside dated rows only — stored fields only, nothing invented.
+- deploy-vercel.yml summary takes the URL from the last https:// line
+  (Vercel CLI 68 appends hint lines after the URL).
+- navigation-guards + round38-guards normalise CRLF working copies, so a
+  Windows checkout with core.autocrlf tests content, not line endings.
+- tests/round79-csp-seo.test.jsx pins all of it (13 tests, incl. the
+  hash-drift guard: edit a script without updating the CSP and CI fails).
 ---
- README.md                         | 27 +++++++++++++++++----------
- tests/round69-readme-sync.test.js | 12 ++++++++++++
- 2 files changed, 29 insertions(+), 10 deletions(-)
+ .github/workflows/deploy-vercel.yml |  10 +-
+ index.html                          |  18 ++-
+ src/components/Contact.jsx          |  10 +-
+ src/components/EventsView.jsx       |  19 ++-
+ src/data/content.js                 |   2 +
+ src/utils/events.js                 |  35 +++++
+ tests/navigation-guards.test.js     |  28 ++--
+ tests/round38-guards.test.js        |   4 +-
+ tests/round43-perf.test.js          |   8 +-
+ tests/round79-csp-seo.test.jsx      | 209 ++++++++++++++++++++++++++++
+ vercel.json                         |   2 +-
+ 11 files changed, 324 insertions(+), 21 deletions(-)
+ create mode 100644 tests/round79-csp-seo.test.jsx
 
-diff --git a/README.md b/README.md
-index 64b7f0a..88df484 100644
---- a/README.md
-+++ b/README.md
-@@ -4,18 +4,18 @@ Omkar Samithi is a bilingual (English/Kannada) community platform for the Oman K
+diff --git a/.github/workflows/deploy-vercel.yml b/.github/workflows/deploy-vercel.yml
+index 1501ad0..1a67c57 100644
+--- a/.github/workflows/deploy-vercel.yml
++++ b/.github/workflows/deploy-vercel.yml
+@@ -229,7 +229,15 @@ jobs:
+           fi
+           echo "Deploy output (tail):"
+           printf '%s\n' "$out" | tail -n 6
+-          URL=$(printf '%s\n' "$out" | tail -n 1)
++          # Round 79 (queued fix from the first gated deploy): Vercel CLI 68
++          # appends hint lines ("Create a new deployment… vercel redeploy …")
++          # after the URLs, so the last line is no longer the deployment URL.
++          # Take the last standalone https:// line of the output instead, and
++          # fall back to the first *.vercel.app URL anywhere in it.
++          URL=$(printf '%s\n' "$out" | grep -E '^https://' | tail -n 1)
++          if [ -z "$URL" ]; then
++            URL=$(printf '%s\n' "$out" | grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app[^[:space:]]*' | head -n 1)
++          fi
+           echo "url=$URL" >> "$GITHUB_OUTPUT"
+           echo "Deployed: $URL"
  
- ## Features
+diff --git a/index.html b/index.html
+index 06efbe8..721d732 100644
+--- a/index.html
++++ b/index.html
+@@ -123,11 +123,27 @@
+     <link rel="preconnect" href="https://fonts.googleapis.com" />
+     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+     <link
++      id="webfonts"
+       rel="stylesheet"
+       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Karla:wght@400;500;700&display=swap"
+       media="print"
+-      onload="this.media='all'"
+     />
++    <script>
++      /* Round 79 (audit phase 6): the link above swaps its own media from
++         print to all HERE instead of an inline onload attribute — the hashed
++         script-src in vercel.json no longer carries 'unsafe-inline', and a
++         hash-based CSP does not execute inline event-handler attributes.
++         The swap still waits for the sheet to finish loading, so the font
++         fetch never blocks first paint (the round-43 guarantee), and the
++         <noscript> block above stays the no-JS fallback. */
++      (function () {
++        var l = document.getElementById("webfonts");
++        if (!l) return;
++        var on = function () { l.media = "all"; };
++        if (l.sheet) on();
++        else l.addEventListener("load", on, { once: true });
++      })();
++    </script>
  
--- ✨ **Scroll-driven logo animation (every tab)** — at `scrollY = 0` the single Omkar logo sits large and exactly centred over the full-screen hero while the title, tagline and diya row are anchored to the bottom of the screen (the original first-deployment composition); scrolling shrinks and glides the logo into its slot in the sticky navbar within the first 15% of the page's scroll, and scrolling back up glides it out again — on every tab. Clearance logic lifts the flight only when needed, so the logo never overlaps the hero copy or the content below it (one element, no duplicates)
-+- ✨ **Scroll-driven logo animation (every tab)** — at `scrollY = 0` the single Omkar logo sits large and exactly centred over the full-screen hero while the title, tagline and diya row are anchored to the bottom of the screen (the original first-deployment composition); scrolling shrinks and glides the logo into its slot in the sticky navbar within the first 15% of the page's scroll, and scrolling back up glides it out again — on every tab. Clearance logic lifts the flight only when needed, so the logo never overlaps the hero copy or the content below it (one element, no duplicates). The mark itself ships as a crisp WebP ladder (220w/512w) re-encoded from the 512px emblem, so it stays sharp at every screen scaling
- - 📅 **Upcoming programs — a living list** with live countdowns, per-event reminders and a permanent one-click **Add to Calendar** (.ics) button — dimmed until the date is announced. The dashboard adds, renames, dates, times and deletes events (any number of them); the three standing programmes survive as the fallback when the database is empty. A stored date repeats every year on its own, so nothing needs updating in January, and a stored time of day prints beside the date on every card, in the homepage bar and inside the .ics file
- - 🪔 **Diya lamps that follow the year** — each lamp lights 30 days before its own program and, once lit, stays lit until New Year. The row fills up through the year (one lamp, then two, then all three) and goes dark again on 1 January — see `src/utils/diya.js`
- - 🗓️ **Festival calendar** — a wall-calendar month grid with every festival and program under its date and today highlighted in gold; click a chip to download the .ics. The festival dates are **worked out from the panchang for whatever year is on screen** (sun and moon, Lahiri ayanamsa, sunrise over Muscat — see `src/utils/panchang.js`), so they move with the moon year after year and nobody maintains a list
- - ✉️ **About & Contact** — one merged tab (last in the nav): mission pillars, support call-out, message form and the contact emails. Contact details appear nowhere else
- - 🔔 Browser notifications for event reminders
--- 🎥 **Watch the Programs** — three fanned stack-cards, one per standing program (Jnanamrutha, Naadamrutha, Anjaneya Pooje), overlapping like scattered prints; each card fans the three newest thumbnails of its playlist (newest added on top) and springs open with a staggered CSS spring on hover or keyboard focus. One click on a card goes straight to that program's YouTube playlist. Without the API key the cards still stand and still lead to their playlists, fans resting empty
-+- 🎥 **Watch the Programs** — three stack-cards, one per standing program (Jnanamrutha, Naadamrutha, Anjaneya Pooje), in one horizontal row on desktop and a single column on phones; each card holds a fan of its playlist's three newest **uploads** inside its own frame (sorted by each video's true upload date, so a re-added old row can never outrank a fresh one) and the fan springs open with a staggered CSS spring on hover or keyboard focus. One click on a card goes straight to that program's YouTube playlist. Without the API key the cards still stand and still lead to their playlists, fans resting empty
- - 🖼️ **Photo gallery** — real photos pulled from the Samithi blog posts, with a keyboard-navigable lightbox
- - 🇬🇧🇮🇳 Bilingual support (English/Kannada), persisted between visits
- - 📱 Mobile-responsive, dark gold-accented design with accessibility support (focus states, reduced motion)
- - 📲 **PWA-ready** — web app manifest (installed as **Omkar Samithi**, on Android and as the iOS home-screen title) + service worker for offline fallback
--- 🔗 Instagram, Facebook Group, YouTube Channel and Feedback Form links live in the Pranaams footer on every page
-+- 🔗 Instagram, Facebook Group, YouTube Channel, the Samithi's own blog (**Omkar Samithi Blog** → omkarsamithi.blogspot.com) and Feedback Form links live in the Pranaams footer on every page
- - #️⃣ Hash-based routing (`#/hub`, `#/events`, `#/gallery`, `#/about`) so views are deep-linkable (the retired `#/seva` link falls home)
+     <!-- The mark is the largest element on the first screen and it is rendered
+          by the bundle, so without this hint the browser cannot start fetching
+diff --git a/src/components/Contact.jsx b/src/components/Contact.jsx
+index 43dcdba..169911b 100644
+--- a/src/components/Contact.jsx
++++ b/src/components/Contact.jsx
+@@ -3,6 +3,8 @@ import { Mail } from "lucide-react";
+ /**
+  * Contact details (emails). Shown ONLY inside the merged About tab —
+  * the social/feedback links moved into the Pranaams footer.
++ * Round 79: both addresses come from the central content config
++ * (src/data/content.js) — this file hardcodes no contact details.
+  */
+ export default function Contact({ t }) {
+   return (
+@@ -18,9 +20,11 @@ export default function Contact({ t }) {
+             <span className="value">
+               <a href={`mailto:${t.contactEmail}`}>{t.contactEmail}</a>
+             </span>
+-            <span className="value">
+-              <a href="mailto:omkarsamithi@gmail.com">omkarsamithi@gmail.com</a>
+-            </span>
++            {t.contactEmailAlt && (
++              <span className="value">
++                <a href={`mailto:${t.contactEmailAlt}`}>{t.contactEmailAlt}</a>
++              </span>
++            )}
+           </div>
+         </div>
+       </div>
+diff --git a/src/components/EventsView.jsx b/src/components/EventsView.jsx
+index eb06fbf..fe1d2d5 100644
+--- a/src/components/EventsView.jsx
++++ b/src/components/EventsView.jsx
+@@ -1,4 +1,6 @@
++import { Fragment } from "react";
+ import { User, MapPin, Bell, BellRing, CalendarPlus, Clock } from "lucide-react";
++import { eventSchemaOrg } from "../utils/events.js";
+ import { dateParts, countdownLabel, formatFullDate, downloadIcs } from "../utils/calendar.js";
+ import FestivalCalendar from "./FestivalCalendar.jsx";
  
- ## Tech
-@@ -129,7 +129,7 @@ script. The live site reads the same names from Vercel → Project → Settings
+@@ -47,8 +49,20 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
+           const parts = e.date ? dateParts(e.date, lang) : { day: e.day, mon: e.mon };
+           const countdown = countdownLabel(e.date, t);
+           const past = Boolean(e.date) && e.date < today;
++          // Round 79: accurate schema.org Event markup rides beside each row
++          // that carries a stored date — and only those (eventSchemaOrg
++          // returns null for a TBA row, which must never get an invented
++          // date in the document head either).
++          const ld = eventSchemaOrg(e, lang);
+           return (
+-            <div key={e.id} className="event-row">
++            <Fragment key={e.id}>
++              {ld && (
++                <script
++                  type="application/ld+json"
++                  dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
++                />
++              )}
++              <div className="event-row">
+               <div className="event-date">
+                 <span className="event-day display">{parts.day}</span>
+                 <span className="event-mon">{parts.mon}</span>
+@@ -109,7 +123,8 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
+                 </button>
+               </div>
+               )}
+-            </div>
++              </div>
++            </Fragment>
+           );
+         })}
+       </div>
+diff --git a/src/data/content.js b/src/data/content.js
+index f3793fe..325f29b 100644
+--- a/src/data/content.js
++++ b/src/data/content.js
+@@ -45,6 +45,7 @@ export const translations = {
+     themeToDark: "Switch to dark mode",
+     closeMenu: "Close menu",
+     contactEmail: "info@omkarsamithi.com",
++    contactEmailAlt: "omkarsamithi@gmail.com",
+     notificationsDisabled: "Notifications Disabled",
+     permissionDenied: "Please allow notifications in your browser settings",
+     contactUs: "Contact Us",
+@@ -258,6 +259,7 @@ export const translations = {
+     themeToDark: "ಡಾರ್ಕ್ ಮೋಡ್‌ಗೆ ಬದಲಿಸಿ",
+     closeMenu: "ಮೆನು ಮುಚ್ಚಿರಿ",
+     contactEmail: "info@omkarsamithi.com",
++    contactEmailAlt: "omkarsamithi@gmail.com",
+     notificationsDisabled: "ಅಧಿಸೂಚನೆಗಳು ಆಫ್ ಆಗಿವೆ",
+     permissionDenied: "ದಯವಿಟ್ಟು ಬ್ರೌಸರ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅಧಿಸೂಚನೆಗಳಿಗೆ ಅನುಮತಿ ನೀಡಿ",
+     contactUs: "ಸಂಪರ್ಕಿಸಿ",
+diff --git a/src/utils/events.js b/src/utils/events.js
+index 3fd2793..f672204 100644
+--- a/src/utils/events.js
++++ b/src/utils/events.js
+@@ -306,3 +306,38 @@ export function sortedByDate(events = []) {
+     })
+     .map(({ event }) => event);
+ }
++
++/**
++ * Round 79 (audit phase 6): the accurate schema.org Event markup for one
++ * programme row.
++ *
++ * Built ONLY from what the row actually carries — its stored title, its
++ * stored date and its venue — plus the two facts the site states everywhere
++ * already: the programmes happen in person at the temple, and who organises
++ * them. A row without a date returns null: TBA means the date is not
++ * published, and the markup must never invent one (the same ruling the list,
++ * the bells and the .ics files follow since round 30). The row's `time` is
++ * free-form admin text ("6:30 PM"), never an ISO clock, so `startDate` stays
++ * the stored date-only value — honest and valid schema.org. Nothing else is
++ * claimed: no offers, no tickets, no end date, no attendance URL.
++ */
++export function eventSchemaOrg(e, lang = "en") {
++  if (!e || !e.date || !e.title) return null;
++  return {
++    "@context": "https://schema.org",
++    "@type": "Event",
++    name: e.title,
++    startDate: e.date,
++    eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
++    location: {
++      "@type": "Place",
++      name: e.venue || DEFAULT_VENUE[lang === "kn" ? "kn" : "en"],
++    },
++    organizer: {
++      "@type": "Organization",
++      name: "Omkar Samithi",
++      url: "https://omkarsamithi.com/",
++    },
++    inLanguage: lang === "kn" ? "kn" : "en",
++  };
++}
+diff --git a/tests/navigation-guards.test.js b/tests/navigation-guards.test.js
+index 93bc18b..d2af7b4 100644
+--- a/tests/navigation-guards.test.js
++++ b/tests/navigation-guards.test.js
+@@ -1,4 +1,10 @@
+ import { readFileSync } from "node:fs";
++
++/* Round 79: a Windows checkout with core.autocrlf puts CRLF into the working
++   copy while the committed blobs stay LF — multiline regexes written with \n
++   must not fail on that checkout convention (they did, on the owner's machine,
++   for exactly two pins). Every styles.css read in this file normalises the
++   line endings once, so the tests read CONTENT, never the platform. */
+ import { describe, expect, it } from "vitest";
  
- Blank values are always safe: the site falls back to the curated content.
+ /**
+@@ -90,7 +96,7 @@ describe("every view has one h1", () => {
+ });
  
--### The YouTube key — shelves and the new-video reminder
-+### The YouTube key — the stack cards and the new-video reminder
+ describe("the mobile menu behaves like a menu", () => {
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
  
- With `VITE_YOUTUBE_API_KEY` set (and `VITE_YOUTUBE_CHANNEL_ID` for the
- uploads feed), two live parts wake up:
-@@ -151,10 +151,13 @@ fans and a quiet note, still linking to their playlists, and the reminder
- simply stays quiet; the page can never break. The key ships in the page (that is what `VITE_` means), so it is
- referrer-restricted in Google Cloud to the two production origins.
+   it("stops the page scrolling behind the open drawer", () => {
+     // Round 51: the lock moved from a :has() selector (Safari restyles the
+@@ -110,7 +116,7 @@ describe("round 70 — the watch shelves replace the recordings grid", () => {
+   const hub = component("ContentHub.jsx");
+   const stacks = component("WatchStacks.jsx");
+   const yt = readFileSync(new URL("../src/utils/youtube.js", import.meta.url), "utf8");
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
  
--There is deliberately **no blog anywhere in the UI** (round 70): the Omkar
--Sandesh blog, its festival notes and its footer link are retired from the
--site and the PWA. The blog survives in exactly one place — server-side, as
--the photograph source for the gallery sync below.
-+There is deliberately **no Omkar Sandesh anywhere in the UI** (round 70):
-+that blog, its festival notes and its footer link are retired from the site
-+and the PWA, and the old brand name appears in no user-facing copy. What the
-+footer does carry (round 73) is the Samithi's **own** blogspot —
-+omkarsamithi.blogspot.com, labelled "Omkar Samithi Blog" / "ಓಂಕಾರ ಸಮಿತಿ
-+ಬ್ಲಾಗ್" — a plain link, nothing more. Server-side, the blog feed survives in
-+exactly one place: the photograph source for the gallery sync below.
+   it("leads with the fanned stack cards, above the photographs", () => {
+@@ -152,7 +158,7 @@ describe("round 70 — the watch shelves replace the recordings grid", () => {
+ });
  
- ### Optional: form endpoint
+ describe("the voices are visible, readable tiles", () => {
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
+   const block = css.slice(css.indexOf(".voices-name {"), css.indexOf(".voices-note"));
  
-@@ -226,6 +229,9 @@ src/
- │   ├── events.js           # stored rows over the fallback list, ordering
- │   ├── route.js            # fragment → view (auth-callback safe)
- │   ├── supabase.js         # the only place the SDK is touched
-+│   ├── youtube.js          # playlists, upload dates, shelf cache, dev key door
-+│   ├── reminders.js        # per-event and new-video reminder bookkeeping
-+│   ├── push-text.js        # bilingual push and notification copy
- │   └── panchang.js         # sun/moon astronomy for the festival calendar
- ├── admin/                  # code-split dashboard (#/admin)
- │   ├── AdminApp.jsx        # tabs: Messages · Events · Push
-@@ -234,7 +240,8 @@ src/
-     ├── Header.jsx          # logo, language toggle, notifications, nav tabs
-     ├── Hero.jsx / Diya.jsx
-     ├── NextProgram.jsx     # homepage feature card + its calendar button
--    ├── ContentHub.jsx      # videos, blog, festival notes
-+    ├── ContentHub.jsx      # homepage: next program, what we do, watch, strip
-+    ├── WatchStacks.jsx     # the three fanned playlist cards
-     ├── EventsView.jsx      # program list + add-to-calendar + lightbox-free rows
-     ├── FestivalCalendar.jsx # yellow month-grid festival calendar
-     ├── GalleryView.jsx     # gallery grid + lightbox
-@@ -253,7 +260,7 @@ vercel.json                 # Vercel build config (Vite → dist/)
+@@ -183,7 +189,7 @@ describe("the voices are visible, readable tiles", () => {
+ });
  
- ## Content updates
+ describe("the header can never be overprinted by the wordmark", () => {
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
  
--All text — videos, blog posts, festival names, gallery captions and every label in both languages — is edited in **`src/data/content.js`** under the `en` and `kn` blocks. **Events themselves live in the dashboard**, not in this file: what remains here is the curated fallback the public list shows when the database is empty (and the Kannada pairing a row falls back to when its Kannada name is left blank). Event dates use ISO format (`YYYY-MM-DD`) which powers countdowns and calendar downloads automatically.
-+All text — program copy, festival names, gallery captions, the watch-section labels and every label in both languages — is edited in **`src/data/content.js`** under the `en` and `kn` blocks. The watch cards' videos are not text: they arrive live from each YouTube playlist. **Events themselves live in the dashboard**, not in this file: what remains here is the curated fallback the public list shows when the database is empty (and the Kannada pairing a row falls back to when its Kannada name is left blank). Event dates use ISO format (`YYYY-MM-DD`) which powers countdowns and calendar downloads automatically.
+   it("lets the wordmark shrink and ellipsise instead of sliding under the icons", () => {
+@@ -216,7 +222,7 @@ describe("the festival calendar fits a phone", () => {
+   // 65/23/88px inside a 348px wrapper on a 390px phone), and the calendar's
+   // overflow: hidden sliced the Saturday column clean off. With a zero track
+   // minimum the seven columns are equal and the chips' own ellipsis truncates.
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
+   const grid = css.slice(css.indexOf(".cal-grid {"), css.indexOf("}", css.indexOf(".cal-grid {")));
+   const cell = css.slice(css.indexOf(".cal-cell {"), css.indexOf("}", css.indexOf(".cal-cell {")));
+@@ -249,7 +255,7 @@ describe("Kannada display type uses the loaded Kannada webfont", () => {
+   // fall through to whatever serif the DEVICE has — a different face from the
+   // body, and empty boxes on a phone with no Kannada system font. Cinzel has no
+   // Kannada glyphs, so Kannada now takes Noto Sans Kannada; Latin keeps Cinzel.
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+   it("lists the webfont between Cinzel and the generic serif", () => {
+     expect(css).toMatch(/--font-display: 'Cinzel', 'Noto Sans Kannada', serif;/);
+   });
+@@ -286,7 +292,7 @@ describe("short phones get the CTA row onto the first screen", () => {
+   // taller than the viewport. The mark's size and centre are untouchable, so
+   // the recoverable height is spacing — margins and padding only, phones only,
+   // short viewports only.
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
+   const at = css.indexOf("@media (max-width: 700px) and (max-height: 790px)");
+   const rule = at === -1 ? "" : css.slice(at, css.indexOf("}", css.indexOf(".hero-ctas", at)) + 1);
+@@ -316,7 +322,7 @@ describe("the header wordmark keeps the whole name on phones", () => {
+   // and two 0.8rem lines are ~30px, so the header keeps ONE row and its height
+   // (measured 65px at every width, both languages). Below 360px even two lines
+   // cannot fit, so there the wordmark yields to the logo and the menu label.
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
+   const header = readFileSync(new URL("../src/components/Header.jsx", import.meta.url), "utf8");
+   const band = (px) => {
+@@ -364,7 +370,7 @@ describe("the header wordmark keeps the whole name on phones", () => {
+ });
  
- Dates are not text, and none of them need a yearly edit:
+ describe("Kannada is legible in the small labels", () => {
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+     .replace(/\/\*[\s\S]*?\*\//g, "");
  
-diff --git a/tests/round69-readme-sync.test.js b/tests/round69-readme-sync.test.js
-index ecee6ac..1ac051f 100644
---- a/tests/round69-readme-sync.test.js
-+++ b/tests/round69-readme-sync.test.js
-@@ -41,3 +41,15 @@ describe("round 69 — README matches the app", () => {
-     expect(readme).toContain("NotifyPanel.jsx");
+   it("raises and de-tracks the footer headings when the document is Kannada", () => {
+@@ -573,13 +579,13 @@ describe("reduced motion switches the flight off entirely", () => {
+   });
+ 
+   it("keeps the CSS switch for everything CSS animates", () => {
+-    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
    });
  });
+ 
+ describe("very short phones trade the duplicated eyebrow for the fold", () => {
+-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+   const hero = readFileSync(new URL("../src/components/Hero.jsx", import.meta.url), "utf8");
+   const bandStart = css.indexOf("@media (max-width: 700px) and (max-height: 46.5em)");
+   const band = bandStart === -1 ? "" : css.slice(bandStart, css.indexOf("\n}", bandStart));
+diff --git a/tests/round38-guards.test.js b/tests/round38-guards.test.js
+index 4d7efd0..95ef8e2 100644
+--- a/tests/round38-guards.test.js
++++ b/tests/round38-guards.test.js
+@@ -15,7 +15,9 @@ import { describe, expect, it } from "vitest";
+  */
+ 
+ const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+-const sw = read("../public/sw.js");
++// Round 79: normalise CRLF working copies (core.autocrlf on Windows) — the
++// multiline regexes below pin content, not the checkout's line endings.
++const sw = read("../public/sw.js").replace(/\r\n/g, "\n");
+ 
+ describe("round 38: the push handler cannot die quietly", () => {
+   it("guards the payload fallback inside its own try", () => {
+diff --git a/tests/round43-perf.test.js b/tests/round43-perf.test.js
+index 09144a0..6a4dc66 100644
+--- a/tests/round43-perf.test.js
++++ b/tests/round43-perf.test.js
+@@ -30,7 +30,13 @@ describe("round 43 — the performance audit, fixed at the source", () => {
+ 
+   it("stops the fonts stylesheet from blocking first paint", () => {
+     expect(html).toContain('media="print"');
+-    expect(html).toContain(`onload="this.media='all'"`);
++    // Round 79: the swap moved from an inline onload attribute (a hashed
++    // script-src does not execute attributes) into a hashed inline script
++    // right after the link. Same guarantee: the sheet applies only once it
++    // has loaded, so the fetch never blocks the paint.
++    expect(html).not.toContain(`onload="this.media='all'"`);
++    expect(html).toContain('id="webfonts"');
++    expect(html).toContain('document.getElementById("webfonts")');
+     expect(html).toContain("<noscript>");
+   });
+ 
+diff --git a/tests/round79-csp-seo.test.jsx b/tests/round79-csp-seo.test.jsx
+new file mode 100644
+index 0000000..5339053
+--- /dev/null
++++ b/tests/round79-csp-seo.test.jsx
+@@ -0,0 +1,209 @@
++import { describe, expect, it, beforeAll } from "vitest";
++import { readFileSync } from "node:fs";
++import { createHash } from "node:crypto";
++import { renderToStaticMarkup } from "react-dom/server";
++import { translations } from "../src/data/content.js";
++import { eventSchemaOrg } from "../src/utils/events.js";
++import Contact from "../src/components/Contact.jsx";
++import EventsView from "../src/components/EventsView.jsx";
 +
-+describe("round 77 — the README describes today's site", () => {
-+  it("names the horizontal row, the upload-date fan and the Samithi blog link", () => {
-+    expect(readme).toContain("one horizontal row on desktop");
-+    expect(readme).toContain("newest **uploads**");
-+    expect(readme).toContain("omkarsamithi.blogspot.com, labelled");
-+    expect(readme).toContain("WatchStacks.jsx");
-+    expect(readme).toContain("youtube.js");
-+    expect(readme).not.toContain("overlapping like scattered prints");
-+    expect(readme).not.toContain("videos, blog posts, festival names");
++/* Round 79 (audit phase 6) — three promises, pinned:
++   1. script-src carries HASHES, not 'unsafe-inline': every executable
++      inline script in index.html is named by its own sha256 in vercel.json,
++      and no inline event-handler attribute survives (a hash-based CSP does
++      not execute those). The theme boot and BOTH GA loader halves stay
++      alive — hashed, not removed. The hash list doubles as a drift guard:
++      edit any inline script without updating vercel.json and this suite
++      fails, so the two files can never silently diverge and black-screen
++      the production site.
++   2. Contact details live in the central content config: the component
++      renders both addresses from the dictionary and hardcodes neither.
++   3. Event structured data is accurate: built only from stored fields; a
++      TBA row is never given an invented date; free-form time text and
++      guest names are never dressed as schema fields; no offers, no
++      tickets, no end date — nothing the site does not actually state. */
++
++const root = new URL("..", import.meta.url);
++const read = (p) => readFileSync(new URL(p, root), "utf8").replace(/\r\n/g, "\n");
++
++const html = read("index.html");
++const vercel = JSON.parse(read("vercel.json"));
++const contactSrc = read("src/components/Contact.jsx");
++
++const csp = vercel.headers
++  .find((h) => h.source === "/(.*)")
++  .headers.find((h) => h.key === "Content-Security-Policy").value;
++const scriptSrc = csp.match(/script-src [^;]+/)[0];
++
++const hashOf = (s) =>
++  "'sha256-" + createHash("sha256").update(s, "utf8").digest("base64") + "'";
++
++// Executable inline scripts are the BARE <script> elements. The ld+json
++// block (type="application/ld+json") is a data block and the bundle
++// (type="module" src=…) is an external file — neither is hashed by CSP.
++const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
++
++// The view renders the festival calendar too; the same document/window
++// stubs the round-61 harness uses keep server rendering side-effect free.
++beforeAll(() => {
++  globalThis.document = {
++    documentElement: {
++      lang: "en",
++      getAttribute: () => "dark",
++      setAttribute() {},
++      style: { setProperty() {} },
++    },
++    querySelector: () => null,
++    querySelectorAll: () => [],
++    addEventListener() {},
++    removeEventListener() {},
++  };
++  globalThis.window = {
++    location: { hash: "", href: "http://localhost/" },
++    localStorage: { getItem: () => null, setItem() {} },
++    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
++    addEventListener() {},
++    removeEventListener() {},
++    scrollTo() {},
++    scrollY: 0,
++  };
++});
++
++describe("round 79 — the CSP names its inline scripts by hash", () => {
++  it("drops 'unsafe-inline' from script-src", () => {
++    expect(scriptSrc).not.toContain("unsafe-inline");
++  });
++
++  it("finds exactly the four inline scripts the page runs", () => {
++    // theme boot · GA hostname guard · Kannada font loader · webfont media swap
++    expect(inlineScripts.length).toBe(4);
++  });
++
++  it("carries one hash per inline script — and only those hashes", () => {
++    const hashes = scriptSrc.match(/'sha256-[A-Za-z0-9+/=]+'/g) || [];
++    expect(hashes.length).toBe(inlineScripts.length);
++    for (const s of inlineScripts) expect(scriptSrc).toContain(hashOf(s));
++  });
++
++  it("keeps both GA loader halves and the theme boot alive inside the hashes", () => {
++    expect(html).toContain("https://www.googletagmanager.com/gtag/js?id=G-NKV9DZ5W9B");
++    expect(html).toContain('window.gtag("config", "G-NKV9DZ5W9B")');
++    expect(html).toContain('localStorage.getItem("omkar_theme")');
++  });
++
++  it("leaves no inline event handler anywhere in the document", () => {
++    expect(html).not.toMatch(/\son[a-z]+="/i);
++  });
++
++  it("swaps the webfont media from a hashed script, keeping the paint unblocked", () => {
++    expect(html).toContain('id="webfonts"');
++    expect(html).toContain('media="print"');
++    expect(html).toContain('l.media = "all"');
++    expect(html).toContain("<noscript>");
 +  });
 +});
++
++describe("round 79 — contact details live in the content config", () => {
++  it("hardcodes no address in the component", () => {
++    expect(contactSrc).not.toContain("omkarsamithi@gmail.com");
++    expect(contactSrc).not.toContain("info@omkarsamithi.com");
++    expect(contactSrc).toContain("t.contactEmailAlt");
++  });
++
++  it("carries the second address in both languages of the dictionary", () => {
++    expect(translations.en.contactEmailAlt).toBe("omkarsamithi@gmail.com");
++    expect(translations.kn.contactEmailAlt).toBe("omkarsamithi@gmail.com");
++    expect(translations.en.contactEmail).toBe("info@omkarsamithi.com");
++  });
++
++  it("renders both mailtos from the dictionary alone", () => {
++    const markup = renderToStaticMarkup(<Contact t={translations.en} />);
++    expect(markup).toContain("mailto:info@omkarsamithi.com");
++    expect(markup).toContain("mailto:omkarsamithi@gmail.com");
++  });
++});
++
++describe("round 79 — event structured data invents nothing", () => {
++  it("returns null for a row without a stored date or title", () => {
++    expect(eventSchemaOrg({ id: "x", title: "TBA Program", date: "", venue: "V" })).toBeNull();
++    expect(eventSchemaOrg({ id: "y", title: "", date: "2026-12-18", venue: "V" })).toBeNull();
++    expect(eventSchemaOrg(null)).toBeNull();
++  });
++
++  it("builds the markup from exactly the stored fields", () => {
++    const ld = eventSchemaOrg(
++      {
++        id: "e1",
++        title: "Omkar Naadamrutha",
++        date: "2026-10-02",
++        venue: "Sri Krishna Temple, Darsait, Muscat",
++        time: "6:30 PM",
++        guest: "Some Guruji",
++      },
++      "en"
++    );
++    expect(ld["@type"]).toBe("Event");
++    expect(ld.name).toBe("Omkar Naadamrutha");
++    expect(ld.startDate).toBe("2026-10-02");
++    expect(ld.location).toEqual({
++      "@type": "Place",
++      name: "Sri Krishna Temple, Darsait, Muscat",
++    });
++    // the free-form admin time and the guest line are NOT schema claims
++    const json = JSON.stringify(ld);
++    expect(json).not.toContain("6:30");
++    expect(json).not.toContain("Some Guruji");
++    expect(json).not.toContain("offers");
++    expect(json).not.toContain("endDate");
++  });
++
++  it("speaks the row's language and falls back to the temple venue", () => {
++    const kn = eventSchemaOrg({ id: "e2", title: "ಓಂಕಾರ ನಾದಾಮೃತ", date: "2026-10-02" }, "kn");
++    expect(kn.inLanguage).toBe("kn");
++    expect(kn.location.name).toBe("ಶ್ರೀ ಕೃಷ್ಣ ದೇವಸ್ಥಾನ, ದಾರ್ಸೈಟ್, ಮಸ್ಕತ್");
++  });
++
++  it("marks up the dated rows beside the list — and only those", () => {
++    const events = [
++      {
++        id: "a",
++        date: "2026-12-18",
++        day: "18",
++        mon: "DEC",
++        title: "Sri Anjaneya Pooje",
++        guest: "",
++        venue: "Sri Krishna Temple, Darsait, Muscat",
++        time: "",
++      },
++      {
++        id: "b",
++        date: "",
++        day: "–",
++        mon: "TBA",
++        title: "Omkar Jnanamrutha",
++        guest: "",
++        venue: "Sri Krishna Temple, Darsait, Muscat",
++        time: "",
++      },
++    ];
++    const markup = renderToStaticMarkup(
++      <EventsView
++        t={translations.en}
++        lang="en"
++        events={events}
++        notify={{}}
++        onToggleNotify={() => {}}
++        flash={() => {}}
++      />
++    );
++    const blocks = [
++      ...markup.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
++    ];
++    expect(blocks.length).toBe(1);
++    const ld = JSON.parse(blocks[0][1]);
++    expect(ld.name).toBe("Sri Anjaneya Pooje");
++    expect(ld.startDate).toBe("2026-12-18");
++    // the TBA row is still LISTED for visitors — it simply carries no markup
++    expect(markup).toContain("Omkar Jnanamrutha");
++  });
++});
+diff --git a/vercel.json b/vercel.json
+index c65e191..c4bbc67 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -52,7 +52,7 @@
+       "headers": [
+         {
+           "key": "Content-Security-Policy",
+-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://lh3.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
++          "value": "default-src 'self'; script-src 'self' 'sha256-LT0r/4sHNfIIRkKe+IbVA1501hzuXy37xpdu92VjWj4=' 'sha256-SoANY8gQZWuPndsp4FYGoas1YTmktPEdWMRyTkJYEWM=' 'sha256-K4hzIAfOvps1UsrNVgLfAdXqVdPprXgOExR14ycDGVo=' 'sha256-h42nYIe19PjRhMtAPRJC6kZ+u+SsVnGuHnDX3tNSaM4=' https://www.googletagmanager.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://lh3.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+         },
+         {
+           "key": "Strict-Transport-Security",
 -- 
 2.39.5
 
