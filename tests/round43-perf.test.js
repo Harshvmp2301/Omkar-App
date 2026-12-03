@@ -30,7 +30,13 @@ describe("round 43 — the performance audit, fixed at the source", () => {
 
   it("stops the fonts stylesheet from blocking first paint", () => {
     expect(html).toContain('media="print"');
-    expect(html).toContain(`onload="this.media='all'"`);
+    // Round 79: the swap moved from an inline onload attribute (a hashed
+    // script-src does not execute attributes) into a hashed inline script
+    // right after the link. Same guarantee: the sheet applies only once it
+    // has loaded, so the fetch never blocks the paint.
+    expect(html).not.toContain(`onload="this.media='all'"`);
+    expect(html).toContain('id="webfonts"');
+    expect(html).toContain('document.getElementById("webfonts")');
     expect(html).toContain("<noscript>");
   });
 

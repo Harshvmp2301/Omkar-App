@@ -229,7 +229,15 @@ jobs:
           fi
           echo "Deploy output (tail):"
           printf '%s\n' "$out" | tail -n 6
-          URL=$(printf '%s\n' "$out" | tail -n 1)
+          # Round 79 (queued fix from the first gated deploy): Vercel CLI 68
+          # appends hint lines ("Create a new deployment… vercel redeploy …")
+          # after the URLs, so the last line is no longer the deployment URL.
+          # Take the last standalone https:// line of the output instead, and
+          # fall back to the first *.vercel.app URL anywhere in it.
+          URL=$(printf '%s\n' "$out" | grep -E '^https://' | tail -n 1)
+          if [ -z "$URL" ]; then
+            URL=$(printf '%s\n' "$out" | grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app[^[:space:]]*' | head -n 1)
+          fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "Deployed: $URL"
 

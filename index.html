@@ -123,11 +123,27 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="webfonts"
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Karla:wght@400;500;700&display=swap"
       media="print"
-      onload="this.media='all'"
     />
+    <script>
+      /* Round 79 (audit phase 6): the link above swaps its own media from
+         print to all HERE instead of an inline onload attribute — the hashed
+         script-src in vercel.json no longer carries 'unsafe-inline', and a
+         hash-based CSP does not execute inline event-handler attributes.
+         The swap still waits for the sheet to finish loading, so the font
+         fetch never blocks first paint (the round-43 guarantee), and the
+         <noscript> block above stays the no-JS fallback. */
+      (function () {
+        var l = document.getElementById("webfonts");
+        if (!l) return;
+        var on = function () { l.media = "all"; };
+        if (l.sheet) on();
+        else l.addEventListener("load", on, { once: true });
+      })();
+    </script>
 
     <!-- The mark is the largest element on the first screen and it is rendered
          by the bundle, so without this hint the browser cannot start fetching

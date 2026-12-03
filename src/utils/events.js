@@ -306,3 +306,38 @@ export function sortedByDate(events = []) {
     })
     .map(({ event }) => event);
 }
+
+/**
+ * Round 79 (audit phase 6): the accurate schema.org Event markup for one
+ * programme row.
+ *
+ * Built ONLY from what the row actually carries — its stored title, its
+ * stored date and its venue — plus the two facts the site states everywhere
+ * already: the programmes happen in person at the temple, and who organises
+ * them. A row without a date returns null: TBA means the date is not
+ * published, and the markup must never invent one (the same ruling the list,
+ * the bells and the .ics files follow since round 30). The row's `time` is
+ * free-form admin text ("6:30 PM"), never an ISO clock, so `startDate` stays
+ * the stored date-only value — honest and valid schema.org. Nothing else is
+ * claimed: no offers, no tickets, no end date, no attendance URL.
+ */
+export function eventSchemaOrg(e, lang = "en") {
+  if (!e || !e.date || !e.title) return null;
+  return {
+    "@context": "https://schema.org",
+    "@type": "Event",
+    name: e.title,
+    startDate: e.date,
+    eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+    location: {
+      "@type": "Place",
+      name: e.venue || DEFAULT_VENUE[lang === "kn" ? "kn" : "en"],
+    },
+    organizer: {
+      "@type": "Organization",
+      name: "Omkar Samithi",
+      url: "https://omkarsamithi.com/",
+    },
+    inLanguage: lang === "kn" ? "kn" : "en",
+  };
+}

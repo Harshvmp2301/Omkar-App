@@ -15,7 +15,9 @@ import { describe, expect, it } from "vitest";
  */
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
-const sw = read("../public/sw.js");
+// Round 79: normalise CRLF working copies (core.autocrlf on Windows) — the
+// multiline regexes below pin content, not the checkout's line endings.
+const sw = read("../public/sw.js").replace(/\r\n/g, "\n");
 
 describe("round 38: the push handler cannot die quietly", () => {
   it("guards the payload fallback inside its own try", () => {

@@ -3,6 +3,8 @@ import { Mail } from "lucide-react";
 /**
  * Contact details (emails). Shown ONLY inside the merged About tab —
  * the social/feedback links moved into the Pranaams footer.
+ * Round 79: both addresses come from the central content config
+ * (src/data/content.js) — this file hardcodes no contact details.
  */
 export default function Contact({ t }) {
   return (
@@ -18,9 +20,11 @@ export default function Contact({ t }) {
             <span className="value">
               <a href={`mailto:${t.contactEmail}`}>{t.contactEmail}</a>
             </span>
-            <span className="value">
-              <a href="mailto:omkarsamithi@gmail.com">omkarsamithi@gmail.com</a>
-            </span>
+            {t.contactEmailAlt && (
+              <span className="value">
+                <a href={`mailto:${t.contactEmailAlt}`}>{t.contactEmailAlt}</a>
+              </span>
+            )}
           </div>
         </div>
       </div>

@@ -1,4 +1,6 @@
+import { Fragment } from "react";
 import { User, MapPin, Bell, BellRing, CalendarPlus, Clock } from "lucide-react";
+import { eventSchemaOrg } from "../utils/events.js";
 import { dateParts, countdownLabel, formatFullDate, downloadIcs } from "../utils/calendar.js";
 import FestivalCalendar from "./FestivalCalendar.jsx";
 
@@ -47,8 +49,20 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
           const parts = e.date ? dateParts(e.date, lang) : { day: e.day, mon: e.mon };
           const countdown = countdownLabel(e.date, t);
           const past = Boolean(e.date) && e.date < today;
+          // Round 79: accurate schema.org Event markup rides beside each row
+          // that carries a stored date — and only those (eventSchemaOrg
+          // returns null for a TBA row, which must never get an invented
+          // date in the document head either).
+          const ld = eventSchemaOrg(e, lang);
           return (
-            <div key={e.id} className="event-row">
+            <Fragment key={e.id}>
+              {ld && (
+                <script
+                  type="application/ld+json"
+                  dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
+                />
+              )}
+              <div className="event-row">
               <div className="event-date">
                 <span className="event-day display">{parts.day}</span>
                 <span className="event-mon">{parts.mon}</span>
@@ -109,7 +123,8 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
                 </button>
               </div>
               )}
-            </div>
+              </div>
+            </Fragment>
           );
         })}
       </div>

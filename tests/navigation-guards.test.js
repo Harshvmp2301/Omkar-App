@@ -1,4 +1,10 @@
 import { readFileSync } from "node:fs";
+
+/* Round 79: a Windows checkout with core.autocrlf puts CRLF into the working
+   copy while the committed blobs stay LF — multiline regexes written with \n
+   must not fail on that checkout convention (they did, on the owner's machine,
+   for exactly two pins). Every styles.css read in this file normalises the
+   line endings once, so the tests read CONTENT, never the platform. */
 import { describe, expect, it } from "vitest";
 
 /**
@@ -90,7 +96,7 @@ describe("every view has one h1", () => {
 });
 
 describe("the mobile menu behaves like a menu", () => {
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
   it("stops the page scrolling behind the open drawer", () => {
     // Round 51: the lock moved from a :has() selector (Safari restyles the
@@ -110,7 +116,7 @@ describe("round 70 — the watch shelves replace the recordings grid", () => {
   const hub = component("ContentHub.jsx");
   const stacks = component("WatchStacks.jsx");
   const yt = readFileSync(new URL("../src/utils/youtube.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
 
   it("leads with the fanned stack cards, above the photographs", () => {
@@ -152,7 +158,7 @@ describe("round 70 — the watch shelves replace the recordings grid", () => {
 });
 
 describe("the voices are visible, readable tiles", () => {
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   const block = css.slice(css.indexOf(".voices-name {"), css.indexOf(".voices-note"));
 
@@ -183,7 +189,7 @@ describe("the voices are visible, readable tiles", () => {
 });
 
 describe("the header can never be overprinted by the wordmark", () => {
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
 
   it("lets the wordmark shrink and ellipsise instead of sliding under the icons", () => {
@@ -216,7 +222,7 @@ describe("the festival calendar fits a phone", () => {
   // 65/23/88px inside a 348px wrapper on a 390px phone), and the calendar's
   // overflow: hidden sliced the Saturday column clean off. With a zero track
   // minimum the seven columns are equal and the chips' own ellipsis truncates.
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   const grid = css.slice(css.indexOf(".cal-grid {"), css.indexOf("}", css.indexOf(".cal-grid {")));
   const cell = css.slice(css.indexOf(".cal-cell {"), css.indexOf("}", css.indexOf(".cal-cell {")));
@@ -249,7 +255,7 @@ describe("Kannada display type uses the loaded Kannada webfont", () => {
   // fall through to whatever serif the DEVICE has — a different face from the
   // body, and empty boxes on a phone with no Kannada system font. Cinzel has no
   // Kannada glyphs, so Kannada now takes Noto Sans Kannada; Latin keeps Cinzel.
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   it("lists the webfont between Cinzel and the generic serif", () => {
     expect(css).toMatch(/--font-display: 'Cinzel', 'Noto Sans Kannada', serif;/);
   });
@@ -286,7 +292,7 @@ describe("short phones get the CTA row onto the first screen", () => {
   // taller than the viewport. The mark's size and centre are untouchable, so
   // the recoverable height is spacing — margins and padding only, phones only,
   // short viewports only.
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   const at = css.indexOf("@media (max-width: 700px) and (max-height: 790px)");
   const rule = at === -1 ? "" : css.slice(at, css.indexOf("}", css.indexOf(".hero-ctas", at)) + 1);
@@ -316,7 +322,7 @@ describe("the header wordmark keeps the whole name on phones", () => {
   // and two 0.8rem lines are ~30px, so the header keeps ONE row and its height
   // (measured 65px at every width, both languages). Below 360px even two lines
   // cannot fit, so there the wordmark yields to the logo and the menu label.
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   const header = readFileSync(new URL("../src/components/Header.jsx", import.meta.url), "utf8");
   const band = (px) => {
@@ -364,7 +370,7 @@ describe("the header wordmark keeps the whole name on phones", () => {
 });
 
 describe("Kannada is legible in the small labels", () => {
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
 
   it("raises and de-tracks the footer headings when the document is Kannada", () => {
@@ -573,13 +579,13 @@ describe("reduced motion switches the flight off entirely", () => {
   });
 
   it("keeps the CSS switch for everything CSS animates", () => {
-    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
   });
 });
 
 describe("very short phones trade the duplicated eyebrow for the fold", () => {
-  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const hero = readFileSync(new URL("../src/components/Hero.jsx", import.meta.url), "utf8");
   const bandStart = css.indexOf("@media (max-width: 700px) and (max-height: 46.5em)");
   const band = bandStart === -1 ? "" : css.slice(bandStart, css.indexOf("\n}", bandStart));
