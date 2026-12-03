@@ -36,5 +36,30 @@ export default defineConfig({
     environment: "happy-dom",
     include: ["tests/dom/**/*.test.jsx"],
     setupFiles: ["tests/dom/setup.js"],
+    /* happy-dom ships `enableCSSFileLoading: false`, so appending a <link rel=
+       stylesheet> is refused — correctly, and no request is made. But its
+       companion default `handleDisabledFileLoadingAsSuccess: false` makes it
+       console.error(DOMException "CSS file loading is disabled") and fire an
+       `error` event on the link instead of a `load` event. App.jsx appends
+       exactly such a link when Kannada is chosen, so the language tests
+       printed six stack traces per run: noise that reads like a failure, on a
+       suite that was passing.
+
+       Turning this on is the supported remedy and the honest model of
+       production — the font link IS added to the document, the browser just
+       has nothing to fetch here. It is not a suppression of a real problem:
+       the tier's network blocker in setup.js still fails any test that
+       attempts a request, and this setting only covers the loading happy-dom
+       has already disabled. Verified: 6 occurrences before, 0 after, 63/63
+       either way.
+
+       The key is `happyDOM` (camelCase) — vitest forwards
+       `environmentOptions.happyDOM` into `new Window({ settings: {...} })`,
+       and `happy-dom` would be silently ignored. */
+    environmentOptions: {
+      happyDOM: {
+        settings: { handleDisabledFileLoadingAsSuccess: true },
+      },
+    },
   },
 });

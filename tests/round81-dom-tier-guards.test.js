@@ -73,6 +73,24 @@ describe("round 81 — the DOM tier cannot leak into the node suite", () => {
     expect(domConfig).not.toMatch(/root: "\.\./);
   });
 
+  it("silences happy-dom's refused-stylesheet DOMException, and only that", () => {
+    /* App.jsx appends the Kannada font <link>; happy-dom refuses external CSS
+       by default and, without this setting, console.error()s a DOMException
+       per attempt — six stack traces on a passing suite, which reads exactly
+       like a failure. The setting is the supported remedy, and the camelCase
+       key matters: vitest forwards `environmentOptions.happyDOM` into
+       `new Window({ settings })`, and `happy-dom` would be silently ignored. */
+    expect(domConfig).toMatch(/happyDOM:\s*\{/);
+    expect(domConfig).toContain("handleDisabledFileLoadingAsSuccess: true");
+    expect(domConfig).not.toContain('"happy-dom": {');
+    // It must not become a general excuse: the stylesheet is still refused, so
+    // nothing may turn external CSS or JS loading back on.
+    expect(domConfig).not.toContain("enableCSSFileLoading");
+    expect(domConfig).not.toContain("enableJavaScriptFileLoading");
+    expect(domConfig).not.toContain("enableJavaScriptEvaluation");
+    expect(domConfig).not.toContain("disableErrorCapturing: false");
+  });
+
   it("npm test runs both suites, and each stays runnable on its own", () => {
     expect(scripts.test).toBe("npm run test:node && npm run test:dom");
     // test:node must remain the ORIGINAL command verbatim — CI's `npm test`
