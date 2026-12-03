@@ -12,7 +12,9 @@
     "deploy": "vercel deploy --prod",
     "deploy:preview": "vercel deploy",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "npm run test:node && npm run test:dom",
+    "test:node": "vitest run",
+    "test:dom": "vitest run --config tests/dom/vitest.config.js",
     "test:watch": "vitest"
   },
   "keywords": [],
@@ -27,12 +29,17 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@vitejs/plugin-react": "^6.0.3",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
     "globals": "^17.12.0",
+    "happy-dom": "^21.0.4",
     "vite": "^8.1.4",
     "vitest": "^5.0.2"
   }
