@@ -50,6 +50,8 @@ coverage/
 # Temporary files
 tmp/
 temp/
+# Supabase CLI temporary metadata (round 78) — never tracked again
+supabase/.temp/
 # History backup — survives workspace re-provisions (inside repo = preserved)
 .backup/
 

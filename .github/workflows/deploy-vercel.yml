@@ -1,8 +1,49 @@
 name: Deploy to Vercel
 
-# Auto-deploys every push:
-#   - main        → production  (https://omkar-app.vercel.app)
-#   - other branches (arena/**) → preview deployments
+# Round 78 production gate (revision 4 — final).
+#
+#   push to main        → NOT a trigger here any more. ci.yml (lint → tests
+#                         → production build) runs for the pushed commit;
+#                         this workflow listens for its completion via
+#                         workflow_run and deploys ONLY the exact commit CI
+#                         verified (github.event.workflow_run.head_sha), and
+#                         only when every gate condition below holds.
+#                         Failed, cancelled or timed-out CI ⇒ gate skipped
+#                         ⇒ deploy refuses to run.
+#   push to arena/**    → preview deployment, ungated, exactly as before.
+#   manual dispatch     → runs its own verify job (lint → tests → build)
+#                         first; deploy needs that job's success.
+#
+# PRODUCTION POLICY (revision 4): the workflow never relies on
+# GITHUB_REF_NAME to identify the branch on the workflow_run path — that
+# env var reports the default branch for workflow_run events, not the
+# triggering run's branch. Instead the deploy job defines:
+#
+#   DEPLOY_REF = github.event.workflow_run.head_branch   (workflow_run)
+#              = github.ref_name                         (every other event)
+#
+# and --prod is passed if and only if DEPLOY_REF is exactly "main". The
+# same DEPLOY_REF drives the deployment-target logging step, so the logged
+# decision and the executed decision can never diverge. A manual dispatch
+# on any other branch deploys a PREVIEW of its verified sha; dispatching
+# main remains an intentional privileged capability (write-access-only in
+# GitHub, fully verified by dispatch-verify): the documented escape hatch
+# for re-deploying main when the workflow_run plumbing itself is
+# unavailable.
+#
+# ci.yml and its job/check names are UNCHANGED by round 78, so branch
+# protection / required-status-check configuration keeps pointing at checks
+# that still exist and still run. The gate jobs report success or skipped —
+# never pending — so no required check can hang.
+#
+# Skipped-dependency semantics (important): GitHub implicitly ANDs
+# `success()` into a job `if` that names no status function, and `success()`
+# is FALSE when any `needs` job was skipped. Arena pushes skip BOTH gate
+# jobs, so the deploy job must carry an explicit `always()` and then gate
+# itself on exact `needs.*.result` values — otherwise previews would never
+# deploy. `always()` is safe here because every privileged path still
+# requires an explicit `== 'success'` result below.
+#
 # One-time setup: add a VERCEL_TOKEN repository secret
 # (Settings → Secrets and variables → Actions), created at
 # https://vercel.com/account/tokens
@@ -10,8 +51,11 @@ name: Deploy to Vercel
 on:
   push:
     branches:
-      - main
       - "arena/**"
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -19,8 +63,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ── Push-to-main path ─────────────────────────────────────────────────
+  # Passes only when the CI run that just completed was: our repo, the CI
+  # workflow by name, triggered by a push (NOT a pull_request — a fork PR
+  # that ran ci.yml would otherwise reach this privileged path), on branch
+  # main, concluded success. Deliberately rebuilds nothing: CI already ran
+  # lint, tests and the production build for this exact commit.
+  ci-gate:
+    name: CI verification gate
+    if: >
+      github.event_name == 'workflow_run' &&
+      github.repository == 'Harshvmp2301/Omkar-App' &&
+      github.event.workflow_run.repository.full_name == 'Harshvmp2301/Omkar-App' &&
+      github.event.workflow_run.name == 'CI' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record the verified commit
+        run: |
+          echo "CI workflow '${{ github.event.workflow_run.name }}'"
+          echo "  trigger event : ${{ github.event.workflow_run.event }}"
+          echo "  head branch   : ${{ github.event.workflow_run.head_branch }}"
+          echo "  conclusion    : ${{ github.event.workflow_run.conclusion }}"
+          echo "  verified sha  : ${{ github.event.workflow_run.head_sha }}"
+          echo "  run           : ${{ github.event.workflow_run.html_url }}"
+
+  # ── Manual path ───────────────────────────────────────────────────────
+  # No CI run exists for a dispatch, so verify here, once, on the same
+  # github.sha the deploy job will check out.
+  dispatch-verify:
+    name: Dispatch verification (lint + tests + build)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (locked)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+  # ── Deploy ────────────────────────────────────────────────────────────
+  # `always()` defeats the implicit success() that would skip this job when
+  # both gate jobs are skipped (arena pushes). Each privileged path then
+  # requires its gate job's result to be exactly 'success' — a failed,
+  # cancelled or timed-out gate (result 'failure'/'cancelled') can never
+  # satisfy it.
   deploy:
     name: Build & deploy
+    needs: [ci-gate, dispatch-verify]
+    if: >
+      always() &&
+      (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')) ||
+        (github.event_name == 'workflow_run' && needs.ci-gate.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && needs.dispatch-verify.result == 'success')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -30,12 +142,22 @@ jobs:
         shell: bash
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      # Deployment ref: the completed CI run's branch on the workflow_run
+      # path (GITHUB_REF_NAME would report the default branch there, not
+      # the triggering run's); github.ref_name on every other event.
+      DEPLOY_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
       # Ensure non-interactive CLI behaviour everywhere
       CI: "true"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # workflow_run path: deploy exactly the commit CI verified.
+          # dispatch/arena-push path: github.sha is the checked-out ref's
+          # head — the same commit the verify job (dispatch) or the branch
+          # tip (arena) refers to.
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -65,7 +187,7 @@ jobs:
           fi
           if ! out=$(vercel whoami --token="$norm" 2>&1); then
             echo "whoami output:"; echo "$out"
-            flat=$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ')
+            flat=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ')
             echo "::warning title=whoami check failed (continuing)::$flat — project-scoped tokens legitimately fail this account-level check. If the deploy step also fails, recreate the token with scope 'All Projects' at https://vercel.com/account/tokens."
           else
             echo "Authenticated: $out"
@@ -80,15 +202,28 @@ jobs:
             rm -rf .vercel
           fi
 
+      - name: Deployment target (production is main-only)
+        run: |
+          # Same DEPLOY_REF the Deploy step uses for its --prod decision.
+          if [ "$DEPLOY_REF" = "main" ]; then
+            echo "Target: PRODUCTION (vercel deploy --prod) — deployment ref '$DEPLOY_REF' is main (event: ${{ github.event_name }})."
+          else
+            echo "Target: PREVIEW — deployment ref '$DEPLOY_REF' is not main; --prod will NOT be passed."
+          fi
+
       - name: Deploy to Vercel
         id: deploy
         run: |
+          # Production policy: --prod if and only if DEPLOY_REF is exactly
+          # "main" (workflow_run: the verified run's head_branch; every
+          # other event: github.ref_name). Never GITHUB_REF_NAME.
           EXTRA=""
-          if [ "$GITHUB_REF_NAME" = "main" ]; then EXTRA="--prod"; fi
+          if [ "$DEPLOY_REF" = "main" ]; then EXTRA="--prod"; fi
+          echo "Deploying ref '$DEPLOY_REF' with EXTRA='$EXTRA'"
           if ! out=$(vercel deploy --yes --token="$VERCEL_TOKEN" $EXTRA 2>&1); then
             echo "Deploy output:"
             echo "$out"
-            flat=$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ')
+            flat=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ')
             echo "::error title=Vercel deploy failed::$flat"
             exit 1
           fi
@@ -103,6 +238,6 @@ jobs:
           {
             echo "## Vercel deployment"
             echo ""
-            echo "- **Ref:** \`$GITHUB_REF_NAME\`"
+            echo "- **Ref:** \`$DEPLOY_REF\`"
             echo "- **URL:** ${{ steps.deploy.outputs.url }}"
           } >> "$GITHUB_STEP_SUMMARY"
