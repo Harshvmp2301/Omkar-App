@@ -88,21 +88,51 @@ export async function signOut() {
  * database is what actually decides.
  */
 export async function checkAdmin(session) {
-  const email = String(session?.user?.email || "").toLowerCase();
+  // Trimmed and lowercased on BOTH sides of the comparison below: a row typed
+  // into the dashboard by hand can carry a stray space, and the two sides must
+  // be normalised the same way or they will not meet.
+  const email = String(session?.user?.email || "").trim().toLowerCase();
   if (!email) return { isAdmin: false, reason: "no-email" };
 
   const supabase = await getSupabase();
   if (!supabase) return { isAdmin: false, reason: "not-configured" };
 
+  // Ordered and capped rather than `.limit(1)`: for a person who IS an admin,
+  // the policy's `is_admin()` branch is true for EVERY row, so the read returns
+  // the whole allowlist in whatever order Postgres chooses. Taking one row at
+  // random and then asking "is this me?" could pick a colleague's row and lock
+  // a real admin out. The allowlist is a committee, not a mailing list; 64 is
+  // far above any plausible size and the ordering makes it deterministic.
   const { data, error } = await supabase
     .from("admins")
     .select("email")
-    .limit(1);
+    .order("email")
+    .limit(64);
 
   if (error) return { isAdmin: false, reason: error.message };
-  if (Array.isArray(data) && data.length > 0) return { isAdmin: true };
 
-  // The read returned nothing: either not an admin, or the allowlist is
-  // empty. Both need the same fix — add the address to public.admins.
+  // MEMBERSHIP, not readability. RLS already scopes this read to the caller
+  // (`using (public.is_admin() or lower(email) = public.current_email())` in
+  // 0001_init.sql), so `data.length > 0` has always meant "this person is
+  // listed" — but it meant that only by accident of the policy, and the
+  // function is named checkAdmin. If that policy is ever loosened (a debugging
+  // session, a migration that forgets it), a bare length check would open the
+  // dashboard to every signed-in user. So the comparison is made here too.
+  //
+  // Case-insensitive ON PURPOSE, mirroring `is_admin()`'s
+  // `lower(a.email) = lower(jwt ->> 'email')`: `admins.email` is plain text
+  // with no normalisation and no trigger, so a row stored as "Ash@Gmail.com"
+  // must still match a session email of "ash@gmail.com". Filtering in the query
+  // instead would be wrong both ways — `.eq()` compares case-sensitively in
+  // Postgres and would lock that admin out, and `.ilike()` would treat the `_`
+  // in an ordinary address as a single-character wildcard.
+  const listed =
+    Array.isArray(data) &&
+    data.some((row) => String(row?.email || "").trim().toLowerCase() === email);
+
+  if (listed) return { isAdmin: true };
+
+  // Nothing matched: either not an admin, or the allowlist is empty. Both need
+  // the same fix — add the address to public.admins.
   return { isAdmin: false, reason: "not-listed" };
 }

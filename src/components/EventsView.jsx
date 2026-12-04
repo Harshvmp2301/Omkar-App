@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { User, MapPin, Bell, BellRing, CalendarPlus, Clock } from "lucide-react";
-import { eventSchemaOrg } from "../utils/events.js";
+import { eventSchemaOrg, jsonLdText } from "../utils/events.js";
 import { dateParts, countdownLabel, formatFullDate, downloadIcs } from "../utils/calendar.js";
 import FestivalCalendar from "./FestivalCalendar.jsx";
 
@@ -59,7 +59,7 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
               {ld && (
                 <script
                   type="application/ld+json"
-                  dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
+                  dangerouslySetInnerHTML={{ __html: jsonLdText(ld) }}
                 />
               )}
               <div className="event-row">

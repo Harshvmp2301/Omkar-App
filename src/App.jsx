@@ -830,7 +830,18 @@ export default function OmkarSamithiApp() {
             </a>
             <a
               className="footer-link"
-              href={directionsUrl(t.eventsList[0]?.venue || t.footerLocation)}
+              // The venue of the NEXT program, from the one loaded list the rest
+              // of the page reads — not the curated fallback's first entry. It
+              // used to be `t.eventsList[0]?.venue`, which is the April program
+              // whatever the dashboard says, so the day a program is held
+              // somewhere else the footer would have sent visitors to the old
+              // address. Every curated row currently names the same temple,
+              // which is why this went unnoticed. `events` is the merged list and
+              // is already the curated one when the database is unreachable, so
+              // the fallback chain below cannot come out empty.
+              href={directionsUrl(
+                programs[0]?.venue || events[0]?.venue || t.footerLocation
+              )}
               target="_blank"
               rel="noreferrer"
             >

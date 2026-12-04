@@ -341,3 +341,27 @@ export function eventSchemaOrg(e, lang = "en") {
     inLanguage: lang === "kn" ? "kn" : "en",
   };
 }
+
+/**
+ * Serialize a schema.org object for a `<script type="application/ld+json">`
+ * data block.
+ *
+ * `JSON.stringify` escapes quotes and backslashes but NOT `<`, and an HTML
+ * parser ends a script element at the first `</script` it sees — it does not
+ * care that the characters are inside a JSON string. `name` and `location.name`
+ * come straight off an event row, which is dashboard-entered free text, so a
+ * title carrying `</script>` would close the block early and the rest would be
+ * parsed as markup. Replacing `<` with its JSON escape closes that: `\u003c` is
+ * the same character to `JSON.parse`, so the structured data is byte-for-byte
+ * equivalent to a crawler, and there is no `<` left in the text to end the
+ * element.
+ *
+ * This is defence in depth, not a hole being exploited today: the CSP in
+ * vercel.json has no `'unsafe-inline'` in script-src, so an injected `<script>`
+ * or inline event handler is already blocked. What survives that CSP is a
+ * `<meta http-equiv="refresh">` redirect and corrupted markup, which is enough
+ * to be worth one replace call.
+ */
+export function jsonLdText(ld) {
+  return JSON.stringify(ld).replace(/</g, "\\u003c");
+}

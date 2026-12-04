@@ -16,6 +16,11 @@ export default function useAdminSession() {
 
   useEffect(() => {
     let alive = true;
+    // Assigned inside the async work below, read by the cleanup at the bottom.
+    // It cannot be returned from there: a `return` inside an async function
+    // becomes the value of a promise nobody reads, so the subscription this
+    // hook opens was never closed and one listener piled up per mount.
+    let subscription = null;
 
     (async () => {
       const supabase = await getSupabase();
@@ -48,12 +53,17 @@ export default function useAdminSession() {
       const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
         apply(session);
       });
+      subscription = sub?.subscription ?? null;
 
-      return () => sub?.subscription?.unsubscribe?.();
+      // Unmounted while the session was still being read: the cleanup below has
+      // already run and will never see this subscription, so drop it here or it
+      // leaks exactly as before.
+      if (!alive) subscription?.unsubscribe?.();
     })();
 
     return () => {
       alive = false;
+      subscription?.unsubscribe?.();
     };
   }, []);
 
