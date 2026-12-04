@@ -1,1700 +1,975 @@
-From 725b0d97fa2d6454ad065820a33ad7684068451e Mon Sep 17 00:00:00 2001
+From 82f608ff3d4e11c5c0d258917feebdf4b3f53aae Mon Sep 17 00:00:00 2001
 From: Omkar Samithi <samithi@example.invalid>
-Date: Fri, 4 Dec 2026 07:38:51 +0000
-Subject: [PATCH] =?UTF-8?q?Round=2082=20=E2=80=94=20Consolidated=20Safari/?=
- =?UTF-8?q?iOS=20Compatibility=20and=20Frontend=20Reliability?=
+Date: Fri, 4 Dec 2026 09:53:14 +0000
+Subject: [PATCH] =?UTF-8?q?Round=2083=20=E2=80=94=20four=20code=20fixes:?=
+ =?UTF-8?q?=20the=20admin=20gate,=20JSON-LD=20escaping,=20footer=20directi?=
+ =?UTF-8?q?ons,=20and=20a=20leaked=20auth=20subscription?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-S1 logo viewport units: investigated, intentionally unchanged. vh and svh are
-both static units, so a mixture cannot drift while Safari's toolbar slides; only
-dvh and percentages of a changing box move. The flight measures the box as drawn
-(restGeometry(logo.getBoundingClientRect())), never a viewport number.
+Four independent defects, each with a behavioural test that fails against the
+previous source and passes against this one. No design change, no dependency
+change, no lockfile change, no CSP change, no migration.
 
-S2 reveal vs page transition: fixed. The scan ran once per view and language, so
-a .reveal that mounted later was never observed and kept opacity: 0 — invisible
-content, not a missing animation. NextProgram returns null until a date resolves
-and the curated list ends 2026-12-18, so from the next day the homepage feature
-card mounts after the scan has run. Now: hydrate + scan + a childList-only
-MutationObserver on document.body, with reduced-motion and no-IntersectionObserver
-paths that show everything outright. Both observers are disconnected in cleanup.
+1. checkAdmin decided by READABILITY, not membership (src/admin/client.js).
+   It asked "can I read any row of public.admins?" and treated a non-empty
+   answer as "this person is an admin". SEVERITY CORRECTION: the audit that
+   proposed this fix could not see the RLS policies; 0001_init.sql is in the
+   repo, and `admins_select` is already scoped to the caller
+   (`using (public.is_admin() or lower(email) = public.current_email())`), so
+   this was NOT exploitable as shipped. It is hardening: the function's name and
+   its own doc comment claim a membership check, and it now performs one, so a
+   future loosened policy cannot silently open the dashboard to every signed-in
+   user. The comparison is case-insensitive in JS, mirroring is_admin()'s
+   lower(a.email) = lower(jwt email): admins.email is plain text with no
+   normalisation, so .eq() would compare case-sensitively in Postgres and lock
+   out a row typed as "Asha@Gmail.com", and .ilike() would treat the underscore
+   in an ordinary address as a wildcard. The read is ordered and capped at 64
+   instead of limit(1), because for a person who IS an admin the policy's
+   is_admin() branch is true for every row, so a one-row read could return a
+   colleague's and lock a real admin out.
 
-S3 service worker: fixed narrowly. /assets/* is content-hashed, so a cached copy
-can never be stale — cache-first with store-on-miss. The precached images are not
-hashed, so they are stale-while-revalidate under event.waitUntil, and the list is
-derived from PRECACHE so the two cannot drift. Document, navigation, gallery,
-/api/, cross-origin and non-GET are untouched; CACHE stays omkar-cache-v5.
+2. JSON-LD written with unescaped "<" (src/utils/events.js, EventsView.jsx).
+   JSON.stringify escapes quotes and backslashes but not "<", and an HTML parser
+   ends a script element at the first "</script" regardless of JSON quoting.
+   name and location.name come off event rows, which are dashboard free text, so
+   a title could close the block early and have the rest parsed as markup. New
+   jsonLdText() replaces "<" with its JSON escape, which is the same character
+   to JSON.parse, so crawlers see identical data and benign titles serialize
+   byte-for-byte as before. Bounded impact, stated plainly: the CSP has no
+   'unsafe-inline' in script-src, so an injected script tag or inline handler
+   was already blocked; what this closes is a meta-refresh redirect and document
+   corruption.
 
-S4 responsive image source switching: investigated, intentionally unchanged. The
-single <source> is gated on type, not media, so the chosen source never changes
-at runtime; every candidate is the same artwork at the same aspect ratio, and
-measure() re-reads naturalWidth and naturalHeight each time. No timeouts added.
+3. Footer "Get Directions" read the curated fallback (src/App.jsx).
+   It used t.eventsList[0].venue — the April program, whatever the dashboard
+   says — so a program held elsewhere would have sent visitors to the old
+   address. Masked until now because every curated row names the same temple. It
+   reads programs[0], then events[0], then t.footerLocation; `events` is already
+   the curated list when the database is unreachable, so the chain cannot come
+   out empty.
 
-S5 shimmer: fixed. Three skeleton sites now animate a 200%-wide ::after with
-translateX(±100%) — arithmetically identical travel to the background-position it
-replaces, same gradient, timing, direction and quarter-cycle pause — instead of
-repainting on the CPU every frame. .gallery-card img.ph keeps background-position:
-an <img> is a replaced element and renders no pseudo-elements in any browser, so a
-layer there would need an added DOM node. All three sites were also missing from
-prefers-reduced-motion and animated forever for a visitor who asked for none.
+4. useAdminSession never unsubscribed (src/admin/useAdminSession.js).
+   The unsubscribe was returned from inside an async function, where it becomes
+   the value of a promise nobody reads, so the effect's real cleanup only
+   flipped `alive` and one onAuthStateChange listener leaked per mount. apply()
+   already guarded against writing state after unmount, which is why nothing
+   crashed. The subscription is now held in a closure variable the cleanup can
+   reach, and dropped at the point of creation when the unmount landed while the
+   session round-trip was still in flight.
 
-S6 drawer and scroll restoration: fixed in two halves. overflow: hidden does not
-hold an iOS Safari page still — touch scrolling is viewport-driven — so
-touch-action: none goes on html, with .nav-drawer { touch-action: pan-y } keeping
-the menu scrollable on a short viewport. And nothing restored the scroll position
-afterwards, which an unscrollable document invites an engine to clamp: it is now
-saved at open and restored instantly (html has scroll-behavior: smooth) only when
-it was actually lost, inside the effect that already owns the class.
+Tests: node 60 files / 801 (777 + 13 admin gate + 11 JSON-LD), DOM 10 files /
+94 (80 + 8 auth subscription + 6 directions). eslint 0 problems. Build: admin
+chunk 23.93 to 24.04 kB, main 332.10 to 332.15 kB, CSS unchanged at 60.50 kB,
+vendor chunk and index.html unchanged.
 
-Contact form validation: fixed, and noValidate rejected. Native required on the
-textarea ran constraint validation before the submit handler, so a completely
-empty message got the browser's English bubble instead of the site's bilingual
-error line, its aria-invalid, aria-describedby and focus move — the most common
-mistake of all. The attribute is removed and aria-required is kept. noValidate
-would also have switched off the native format check on type="email", and
-formGuard.js validates no email format, so malformed addresses would have reached
-the committee's inbox.
+Every new test was run against the pre-fix source to prove it is a regression
+test: 2 of 13 admin-gate tests, 3 of 11 JSON-LD tests and 8 of 14 DOM tests fail
+there and pass here. The ones that pass in both pin behaviour this round did not
+change.
 
-9. unguarded window.matchMedia in Header.jsx: reviewed, not justified. index.html's
-pre-paint theme script already calls it unguarded and is CSP-hash-pinned, and any
-browser that can render this site supports svh (Safari 15.4+), so matchMedia is
-present wherever the site can be seen at all.
-
-Tests: node 58 files / 777 passed (730 baseline + 30 source guards + 17 that run
-the service worker's fetch handler against fakes); DOM 8 files / 80 passed (63 + 6
-drawer scroll + 2 contact + 9 reveal). eslint 0 problems. vite build clean: index
-CSS 60.19 to 60.50 kB, index JS 331.56 to 332.10 kB, the dist chunk and
-index.html unchanged. The DOM tier also gained a teardown fix: App writes the
-active view into the location hash and tabFromHash reads it on mount, so one test
-navigating to Events left the next tests rendering Events.
-
-happy-dom has no layout engine, no CSS cascade and an IntersectionObserver that
-never fires, so these prove component logic and the service worker's decisions —
-not Safari rendering, GPU compositing or real scrolling. Those remain real-device
-checks and are listed in the round report.
+Not verified anywhere: no browser was run. happy-dom has no layout engine and no
+CSS cascade, so the directions test proves which venue the href is built from,
+not that the link renders or that Google Maps accepts the query. The RLS
+reasoning is read from the migration file, not observed against a live database.
 ---
- public/sw.js                               |  70 ++++
- src/App.jsx                                |  76 +++-
- src/components/ContactView.jsx             |  17 +-
- src/components/Header.jsx                  |  28 +-
- src/styles.css                             | 108 +++++-
- tests/dom/contact-interactions.test.jsx    |  68 +++-
- tests/dom/navigation-interactions.test.jsx | 120 +++++++
- tests/dom/reveal-interactions.test.jsx     | 264 ++++++++++++++
- tests/dom/setup.js                         |   9 +
- tests/round82-safari.test.js               | 392 +++++++++++++++++++++
- tests/round82-sw-caching.test.js           | 303 ++++++++++++++++
- 11 files changed, 1414 insertions(+), 41 deletions(-)
- create mode 100644 tests/dom/reveal-interactions.test.jsx
- create mode 100644 tests/round82-safari.test.js
- create mode 100644 tests/round82-sw-caching.test.js
+ src/App.jsx                                   |  13 +-
+ src/admin/client.js                           |  40 +++-
+ src/admin/useAdminSession.js                  |  12 +-
+ src/components/EventsView.jsx                 |   4 +-
+ src/utils/events.js                           |  24 ++
+ tests/dom/admin-session-interactions.test.jsx | 188 ++++++++++++++++
+ .../footer-directions-interactions.test.jsx   | 138 ++++++++++++
+ tests/round83-admin-gate.test.js              | 207 ++++++++++++++++++
+ tests/round83-jsonld.test.jsx                 | 153 +++++++++++++
+ 9 files changed, 770 insertions(+), 9 deletions(-)
+ create mode 100644 tests/dom/admin-session-interactions.test.jsx
+ create mode 100644 tests/dom/footer-directions-interactions.test.jsx
+ create mode 100644 tests/round83-admin-gate.test.js
+ create mode 100644 tests/round83-jsonld.test.jsx
 
-diff --git a/public/sw.js b/public/sw.js
-index f5e1ed9..2ac76c5 100644
---- a/public/sw.js
-+++ b/public/sw.js
-@@ -17,6 +17,12 @@ const PRECACHE = [
-   "/icon-192.png",
- ];
- 
-+/* Round 82 (S3): the precached IMAGES, derived from the list above rather than
-+   repeated, so the two cannot drift and this file never grows a second copy of
-+   a filename. "/" and "/index.html" are excluded on purpose — they are the
-+   document, and a document answered from cache is a deploy that never arrives. */
-+const SWR_ASSETS = PRECACHE.filter((p) => p !== "/" && p !== "/index.html");
-+
- self.addEventListener("install", (event) => {
-   event.waitUntil(
-     caches
-@@ -50,6 +56,70 @@ self.addEventListener("fetch", (event) => {
-   // untouched — the endpoint itself answers Cache-Control: no-store.
-   if (url.pathname.startsWith("/api/")) return;
- 
-+  /* Round 82 (S3): network-first for EVERYTHING is right for a document and
-+     wrong for a file that cannot change under its own name. On a phone it cost
-+     two things. The mark — the largest element on the first screen, preloaded
-+     at high priority and already in the cache from the last visit — still
-+     waited on the network before it could decode, and the flight reads that
-+     box, so the signature animation started late and then caught up. And the
-+     content-hashed bundle waited behind the same round trip. Both are answered
-+     here from the cache when there is one, scoped to the two cases where a
-+     cached copy provably cannot be the wrong one, and leaving the document, the
-+     gallery, the fonts and /api/ on the existing path below. The offline
-+     fallback chain is the same one the site has always had. */
-+
-+  // Vite writes the content hash into the filename, so a new deploy is a new
-+  // URL and a cached copy can never be stale. Cache-first, network on a miss.
-+  if (url.pathname.startsWith("/assets/")) {
-+    event.respondWith(
-+      caches.match(request).then(
-+        (cached) =>
-+          cached ||
-+          fetch(request)
-+            .then((response) => {
-+              if (response && response.ok) {
-+                const copy = response.clone();
-+                caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-+              }
-+              return response;
-+            })
-+            .catch(() =>
-+              caches.match("/index.html").then((c) => c || Response.error())
-+            )
-+      )
-+    );
-+    return;
-+  }
-+
-+  // The precached images are NOT hashed, so plain cache-first would serve a
-+  // redesigned mark forever. Stale-while-revalidate answers from the cache
-+  // immediately and refreshes it in the background: one visit of lag on a file
-+  // that changes rarely, and no deploy left unreachable. waitUntil keeps the
-+  // worker alive to finish the write after the response has been delivered.
-+  if (SWR_ASSETS.includes(url.pathname)) {
-+    event.respondWith(
-+      caches.match(request).then((cached) => {
-+        const refresh = fetch(request)
-+          .then((response) => {
-+            if (response && response.ok) {
-+              const copy = response.clone();
-+              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-+            }
-+            return response;
-+          })
-+          .catch(() => null);
-+        if (cached) {
-+          event.waitUntil(refresh);
-+          return cached;
-+        }
-+        return refresh.then(
-+          (response) => response || caches.match("/index.html").then((c) => c || Response.error())
-+        );
-+      })
-+    );
-+    return;
-+  }
-+
-   event.respondWith(
-     fetch(request)
-       .then((response) => {
 diff --git a/src/App.jsx b/src/App.jsx
-index 8cd874b..b4f9dc2 100644
+index b4f9dc2..8c6cf9a 100644
 --- a/src/App.jsx
 +++ b/src/App.jsx
-@@ -172,28 +172,70 @@ export default function OmkarSamithiApp() {
-   // Progressive enhancement: with reduced motion (or no IntersectionObserver)
-   // everything shows immediately; otherwise elements rise in as they enter.
-   useLayoutEffect(() => {
--    const els = Array.from(document.querySelectorAll(".reveal:not(.in)"));
--    if (!els.length) return undefined;
-     const reduced =
-       typeof window.matchMedia === "function" &&
-       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
--    if (reduced || !("IntersectionObserver" in window)) {
--      els.forEach((el) => el.classList.add("in"));
-+    if (reduced) {
-+      // The reduced-motion block in the stylesheet force-shows every .reveal
-+      // (opacity 1, no animation), so there is nothing to hydrate and nothing
-+      // worth watching for: a late-arriving element is already visible.
-+      document.querySelectorAll(".reveal:not(.in)").forEach((el) => el.classList.add("in"));
-       return undefined;
-     }
--    const io = new IntersectionObserver(
--      (entries) => {
--        entries.forEach((en) => {
--          if (en.isIntersecting) {
--            en.target.classList.add("in");
--            io.unobserve(en.target);
--          }
--        });
--      },
--      { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
--    );
--    els.forEach((el) => io.observe(el));
--    return () => io.disconnect();
-+    const canObserve = "IntersectionObserver" in window;
-+    let io = null;
-+    if (canObserve) {
-+      io = new IntersectionObserver(
-+        (entries) => {
-+          entries.forEach((en) => {
-+            if (en.isIntersecting) {
-+              en.target.classList.add("in");
-+              io.unobserve(en.target);
-+            }
-+          });
-+        },
-+        { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
-+      );
-+    }
-+    // ONE definition of "hydrate", so an element that arrives later is treated
-+    // exactly like one that was here at mount. Where there is no
-+    // IntersectionObserver the stylesheet cannot help — only reduced motion
-+    // force-shows .reveal — so showing it immediately is the only safe answer.
-+    const hydrate = (el) => {
-+      if (canObserve) io.observe(el); // observing an observed target is a no-op
-+      else el.classList.add("in");
-+    };
-+    const scan = (node) => {
-+      if (!(node instanceof Element)) return;
-+      if (node.matches(".reveal:not(.in)")) hydrate(node);
-+      node.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
-+    };
-+    document.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
+@@ -830,7 +830,18 @@ export default function OmkarSamithiApp() {
+             </a>
+             <a
+               className="footer-link"
+-              href={directionsUrl(t.eventsList[0]?.venue || t.footerLocation)}
++              // The venue of the NEXT program, from the one loaded list the rest
++              // of the page reads — not the curated fallback's first entry. It
++              // used to be `t.eventsList[0]?.venue`, which is the April program
++              // whatever the dashboard says, so the day a program is held
++              // somewhere else the footer would have sent visitors to the old
++              // address. Every curated row currently names the same temple,
++              // which is why this went unnoticed. `events` is the merged list and
++              // is already the curated one when the database is unreachable, so
++              // the fallback chain below cannot come out empty.
++              href={directionsUrl(
++                programs[0]?.venue || events[0]?.venue || t.footerLocation
++              )}
+               target="_blank"
+               rel="noreferrer"
+             >
+diff --git a/src/admin/client.js b/src/admin/client.js
+index 0c2b1a1..6cca278 100644
+--- a/src/admin/client.js
++++ b/src/admin/client.js
+@@ -88,21 +88,51 @@ export async function signOut() {
+  * database is what actually decides.
+  */
+ export async function checkAdmin(session) {
+-  const email = String(session?.user?.email || "").toLowerCase();
++  // Trimmed and lowercased on BOTH sides of the comparison below: a row typed
++  // into the dashboard by hand can carry a stray space, and the two sides must
++  // be normalised the same way or they will not meet.
++  const email = String(session?.user?.email || "").trim().toLowerCase();
+   if (!email) return { isAdmin: false, reason: "no-email" };
+ 
+   const supabase = await getSupabase();
+   if (!supabase) return { isAdmin: false, reason: "not-configured" };
+ 
++  // Ordered and capped rather than `.limit(1)`: for a person who IS an admin,
++  // the policy's `is_admin()` branch is true for EVERY row, so the read returns
++  // the whole allowlist in whatever order Postgres chooses. Taking one row at
++  // random and then asking "is this me?" could pick a colleague's row and lock
++  // a real admin out. The allowlist is a committee, not a mailing list; 64 is
++  // far above any plausible size and the ordering makes it deterministic.
+   const { data, error } = await supabase
+     .from("admins")
+     .select("email")
+-    .limit(1);
++    .order("email")
++    .limit(64);
+ 
+   if (error) return { isAdmin: false, reason: error.message };
+-  if (Array.isArray(data) && data.length > 0) return { isAdmin: true };
+ 
+-  // The read returned nothing: either not an admin, or the allowlist is
+-  // empty. Both need the same fix — add the address to public.admins.
++  // MEMBERSHIP, not readability. RLS already scopes this read to the caller
++  // (`using (public.is_admin() or lower(email) = public.current_email())` in
++  // 0001_init.sql), so `data.length > 0` has always meant "this person is
++  // listed" — but it meant that only by accident of the policy, and the
++  // function is named checkAdmin. If that policy is ever loosened (a debugging
++  // session, a migration that forgets it), a bare length check would open the
++  // dashboard to every signed-in user. So the comparison is made here too.
++  //
++  // Case-insensitive ON PURPOSE, mirroring `is_admin()`'s
++  // `lower(a.email) = lower(jwt ->> 'email')`: `admins.email` is plain text
++  // with no normalisation and no trigger, so a row stored as "Ash@Gmail.com"
++  // must still match a session email of "ash@gmail.com". Filtering in the query
++  // instead would be wrong both ways — `.eq()` compares case-sensitively in
++  // Postgres and would lock that admin out, and `.ilike()` would treat the `_`
++  // in an ordinary address as a single-character wildcard.
++  const listed =
++    Array.isArray(data) &&
++    data.some((row) => String(row?.email || "").trim().toLowerCase() === email);
 +
-+    // Round 82 (S2): a .reveal that MOUNTS LATER was never observed, and an
-+    // unobserved .reveal keeps `opacity: 0` — that is invisible content, not a
-+    // missing animation. The scan above runs once in a layout effect, so it
-+    // only ever sees the first render of the view. That is not hypothetical:
-+    // NextProgram returns null until nextEvent() finds a date, and it is seeded
-+    // from the curated list, whose last entry is 2026-12-18. From the day after
-+    // that, the homepage's feature card exists only once the stored events
-+    // resolve — after this effect has run — and it stayed invisible until the
-+    // visitor changed tab or language.
-+    //
-+    // childList only, deliberately: the logo flight writes a transform on every
-+    // scroll frame, and an observer that watched attributes would wake for each
-+    // of those writes, which is the exact cost Round 51 removed.
-+    let mo = null;
-+    if (typeof MutationObserver === "function" && document.body) {
-+      mo = new MutationObserver((records) => {
-+        records.forEach((rec) => rec.addedNodes.forEach(scan));
-+      });
-+      mo.observe(document.body, { childList: true, subtree: true });
-+    }
-+    return () => {
-+      if (io) io.disconnect();
-+      if (mo) mo.disconnect();
-+    };
-   }, [tab, lang]);
++  if (listed) return { isAdmin: true };
++
++  // Nothing matched: either not an admin, or the allowlist is empty. Both need
++  // the same fix — add the address to public.admins.
+   return { isAdmin: false, reason: "not-listed" };
+ }
+diff --git a/src/admin/useAdminSession.js b/src/admin/useAdminSession.js
+index 786e4c8..70fcfb8 100644
+--- a/src/admin/useAdminSession.js
++++ b/src/admin/useAdminSession.js
+@@ -16,6 +16,11 @@ export default function useAdminSession() {
  
    useEffect(() => {
-diff --git a/src/components/ContactView.jsx b/src/components/ContactView.jsx
-index d1538b3..d3617f9 100644
---- a/src/components/ContactView.jsx
-+++ b/src/components/ContactView.jsx
-@@ -141,7 +141,22 @@ export default function ContactView({ t, lang, flash }) {
-                 if (msgErr) setMsgErr(false);
-               }}
-               placeholder={t.messagePh}
--              required
-+              /* Round 82 (the Round 81 finding): NO `required` here. Native
-+                 constraint validation runs BEFORE the submit handler, so with
-+                 `required` on a completely empty textarea the browser blocked
-+                 the submission and showed its own English bubble — the site's
-+                 bilingual line under the field, its aria-invalid and its
-+                 focus-move never happened for the most common mistake of all.
-+                 `aria-required="true"` stays, so a screen reader still
-+                 announces the field as required, and requiredErrors() below
-+                 still rejects blank AND whitespace-only.
-+
-+                 The narrower `noValidate` on the <form> was considered and
-+                 rejected: it would also switch off the native format check on
-+                 `type="email"`, and formGuard.js validates no email format —
-+                 so a malformed address would reach the committee's inbox. This
-+                 way the empty-message case belongs to the site's own
-+                 validation and nothing else is given up. */
-               aria-required="true"
-               aria-invalid={msgErr ? true : undefined}
-               aria-describedby={msgErr ? "ct-message-err" : undefined}
-diff --git a/src/components/Header.jsx b/src/components/Header.jsx
-index f742b6f..8744021 100644
---- a/src/components/Header.jsx
-+++ b/src/components/Header.jsx
-@@ -36,7 +36,33 @@ const Header = forwardRef(function Header(
-   useEffect(() => {
-     const root = document.documentElement;
-     root.classList.toggle("drawer-open", menuOpen);
--    return () => root.classList.remove("drawer-open");
-+    if (!menuOpen) return () => root.classList.remove("drawer-open");
-+
-+    /* Round 82 (S6): the lock can cost the visitor their place. Making the
-+       document unscrollable is exactly the change that makes an engine clamp a
-+       scroll offset it can no longer represent, so the page behind the menu can
-+       come back at the top — the "it jumped" half of the same report. The
-+       offset is taken at open and put back at close, in THIS effect, so there
-+       is still one mechanism and one owner of the drawer's lifecycle rather
-+       than a second scroll-lock competing with the class above.
-+
-+       It is put back only when it was actually lost, so where the engine
-+       preserved the position (desktop Chrome does) this does nothing at all. */
-+    const openedAtScroll = window.scrollY || 0;
-+    return () => {
-+      root.classList.remove("drawer-open");
-+      if ((window.scrollY || 0) === openedAtScroll) return;
-+      // `html { scroll-behavior: smooth }` governs programmatic scrolls too, so
-+      // "instant" is not a preference here: without it, closing the menu would
-+      // GLIDE the page back instead of simply never having moved it.
-+      try {
-+        window.scrollTo({ top: openedAtScroll, left: 0, behavior: "instant" });
-+      } catch {
-+        // An engine whose ScrollBehavior enum predates "instant" rejects the
-+        // whole options dictionary. Gliding beats throwing in a cleanup.
-+        window.scrollTo(0, openedAtScroll);
-+      }
-+    };
-   }, [menuOpen]);
-   const menuBtnRef = useRef(null);
-   const drawerRef = useRef(null);
-diff --git a/src/styles.css b/src/styles.css
-index ca9c06e..c98d60a 100644
---- a/src/styles.css
-+++ b/src/styles.css
-@@ -619,11 +619,12 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
-   transform: rotate(8deg) translate(16px, -4px) scale(1.03);
-   transition-delay: 0.18s;
- }
--.stack-skeleton {
--  background: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
--  background-size: 200% 100%;
--  animation: shimmer 1.4s linear infinite;
--}
-+/* Round 82 (S5): the shimmer moved onto a composited pseudo-element — see
-+   `shimmerSlide` under the shelf skeletons for the why and for the arithmetic
-+   that makes the sweep identical. `.stack-photo` is already `position:
-+   absolute`, so this adds the clip and NOTHING else: a `position: relative`
-+   here would take the skeleton out of the fan and break the stack. */
-+.stack-skeleton { overflow: hidden; }
- /* Desktop keeps all three cards in one horizontal row, whatever the width:
-    they shrink gracefully instead of wrapping into a second line. */
- @media (min-width: 768px) {
-@@ -644,17 +645,66 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
- .skeleton-thumb {
-   aspect-ratio: 16 / 9;
-   border-radius: 6px;
--  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
--  background-size: 200% 100%;
--  animation: shimmer 1.4s linear infinite;
-+  position: relative;
-+  overflow: hidden;
- }
- .skeleton-line {
-   height: 12px;
-   margin: 10px 12px 12px;
-   border-radius: 4px;
--  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
--  background-size: 200% 100%;
--  animation: shimmer 1.4s linear infinite;
-+  position: relative;
-+  overflow: hidden;
-+}
-+
-+/* Round 82 (S5): the same sweep, moved off the main thread.
-+
-+   `background-position` is a PAINT-only property. An infinite 1.4s animation on
-+   it repaints its box every frame, on the CPU, and these placeholders appear in
-+   groups — six per shelf while it reads a playlist over the network, three per
-+   fanned stack — exactly while the visitor is at the top of the homepage and
-+   the logo flight is running. So the loading state was competing with the one
-+   animation the site is built around.
-+
-+   A translated layer is composited instead, and the travel is identical. With
-+   `background-size: 200% 100%` on a box of width w, `background-position: P%`
-+   puts the gradient's left edge at (w - 2w) * P/100 = -w*P/100:
-+
-+     P = 200%  ->  -2w        P = -200%  ->  +2w
-+
-+   On a pseudo-element that is itself 2w wide, `translateX(Q%)` is a percentage
-+   of ITS OWN width, so Q = -100% -> -2w and Q = +100% -> +2w. Same gradient,
-+   same 200% width, same 1.4s, same linear timing, same direction — including
-+   the quarter of the cycle where the gradient has travelled clear of the box
-+   and the placeholder shows through, which is the pause in the existing sweep.
-+
-+   `.gallery-card img.ph` keeps the background-position version below. An <img>
-+   is a replaced element: it renders no ::before and no ::after in any browser,
-+   so giving it a layer would mean adding a DOM node for it, which this round's
-+   charter rules out as unnecessary. Its shimmer is also the shortest-lived of
-+   the four — same-origin curated photographs — and it is already covered by
-+   prefers-reduced-motion. */
-+@keyframes shimmerSlide {
-+  from { transform: translateX(-100%); }
-+  to { transform: translateX(100%); }
-+}
-+.stack-skeleton::after,
-+.skeleton-thumb::after,
-+.skeleton-line::after {
-+  content: "";
-+  position: absolute;
-+  top: 0;
-+  left: 0;
-+  width: 200%;
-+  height: 100%;
-+  background-size: 100% 100%;
-+  animation: shimmerSlide 1.4s linear infinite;
-+}
-+.stack-skeleton::after {
-+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
-+}
-+.skeleton-thumb::after,
-+.skeleton-line::after {
-+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
- }
- /* Round 70 — the in-page player: a video previews where the visitor stands,
-    in a dialog over the page; YouTube itself is one button away. */
-@@ -1898,10 +1948,34 @@ html.drawer-open .app-logo { opacity: 0; }
-    (very obvious on iOS, where the body rubber-bands behind a fixed panel), and
-    the menu itself scrolls if the viewport is too short for five rows. */
- html.drawer-open body { overflow: hidden; }
-+/* Round 82 (S6): the rule above is not enough on iOS Safari. Touch scrolling
-+   there is driven by the viewport, and a document made unscrollable by
-+   `overflow` still pans under a finger — the page sliding around behind the
-+   open menu. `touch-action` removes the GESTURE rather than the scrollbar, and
-+   it goes on the root element because the root is the element that scrolls.
-+   The declaration `button, a, ... { touch-action: manipulation }` further up
-+   does not defeat it: the used value is the INTERSECTION of every touch-action
-+   from the touched element up to the scrolling one, and `none` intersected with
-+   anything is `none`.
-+
-+   The drawer keeps its own vertical pan below, so a viewport too short for five
-+   rows still scrolls the menu: the walk from inside the drawer stops at the
-+   drawer's own scroll container and never reaches this rule.
-+
-+   The cost, stated plainly: while the menu is open the page cannot be
-+   pinch-zoomed either. `touch-action: pinch-zoom` would allow it, but Safari's
-+   support for that value is unreliable, and a value an engine does not
-+   understand is dropped whole — which would silently remove the lock in the one
-+   browser this exists for. The menu is a transient modal that closes on Escape,
-+   on a tap outside and on choosing a tab, and zoom returns the instant it does. */
-+html.drawer-open { touch-action: none; }
- .nav-drawer {
-   max-height: calc(100dvh - var(--header-h, 80px) - 8px);
-   overflow-y: auto;
-   overscroll-behavior: contain;
-+  /* Round 82 (S6): the drawer's own gesture, declared so the root lock above
-+     cannot be read as covering it. */
-+  touch-action: pan-y;
- }
- .nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
- .nav-drawer .tab-btn {
-@@ -1942,6 +2016,18 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
-   .toast { animation: none !important; transform: translateX(-50%) !important; }
-   .lightbox, .lightbox-figure, .lightbox-figure img { animation: none !important; }
-   .gallery-card img.ph { animation: none !important; }
-+  /* Round 82 (S5): three of the four shimmer sites were MISSING from this
-+     block — `.stack-skeleton`, `.skeleton-thumb` and `.skeleton-line` kept
-+     animating forever for a visitor who had asked the system not to move
-+     things. An infinite animation is precisely what this preference exists to
-+     stop. They animate on a pseudo-element now, so that is what must be named.
-+     `transform: none` parks the layer at the same offset the gallery
-+     placeholder already sits at under this preference (background-position's
-+     initial 0%), so a loading shelf still reads as loading — it just holds
-+     still, and all four sites hold still identically. */
-+  .stack-skeleton::after,
-+  .skeleton-thumb::after,
-+  .skeleton-line::after { animation: none !important; transform: none !important; }
- }
+     let alive = true;
++    // Assigned inside the async work below, read by the cleanup at the bottom.
++    // It cannot be returned from there: a `return` inside an async function
++    // becomes the value of a promise nobody reads, so the subscription this
++    // hook opens was never closed and one listener piled up per mount.
++    let subscription = null;
  
- /* ================================================================
-diff --git a/tests/dom/contact-interactions.test.jsx b/tests/dom/contact-interactions.test.jsx
-index 3becb8b..f9a8883 100644
---- a/tests/dom/contact-interactions.test.jsx
-+++ b/tests/dom/contact-interactions.test.jsx
-@@ -17,17 +17,21 @@ import { submitForm } from "../../src/utils/submitForm.js";
-  * TWO FINDINGS this file is built around, both discovered by probing rather
-  * than assuming:
-  *
-- * 1. The textarea carries `required`, and happy-dom implements constraint
-- *    validation exactly as browsers do: with the field completely EMPTY the
-- *    submit event never fires, so `submit()` in ContactView never runs. The
-- *    custom error UI is therefore reachable only for a message that is
-- *    whitespace-only — native `required` accepts `"   "` as a value, while
-- *    `requiredErrors()` trims it and flags it. That is the case tested below,
-- *    and it is a real user path (paste a few spaces, hit Send). The
-- *    fully-empty case is handled by the browser's own bubble and is NOT
-- *    testable here or in any browser-automation tool without disabling native
-- *    validation. See the round 81 report: the custom path being dead for the
-- *    empty case is logged as a production finding, not fixed.
-+ * 1. Round 82 FIXED the one Round 81 could only document. The textarea carried
-+ *    `required`, and happy-dom implements constraint validation exactly as
-+ *    browsers do: with the field completely EMPTY the submit event never fired,
-+ *    so `submit()` in ContactView never ran, and the site's own bilingual error
-+ *    line, its aria-invalid and its focus-move were unreachable for the most
-+ *    common mistake of all — the browser answered with its own English bubble
-+ *    instead. Round 81 could therefore only test the whitespace-only case
-+ *    (native `required` accepts `"   "`, while `requiredErrors()` trims it and
-+ *    flags it).
+     (async () => {
+       const supabase = await getSupabase();
+@@ -48,12 +53,17 @@ export default function useAdminSession() {
+       const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+         apply(session);
+       });
++      subscription = sub?.subscription ?? null;
+ 
+-      return () => sub?.subscription?.unsubscribe?.();
++      // Unmounted while the session was still being read: the cleanup below has
++      // already run and will never see this subscription, so drop it here or it
++      // leaks exactly as before.
++      if (!alive) subscription?.unsubscribe?.();
+     })();
+ 
+     return () => {
+       alive = false;
++      subscription?.unsubscribe?.();
+     };
+   }, []);
+ 
+diff --git a/src/components/EventsView.jsx b/src/components/EventsView.jsx
+index fe1d2d5..6aa6482 100644
+--- a/src/components/EventsView.jsx
++++ b/src/components/EventsView.jsx
+@@ -1,6 +1,6 @@
+ import { Fragment } from "react";
+ import { User, MapPin, Bell, BellRing, CalendarPlus, Clock } from "lucide-react";
+-import { eventSchemaOrg } from "../utils/events.js";
++import { eventSchemaOrg, jsonLdText } from "../utils/events.js";
+ import { dateParts, countdownLabel, formatFullDate, downloadIcs } from "../utils/calendar.js";
+ import FestivalCalendar from "./FestivalCalendar.jsx";
+ 
+@@ -59,7 +59,7 @@ export default function EventsView({ t, lang, events, notify, onToggleNotify, fl
+               {ld && (
+                 <script
+                   type="application/ld+json"
+-                  dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
++                  dangerouslySetInnerHTML={{ __html: jsonLdText(ld) }}
+                 />
+               )}
+               <div className="event-row">
+diff --git a/src/utils/events.js b/src/utils/events.js
+index f672204..4346bde 100644
+--- a/src/utils/events.js
++++ b/src/utils/events.js
+@@ -341,3 +341,27 @@ export function eventSchemaOrg(e, lang = "en") {
+     inLanguage: lang === "kn" ? "kn" : "en",
+   };
+ }
++
++/**
++ * Serialize a schema.org object for a `<script type="application/ld+json">`
++ * data block.
 + *
-+ *    The attribute is now gone, `aria-required="true"` stays, and BOTH cases are
-+ *    tested below. `noValidate` on the <form> was the proposed fix and was
-+ *    rejected: it would also have switched off the native format check on
-+ *    `type="email"`, and formGuard.js validates no email format, so a malformed
-+ *    address would have reached the committee's inbox.
-  *
-  * 2. The velocity guard measures `Date.now()` against a mount timestamp, so it
-  *    is tested with fake timers — `toFake: ["Date"]` only, because faking
-@@ -67,6 +71,48 @@ beforeEach(() => {
- });
- 
- describe("round 81 — the contact form validates what the visitor types", () => {
-+  /* Round 82: this test could not exist before, and that was the finding. With
-+     `required` on the textarea, happy-dom blocked the submit event for a
-+     completely empty field exactly as a browser does, so the site's own
-+     validation never ran. It fails against the Round 81 source and passes
-+     against Round 82's — which is what makes it a regression test rather than a
-+     restatement of the code. */
-+  it("refuses a COMPLETELY EMPTY message in the site's own words, not the browser's", async () => {
-+    const user = userEvent.setup({ delay: null });
-+    const { flash } = setup();
-+    await user.type(screen.getByLabelText(t.fullName), "Asha");
-+    pastGuard();
++ * `JSON.stringify` escapes quotes and backslashes but NOT `<`, and an HTML
++ * parser ends a script element at the first `</script` it sees — it does not
++ * care that the characters are inside a JSON string. `name` and `location.name`
++ * come straight off an event row, which is dashboard-entered free text, so a
++ * title carrying `</script>` would close the block early and the rest would be
++ * parsed as markup. Replacing `<` with its JSON escape closes that: `\u003c` is
++ * the same character to `JSON.parse`, so the structured data is byte-for-byte
++ * equivalent to a crawler, and there is no `<` left in the text to end the
++ * element.
++ *
++ * This is defence in depth, not a hole being exploited today: the CSP in
++ * vercel.json has no `'unsafe-inline'` in script-src, so an injected `<script>`
++ * or inline event handler is already blocked. What survives that CSP is a
++ * `<meta http-equiv="refresh">` redirect and corrupted markup, which is enough
++ * to be worth one replace call.
++ */
++export function jsonLdText(ld) {
++  return JSON.stringify(ld).replace(/</g, "\\u003c");
++}
+diff --git a/tests/dom/admin-session-interactions.test.jsx b/tests/dom/admin-session-interactions.test.jsx
+new file mode 100644
+index 0000000..17fd2d4
+--- /dev/null
++++ b/tests/dom/admin-session-interactions.test.jsx
+@@ -0,0 +1,188 @@
++import { describe, expect, it, vi, beforeEach } from "vitest";
++import { renderHook, waitFor, act } from "@testing-library/react";
++import useAdminSession from "../../src/admin/useAdminSession.js";
++import { getSupabase, checkAdmin } from "../../src/admin/client.js";
 +
-+    await user.click(sendButton());
++/**
++ * Round 83 — the dashboard's auth subscription is closed when the dashboard is.
++ *
++ * `useAdminSession` opened a Supabase `onAuthStateChange` listener and returned
++ * its unsubscribe from inside an ASYNC function, where it becomes the value of a
++ * promise nobody reads. The effect's real cleanup only flipped an `alive` flag,
++ * so every mount left a live listener behind. `apply()` guards with
++ * `if (!alive) return`, so nothing wrote state after unmount — the leak was
++ * listeners accumulating, not a crash, which is exactly why it went unnoticed.
++ *
++ * This is a behavioural test: the SDK is replaced at the module seam the hook
++ * itself uses (`../../src/admin/client.js`), and the assertions are on whether
++ * the recorded `unsubscribe` was called. Nothing reads the hook's source text.
++ *
++ * happy-dom limits, stated: there is no real Supabase here, no token refresh and
++ * no OAuth redirect. What is proved is the hook's own cleanup contract — that it
++ * subscribes once per mount and unsubscribes once per unmount, including when
++ * the unmount lands in the middle of the async work.
++ */
 +
-+    const field = messageField();
-+    // Nothing was typed into it at all.
-+    expect(field).toHaveValue("");
-+    expect(field).toHaveAttribute("aria-invalid", "true");
-+    expect(field).toHaveAttribute("aria-describedby", "ct-message-err");
-+    expect(field).toHaveFocus();
-+    expect(screen.getByText(t.messageRequired)).toBeInTheDocument();
-+    // and the message the visitor was told is the site's bilingual line
-+    expect(t.messageRequired).toBe("Please write a message first");
-+    expect(submitForm).not.toHaveBeenCalled();
-+    expect(flash).not.toHaveBeenCalled();
-+  });
++/** Records the unsubscribe the hook is supposed to call. */
++const fake = vi.hoisted(() => ({ unsubscribe: null, listeners: 0 }));
 +
-+  it("asks for the message in the DOM's own language, without the native one", () => {
-+    setup();
-+    const field = messageField();
++vi.mock("../../src/admin/client.js", () => ({
++  getSupabase: vi.fn(),
++  checkAdmin: vi.fn(),
++}));
 +
-+    // `aria-required` is the promise to an assistive-technology user; `required`
-+    // is the browser's licence to intercept the submit event before the site's
-+    // validation can run. Round 82 keeps the first and drops the second.
-+    expect(field).toHaveAttribute("aria-required", "true");
-+    expect(field.hasAttribute("required")).toBe(false);
-+    // The form is deliberately NOT noValidate: the native format check on the
-+    // email input is still wanted, because formGuard.js validates no format.
-+    expect(field.closest("form").hasAttribute("novalidate")).toBe(false);
-+    expect(field.closest("form").querySelector('input[type="email"]')).not.toBeNull();
-+  });
-+
-   it("refuses a whitespace-only message, says why under the field, and moves focus to it", async () => {
-     const user = userEvent.setup({ delay: null });
-     const { flash } = setup();
-diff --git a/tests/dom/navigation-interactions.test.jsx b/tests/dom/navigation-interactions.test.jsx
-index c2b601a..1e263ad 100644
---- a/tests/dom/navigation-interactions.test.jsx
-+++ b/tests/dom/navigation-interactions.test.jsx
-@@ -233,3 +233,123 @@ describe("round 81 — the shared focus trap skips what cannot take focus", () =
-     expect(trigger).toHaveFocus();
-   });
- });
-+
-+/* Round 82 (S6) — the other half of the drawer's lifecycle: the scroll offset.
-+
-+   Making the document unscrollable is exactly the change that makes an engine
-+   clamp an offset it can no longer represent, so the page behind the menu could
-+   come back at the top. Nothing put it back before this round.
-+
-+   happy-dom has no scrolling and no layout, so the offset is stood in for
-+   directly by stubbing `window.scrollY`, and `window.scrollTo` is recorded
-+   rather than performed. What this proves is the COMPONENT'S logic — that it
-+   takes the offset at open, compares at close, and restores instantly only when
-+   it was actually lost. It does not prove that iOS Safari clamps, or that it
-+   honours `behavior: "instant"`; both remain real-device questions. */
-+describe("round 82 (S6) — the open drawer gives the scroll position back", () => {
-+  /** Stand in for a page scrolled `y` px down. */
-+  const atScroll = (y) => vi.stubGlobal("scrollY", y);
-+  const recorder = () => {
-+    const fn = vi.fn();
-+    vi.stubGlobal("scrollTo", fn);
-+    return fn;
++/** A supabase stand-in exposing only what the hook touches. */
++function makeSupabase(session = { user: { email: "asha@omkarsamithi.com" } }) {
++  return {
++    auth: {
++      getSession: async () => ({ data: { session } }),
++      // The callback is not invoked here: this round is about closing the
++      // subscription, not about the auth events that flow through it.
++      onAuthStateChange: (_callback) => {
++        fake.listeners += 1;
++        return {
++          data: {
++            subscription: { unsubscribe: () => fake.unsubscribe("listener") },
++          },
++        };
++      },
++    },
 +  };
++}
 +
-+  it("puts the visitor back where they were when the lock cost the offset", async () => {
-+    const user = userEvent.setup();
-+    const scrollTo = recorder();
-+    atScroll(400);
-+    render(<Harness />);
++/** A promise the test resolves by hand, to time an unmount precisely. */
++function deferred() {
++  let resolve;
++  const promise = new Promise((r) => {
++    resolve = r;
++  });
++  return { promise, resolve };
++}
 +
-+    await openDrawer(user);
-+    expect(document.documentElement).toHaveClass("drawer-open");
++beforeEach(() => {
++  fake.unsubscribe = vi.fn();
++  fake.listeners = 0;
++  // Reset then set, every test. `mockImplementationOnce` was tried first and is
++  // deliberately not used: a once-implementation that a test never consumes
++  // stays queued and is served to a LATER test, so one mistimed test silently
++  // changes another's result. Plain implementations, reset here, cannot leak.
++  vi.mocked(getSupabase).mockReset();
++  vi.mocked(checkAdmin).mockReset();
++  vi.mocked(getSupabase).mockImplementation(async () => makeSupabase());
++  vi.mocked(checkAdmin).mockImplementation(async () => ({ isAdmin: true }));
++});
 +
-+    // What an engine does when the document stops being scrollable.
-+    atScroll(0);
++describe("round 83 — the hook reaches a status, and cleans up after itself", () => {
++  it("subscribes once and reports ready for an allow-listed admin", async () => {
++    const { result } = renderHook(() => useAdminSession());
 +
-+    await user.keyboard("{Escape}");
++    await waitFor(() => expect(result.current.status).toBe("ready"));
 +
-+    expect(document.documentElement).not.toHaveClass("drawer-open");
-+    expect(scrollTo).toHaveBeenCalledTimes(1);
-+    // "instant" is not a preference: `html { scroll-behavior: smooth }` governs
-+    // programmatic scrolls too, so without it closing the menu would GLIDE the
-+    // page back — the jump this exists to prevent.
-+    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
++    expect(fake.listeners).toBe(1);
++    expect(fake.unsubscribe).not.toHaveBeenCalled();
 +  });
 +
-+  it("does nothing at all when the engine preserved the position", async () => {
-+    const user = userEvent.setup();
-+    const scrollTo = recorder();
-+    atScroll(400);
-+    render(<Harness />);
-+
-+    await openDrawer(user);
-+    await user.keyboard("{Escape}");
-+
-+    // Desktop Chrome keeps the offset; a redundant scrollTo there would be a
-+    // jump the visitor never asked for.
-+    expect(scrollTo).not.toHaveBeenCalled();
-+  });
-+
-+  it("gives the position back when the drawer closes by choosing a tab", async () => {
-+    const user = userEvent.setup();
-+    const scrollTo = recorder();
-+    atScroll(720);
-+    render(<Harness />);
-+    const inDrawer = await openDrawer(user);
-+    atScroll(0);
-+
-+    await user.click(inDrawer.getByRole("button", { name: TAB_LABELS[1] }));
-+
-+    expect(scrollTo).toHaveBeenCalledWith({ top: 720, left: 0, behavior: "instant" });
-+  });
-+
-+  it("gives the position back if the header unmounts with the drawer open", async () => {
-+    // menuOpen is the header's own state, not a prop, so the drawer has to be
-+    // opened the way a visitor opens it.
-+    const user = userEvent.setup();
-+    const scrollTo = recorder();
-+    atScroll(400);
-+    const { unmount } = render(<Harness />);
-+
-+    await openDrawer(user);
-+    expect(document.documentElement).toHaveClass("drawer-open");
-+    atScroll(0);
++  it("closes the subscription when the dashboard unmounts", async () => {
++    const { result, unmount } = renderHook(() => useAdminSession());
++    await waitFor(() => expect(result.current.status).toBe("ready"));
 +
 +    unmount();
 +
-+    expect(document.documentElement).not.toHaveClass("drawer-open");
-+    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
++    // THE fix. Before it, this stayed at 0 and the listener lived on.
++    expect(fake.unsubscribe).toHaveBeenCalledTimes(1);
++    expect(fake.unsubscribe).toHaveBeenCalledWith("listener");
 +  });
 +
-+  it("never scrolls for a drawer that was not open", () => {
-+    const scrollTo = recorder();
-+    atScroll(400);
-+    const { unmount } = render(<Harness />);
++  it("does not accumulate a listener per mount", async () => {
++    for (let i = 0; i < 3; i += 1) {
++      const { result, unmount } = renderHook(() => useAdminSession());
++      await waitFor(() => expect(result.current.status).toBe("ready"));
++      unmount();
++    }
++
++    expect(fake.listeners).toBe(3);
++    expect(fake.unsubscribe).toHaveBeenCalledTimes(3);
++  });
++
++  it("closes it even when the dashboard goes away mid-round-trip", async () => {
++    // The case the effect cleanup alone cannot cover: the effect has already
++    // returned, and the subscription is created afterwards, so it has to be
++    // dropped where it is created. The unmount must land while checkAdmin is in
++    // flight — unmounting EARLIER is a different path, where the hook sees
++    // `alive === false` straight after getSupabase and never subscribes at all.
++    const gate = deferred();
++    vi.mocked(checkAdmin).mockImplementation(() => gate.promise);
++
++    const { unmount } = renderHook(() => useAdminSession());
++    await waitFor(() => expect(checkAdmin).toHaveBeenCalledTimes(1));
++    expect(fake.listeners).toBe(0);
 +
 +    unmount();
++    expect(fake.unsubscribe).not.toHaveBeenCalled();
 +
-+    expect(scrollTo).not.toHaveBeenCalled();
-+  });
-+
-+  it("falls back rather than throwing where the instant option is not understood", async () => {
-+    const user = userEvent.setup();
-+    // An engine whose ScrollBehavior enum predates "instant" rejects the whole
-+    // options dictionary. A throw out of an effect cleanup would take the header
-+    // with it, so the fallback has to be there.
-+    const scrollTo = vi.fn((arg) => {
-+      if (arg && typeof arg === "object") throw new TypeError("not a valid ScrollBehavior");
++    await act(async () => {
++      gate.resolve({ isAdmin: true });
 +    });
-+    vi.stubGlobal("scrollTo", scrollTo);
-+    atScroll(400);
-+    render(<Harness />);
 +
-+    await openDrawer(user);
-+    atScroll(0);
-+    await user.keyboard("{Escape}");
++    expect(fake.listeners).toBe(1);
++    expect(fake.unsubscribe).toHaveBeenCalledTimes(1);
++  });
 +
-+    expect(scrollTo).toHaveBeenCalledTimes(2);
-+    expect(scrollTo).toHaveBeenLastCalledWith(0, 400);
-+    expect(document.documentElement).not.toHaveClass("drawer-open");
++  it("never subscribes when the dashboard goes away before the client resolves", async () => {
++    // The other side of the same race, and the reason the guard above is not
++    // simply "always unsubscribe": here the hook bails out before opening
++    // anything, so there must be no listener and no call.
++    const gate = deferred();
++    vi.mocked(getSupabase).mockImplementation(() => gate.promise);
++
++    const { unmount } = renderHook(() => useAdminSession());
++    unmount();
++
++    await act(async () => {
++      gate.resolve(makeSupabase());
++    });
++
++    expect(fake.listeners).toBe(0);
++    expect(fake.unsubscribe).not.toHaveBeenCalled();
++    expect(checkAdmin).not.toHaveBeenCalled();
++  });
++
++  it("never subscribes when the client is not configured", async () => {
++    vi.mocked(getSupabase).mockImplementation(async () => null);
++
++    const { result, unmount } = renderHook(() => useAdminSession());
++    await waitFor(() => expect(result.current.status).toBe("unconfigured"));
++
++    unmount();
++
++    expect(fake.listeners).toBe(0);
++    // Nothing was opened, so there is nothing to close — and calling
++    // unsubscribe on a null subscription must not throw.
++    expect(fake.unsubscribe).not.toHaveBeenCalled();
++  });
++
++  it("reports not-admin for a signed-in person who is not listed", async () => {
++    vi.mocked(checkAdmin).mockImplementation(async () => ({
++      isAdmin: false,
++      reason: "not-listed",
++    }));
++
++    const { result } = renderHook(() => useAdminSession());
++    await waitFor(() => expect(result.current.status).toBe("not-admin"));
++
++    expect(result.current.reason).toBe("not-listed");
++    expect(fake.listeners).toBe(1);
++  });
++
++  it("reports signed-out when there is no session, and still cleans up", async () => {
++    vi.mocked(getSupabase).mockImplementation(async () => makeSupabase(null));
++
++    const { result, unmount } = renderHook(() => useAdminSession());
++    await waitFor(() => expect(result.current.status).toBe("signed-out"));
++
++    unmount();
++
++    expect(fake.listeners).toBe(1);
++    expect(fake.unsubscribe).toHaveBeenCalledTimes(1);
 +  });
 +});
-diff --git a/tests/dom/reveal-interactions.test.jsx b/tests/dom/reveal-interactions.test.jsx
+diff --git a/tests/dom/footer-directions-interactions.test.jsx b/tests/dom/footer-directions-interactions.test.jsx
 new file mode 100644
-index 0000000..5ed2748
+index 0000000..3247036
 --- /dev/null
-+++ b/tests/dom/reveal-interactions.test.jsx
-@@ -0,0 +1,264 @@
++++ b/tests/dom/footer-directions-interactions.test.jsx
+@@ -0,0 +1,138 @@
 +import { describe, expect, it, vi, beforeEach } from "vitest";
-+import { useState } from "react";
-+import { render, screen, within } from "@testing-library/react";
-+import userEvent from "@testing-library/user-event";
++import { render, screen, waitFor } from "@testing-library/react";
 +import App from "../../src/App.jsx";
 +import { translations } from "../../src/data/content.js";
++import { loadEvents } from "../../src/utils/events.js";
 +
 +/**
-+ * Round 82 (S2) — the scroll-reveal, and what happens to content that arrives
-+ * after the first paint.
++ * Round 83 — the footer's "Get Directions" link follows the LIVE program list.
 + *
-+ * THE DEFECT. The reveal scan ran once, in a layout effect keyed on the view and
-+ * the language, so it only ever saw a view's first render. An element carrying
-+ * `.reveal` that mounted LATER was never observed — and an unobserved `.reveal`
-+ * keeps `opacity: 0`, which is invisible content, not a missing animation. The
-+ * trigger is dated, not hypothetical: `NextProgram` returns null until
-+ * `nextEvent()` finds a date, it is seeded from the curated list whose last
-+ * entry is 2026-12-18, and the stored events resolve afterwards. From the day
-+ * after that date the homepage's feature card mounts after the scan has run, and
-+ * stays invisible until the visitor changes tab or language.
++ * It used to read `t.eventsList[0]?.venue`: the first entry of the CURATED
++ * fallback, which is the April program whatever the dashboard says. So the day a
++ * program is held somewhere else and entered through the dashboard, the footer
++ * would have sent visitors to the old address. It went unnoticed because every
++ * curated row names the same temple.
 + *
-+ * HOW THIS IS TESTED, and the limit of it. The IntersectionObserver is replaced
-+ * with a recorder, because happy-dom's own implementation never invokes its
-+ * callback — so "an element that enters the viewport becomes visible" CANNOT be
-+ * tested here, and is not claimed. What is tested is the contract the effect
-+ * actually owns: which elements it hands to an observer, when, whether it hands
-+ * a late one over at all, whether it stops watching a revealed one, and whether
-+ * both observers are disconnected. The MutationObserver is the REAL happy-dom
-+ * one, and the late element is inserted by a REAL React state change, so the
-+ * path under test is the same one NextProgram will take.
++ * The only way to see the difference in a test is to make the live list disagree
++ * with the curated one, so `loadEvents` is mocked at the module seam App uses.
++ * Nothing else is mocked: the rest of App renders for real, and the shared
++ * network blocker stays silent because the loader never runs.
 + *
-+ * happy-dom has no layout and no cascade: nothing here proves an element is
-+ * genuinely on screen, and nothing here proves WebKit delivers an intersection
-+ * callback during a transform animation. That remains a real-browser question.
++ * happy-dom limits: there is no layout, so nothing here proves the link is
++ * visible or that Google Maps accepts the query. What is proved is which venue
++ * the href is built from.
 + */
 +
-+const en = translations.en;
++const t = translations.en;
 +
-+/** 15 October 2026: the curated list still has a program ahead of it. */
++vi.mock("../../src/utils/events.js", async (importOriginal) => {
++  // Keep every other export real — upcomingEvents, sortedByDate and rollDates
++  // are the functions under test as much as the link is. Only the loader, which
++  // would otherwise fall back to the curated list, is replaced.
++  const actual = await importOriginal();
++  return { ...actual, loadEvents: vi.fn() };
++});
++
++const TEMPLE = "Sri Krishna Temple, Darsait, Muscat";
++const HALL = "Shivaji Nagar Community Hall, Muscat";
++
++/** A row shape identical to what mergeEvents hands App. */
++const row = (id, date, day, mon, title, venue) => ({
++  id,
++  date,
++  day,
++  mon,
++  title,
++  guest: null,
++  venue,
++  time: "",
++});
++
++/** 15 October 2026: the April and October programs are past, November is ahead. */
 +const TODAY = new Date("2026-10-15T09:00:00.000Z");
 +
-+/**
-+ * A recorder standing in for IntersectionObserver. It keeps every element handed
-+ * to it, so a test can ask "was THIS element ever observed?" — the question the
-+ * defect turned on.
-+ */
-+function installObserverSpy() {
-+  const instances = [];
-+  class RecorderIO {
-+    constructor(callback, options) {
-+      this.callback = callback;
-+      this.options = options;
-+      this.observed = [];
-+      this.unobserved = [];
-+      this.disconnects = 0;
-+      instances.push(this);
-+    }
-+    observe(el) { this.observed.push(el); }
-+    unobserve(el) { this.unobserved.push(el); }
-+    disconnect() { this.disconnects += 1; }
-+    takeRecords() { return []; }
-+  }
-+  vi.stubGlobal("IntersectionObserver", RecorderIO);
-+  return instances;
-+}
-+
-+/** Report an intersection the way a browser would, to one observer instance. */
-+const intersect = (io, targets, isIntersecting = true) =>
-+  io.callback(targets.map((target) => ({ target, isIntersecting })), io);
-+
-+/* App plus one element that arrives on a click. This is the shape of the real
-+   defect: the view is already mounted and its scan already run, and then React
-+   inserts something that carries `.reveal`. Nothing re-runs the effect, because
-+   neither the view nor the language changed. */
-+function Scene() {
-+  const [arrived, setArrived] = useState(false);
-+  return (
-+    <>
-+      <App />
-+      <button type="button" onClick={() => setArrived(true)}>
-+        arrive
-+      </button>
-+      {arrived ? <div className="reveal">arrived late</div> : null}
-+    </>
-+  );
-+}
-+
-+const primaryNav = () => screen.getByRole("navigation", { name: "Primary" });
-+const tabButton = (label) => within(primaryNav()).getByRole("button", { name: label });
-+const reveals = () => Array.from(document.querySelectorAll(".reveal"));
-+const late = () => screen.getByText("arrived late");
++const directionsLink = () => screen.getByRole("link", { name: t.getDirections });
++const hrefOf = () => directionsLink().getAttribute("href");
 +
 +beforeEach(() => {
 +  vi.useFakeTimers({ toFake: ["Date"] });
 +  vi.setSystemTime(TODAY);
 +});
 +
-+describe("round 82 (S2) — every .reveal on the view is handed to an observer", () => {
-+  it("observes them all on the first render, exactly once each", () => {
-+    const ios = installObserverSpy();
++describe("round 83 — the directions link reads the loaded list, not the curated one", () => {
++  it("points at the venue of the NEXT program", async () => {
++    vi.mocked(loadEvents).mockResolvedValue([
++      row("e1", "2026-04-01", "1", "APR", "Omkar Jnanamrutha", TEMPLE),
++      row("live", "2026-11-20", "20", "NOV", "Autumn Utsava", HALL),
++    ]);
++
 +    render(<App />);
 +
-+    expect(ios).toHaveLength(1);
-+    const present = reveals();
-+    // A guard against a vacuous pass: the homepage really does carry reveals.
-+    expect(present.length).toBeGreaterThan(3);
-+    expect(ios[0].observed).toHaveLength(present.length);
-+    expect(new Set(ios[0].observed).size).toBe(present.length);
-+    present.forEach((el) => expect(ios[0].observed).toContain(el));
-+    // and with the trigger the design asks for, not a default
-+    expect(ios[0].options).toEqual({ rootMargin: "0px 0px -6% 0px", threshold: 0.06 });
++    await waitFor(() => expect(hrefOf()).toContain(encodeURIComponent(HALL)));
++
++    // THE fix. Before it the href was built from the curated April row, so it
++    // named the temple even though the next program is at the hall.
++    expect(hrefOf()).not.toContain(encodeURIComponent(TEMPLE));
++    expect(hrefOf()).toMatch(/^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/);
 +  });
 +
-+  it("shows an element that enters, and stops watching it so it cannot replay", () => {
-+    const ios = installObserverSpy();
++  it("falls back to the loaded list's own first row when nothing is ahead", async () => {
++    // After the last dated program of the year `programs` is empty, so the link
++    // must not go blank: the merged list still knows the venue.
++    vi.mocked(loadEvents).mockResolvedValue([
++      row("e1", "2026-04-01", "1", "APR", "Omkar Jnanamrutha", HALL),
++      row("e2", "2026-09-02", "2", "SEP", "Omkar Naadamrutha", HALL),
++    ]);
++
 +    render(<App />);
-+    const [first] = ios[0].observed;
 +
-+    intersect(ios[0], [first]);
-+
-+    expect(first).toHaveClass("in");
-+    // The unobserve IS the guarantee against a replayed entrance: once a target
-+    // is out of the observation set, a browser cannot report it again. Driving
-+    // the callback a second time by hand is not something a browser can do, so
-+    // asserting it would only test the recorder.
-+    expect(ios[0].unobserved).toEqual([first]);
-+    // The other reveals are untouched by one element arriving.
-+    expect(ios[0].observed.slice(1).some((el) => el.classList.contains("in"))).toBe(false);
++    await waitFor(() => expect(hrefOf()).toContain(encodeURIComponent(HALL)));
 +  });
 +
-+  it("leaves an element alone until it actually enters", () => {
-+    const ios = installObserverSpy();
++  it("still names the temple when the database is unreachable", async () => {
++    // The real loader resolves to the curated list when Supabase is not
++    // configured, so a visitor offline or during an outage keeps a working link.
++    vi.mocked(loadEvents).mockResolvedValue(t.eventsList);
++
 +    render(<App />);
-+    const [first] = ios[0].observed;
 +
-+    intersect(ios[0], [first], false);
++    await waitFor(() => expect(hrefOf()).toContain(encodeURIComponent(TEMPLE)));
++  });
 +
-+    expect(first).not.toHaveClass("in");
-+    expect(ios[0].unobserved).toEqual([]);
++  it("never renders an empty href, whatever the list holds", async () => {
++    vi.mocked(loadEvents).mockResolvedValue([]);
++
++    render(<App />);
++
++    // programs and events are both empty, so the chain ends at footerLocation.
++    await waitFor(() => expect(hrefOf()).toContain(encodeURIComponent(t.footerLocation)));
++    expect(hrefOf()).not.toBe("");
++  });
++
++  it("survives a row whose venue is missing", async () => {
++    vi.mocked(loadEvents).mockResolvedValue([
++      row("live", "2026-11-20", "20", "NOV", "Autumn Utsava", ""),
++      row("e1", "2026-04-01", "1", "APR", "Omkar Jnanamrutha", TEMPLE),
++    ]);
++
++    render(<App />);
++
++    // An empty venue is falsy, so the chain moves on rather than producing a
++    // maps link with no query — directionsUrl returns "" for an empty string.
++    await waitFor(() => expect(hrefOf()).not.toBe(""));
++    expect(hrefOf()).toContain(encodeURIComponent(t.footerLocation));
++  });
++
++  it("is one link, in the footer, and it opens outside the app", async () => {
++    vi.mocked(loadEvents).mockResolvedValue(t.eventsList);
++
++    render(<App />);
++    await waitFor(() => expect(loadEvents).toHaveBeenCalled());
++
++    const link = directionsLink();
++    expect(link).toHaveAttribute("target", "_blank");
++    // rel must drop the referrer AND the reverse-tabnabbing handle.
++    expect(link.getAttribute("rel")).toContain("noreferrer");
++    expect(link.closest("footer")).not.toBeNull();
 +  });
 +});
-+
-+describe("round 82 (S2) — a .reveal that mounts late is no longer invisible forever", () => {
-+  it("is picked up by the observer the moment React inserts it", async () => {
-+    const user = userEvent.setup({ delay: null });
-+    const ios = installObserverSpy();
-+    render(<Scene />);
-+
-+    const before = reveals().length;
-+    expect(screen.queryByText("arrived late")).toBeNull();
-+
-+    await user.click(screen.getByRole("button", { name: "arrive" }));
-+
-+    const arrived = late();
-+    expect(arrived).toHaveClass("reveal");
-+    expect(reveals()).toHaveLength(before + 1);
-+    // THE fix. Without the MutationObserver this element is never observed, and
-+    // an unobserved .reveal keeps opacity: 0 — invisible content.
-+    expect(ios[0].observed).toContain(arrived);
-+    // Still no second observer: one instance covers the whole life of the view.
-+    expect(ios).toHaveLength(1);
-+
-+    // and it behaves like any other reveal once it has been picked up
-+    intersect(ios[0], [arrived]);
-+    expect(arrived).toHaveClass("in");
-+  });
-+
-+  it("does not touch an element that has already been revealed", async () => {
-+    const ios = installObserverSpy();
-+    render(<Scene />);
-+    const observedBefore = ios[0].observed.length;
-+
-+    // A node that arrives already carrying `.in` — a re-mounted element whose
-+    // class survived, or markup authored as revealed — must not be re-observed,
-+    // or its entrance animation would play again for no reason.
-+    const done = document.createElement("div");
-+    done.className = "reveal in";
-+    document.body.append(done);
-+    await Promise.resolve();
-+
-+    expect(ios[0].observed).toHaveLength(observedBefore);
-+    expect(ios[0].observed).not.toContain(done);
-+  });
-+});
-+
-+describe("round 82 (S2) — the observers are cleaned up, and rebuilt per view", () => {
-+  it("disconnects both when the tree goes away", () => {
-+    const ios = installObserverSpy();
-+    const moDisconnects = [];
-+    const RealMO = window.MutationObserver;
-+    class RecorderMO extends RealMO {
-+      disconnect() {
-+        moDisconnects.push(1);
-+        return super.disconnect();
-+      }
-+    }
-+    vi.stubGlobal("MutationObserver", RecorderMO);
-+
-+    const { unmount } = render(<App />);
-+    unmount();
-+
-+    expect(ios[0].disconnects).toBe(1);
-+    expect(moDisconnects).toHaveLength(1);
-+  });
-+
-+  it("hands the next view to a fresh observer, and lets the old one go", async () => {
-+    const user = userEvent.setup({ delay: null });
-+    const ios = installObserverSpy();
-+    render(<App />);
-+
-+    await user.click(tabButton(en.events));
-+
-+    expect(ios).toHaveLength(2);
-+    expect(ios[0].disconnects).toBe(1);
-+    // The events view carries its own reveals, and they are the new observer's.
-+    expect(ios[1].observed.length).toBeGreaterThan(0);
-+    // Every reveal now on screen belongs to the new observer, and to no other.
-+    reveals().forEach((el) => {
-+      expect(ios[1].observed).toContain(el);
-+      expect(ios[0].observed).not.toContain(el);
-+    });
-+  });
-+});
-+
-+describe("round 82 (S2) — where there is no animation to protect, nothing is hidden", () => {
-+  it("reduced motion shows everything at once and watches for nothing", () => {
-+    const ios = installObserverSpy();
-+    const realMatchMedia = window.matchMedia.bind(window);
-+    vi.stubGlobal("matchMedia", (query) =>
-+      String(query).includes("prefers-reduced-motion")
-+        ? { matches: true, addEventListener() {}, removeEventListener() {} }
-+        : realMatchMedia(query),
-+    );
-+
-+    render(<App />);
-+
-+    // The stylesheet force-shows .reveal under this preference, so the effect
-+    // takes its early exit: no observer is constructed at all, and nothing is
-+    // left running to clean up.
-+    expect(ios).toHaveLength(0);
-+    expect(reveals().length).toBeGreaterThan(3);
-+    reveals().forEach((el) => expect(el).toHaveClass("in"));
-+  });
-+
-+  it("with no IntersectionObserver at all, everything shows — including what arrives later", async () => {
-+    const user = userEvent.setup({ delay: null });
-+    const original = window.IntersectionObserver;
-+    delete window.IntersectionObserver;
-+    try {
-+      render(<Scene />);
-+      expect(reveals().length).toBeGreaterThan(3);
-+      reveals().forEach((el) => expect(el).toHaveClass("in"));
-+
-+      // The stylesheet only force-shows .reveal under reduced motion, so an
-+      // engine with no observer has to be told about late elements too — this
-+      // is the branch that would otherwise strand them.
-+      await user.click(screen.getByRole("button", { name: "arrive" }));
-+      await Promise.resolve();
-+      expect(late()).toHaveClass("in");
-+    } finally {
-+      window.IntersectionObserver = original;
-+    }
-+  });
-+});
-diff --git a/tests/dom/setup.js b/tests/dom/setup.js
-index 7fe2bbd..d775e3a 100644
---- a/tests/dom/setup.js
-+++ b/tests/dom/setup.js
-@@ -101,6 +101,15 @@ afterEach(() => {
-   root.removeAttribute("lang");
-   root.style.removeProperty("--header-h");
- 
-+  // Round 82: the app writes the active view into the location hash, and
-+  // `tabFromHash` reads it back on mount — so the hash outlives the render and
-+  // hands the NEXT test an app that opens on whatever tab the last one
-+  // navigated to. Found the hard way: a test that clicked through to Events
-+  // left `#/events` behind, and the two tests after it silently rendered the
-+  // Events view, with a fraction of the homepage's elements, and failed on
-+  // counts that were correct for the wrong page. An empty hash is the hub.
-+  if (window.location.hash) window.location.hash = "";
-+
-   try {
-     window.localStorage.clear();
-     window.sessionStorage.clear();
-diff --git a/tests/round82-safari.test.js b/tests/round82-safari.test.js
+diff --git a/tests/round83-admin-gate.test.js b/tests/round83-admin-gate.test.js
 new file mode 100644
-index 0000000..c101538
+index 0000000..65120d0
 --- /dev/null
-+++ b/tests/round82-safari.test.js
-@@ -0,0 +1,392 @@
-+import { describe, it, expect } from "vitest";
-+import { readFileSync } from "node:fs";
-+
-+/* Round 82 — the consolidated Safari/iOS and frontend-reliability round.
-+
-+   Six findings were investigated against the source. Two were confirmed and
-+   fixed (S2, S6), two were fixed in a narrower form than proposed (S3, S5),
-+   and three were confirmed NOT to be defects and deliberately left alone
-+   (S1, S4, and the matchMedia review). A decision not to change something is
-+   only durable if it is written down where a future round will trip over it,
-+   so both kinds are pinned here: the changes, and the reasons the unchanged
-+   things must stay unchanged.
-+
-+   These are source-level guards, in the tradition of the rest of this suite.
-+   What can be tested as behaviour is tested as behaviour elsewhere: the worker
-+   in tests/round82-sw-caching.test.js, and the reveal observer, the drawer's
-+   scroll restoration and the contact form in tests/dom/.
-+
-+   Comment stripping, and why it is line-anchored: the stylesheet and the
-+   components now carry long comments that QUOTE the declarations being judged
-+   (`background-position`, `position: relative`, `touch-action: pinch-zoom`,
-+   `noValidate`, `required`). A negative assertion against unstripped text would
-+   fail on prose. Round 81 proved that the naive "any block comment" pattern is
-+   unsafe on a file containing a glob, because the slash-then-star inside a
-+   double-star glob opens a comment that never closes and swallows the rest of
-+   the file — it took the whole vitest config with it. So the block pattern here
-+   is anchored to a line start, and whole-line double-slash comments are removed
-+   separately. Trailing comments survive on purpose; no assertion below depends
-+   on one. (This paragraph is itself the reason: it describes that hazard
-+   without spelling the two characters that would trigger it.) */
-+
-+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
-+const css = read("../src/styles.css");
-+const app = read("../src/App.jsx");
-+const header = read("../src/components/Header.jsx");
-+const contact = read("../src/components/ContactView.jsx");
-+const logo = read("../src/utils/logo.js");
-+const html = read("../index.html");
-+
-+/** Judge the code, not the prose. See the header comment.
-+ *
-+ *  Line endings are normalised FIRST, and that is load-bearing rather than
-+ *  cosmetic: the owner checks out on Windows, so on their machine every file
-+ *  this reads arrives with CRLF. Two assertions below span a line break, and
-+ *  against a CRLF file one of them failed outright while the other — a NEGATIVE
-+ *  assertion, `not.toContain(" required\n")` — passed VACUOUSLY, testing
-+ *  nothing at all. A carriage return carries no meaning in CSS or JSX, so
-+ *  dropping it weakens nothing and makes the whole file work on both checkouts.
-+ *  The CRLF gate is what caught this; it is not a theoretical risk. */
-+const code = (text) =>
-+  text
-+    .replace(/\r\n/g, "\n")
-+    .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "")
-+    .replace(/^[ \t]*\/\/.*$/gm, "");
-+
-+const rules = code(css);
-+const appCode = code(app);
-+const headerCode = code(header);
-+const contactCode = code(contact);
-+
-+describe("round 82 (S1) — the mark's mixed viewport units are deliberate, and stay", () => {
-+  /* INVESTIGATED, NOT A DEFECT. `vh` and `svh` are BOTH static units: `vh` is
-+     the large viewport and `svh` the small one, and neither changes while
-+     Safari's toolbar slides — only `dvh`, and `50%` of a fixed box, do. So the
-+     mixture cannot drift during chrome expansion or collapse, which was the
-+     suspected failure.
-+
-+     The size is 30vh (the large viewport) while the anchor is 50svh (the small
-+     one), so on a viewport short enough for the clamp to be active the mark is
-+     proportionally larger than the visible area alone would suggest. That is
-+     the design size, and it cannot collide with anything: the hero's clearance
-+     is computed from the IDENTICAL expression, and the flight reads the box the
-+     browser actually drew rather than recomputing it. Changing `30vh` to `30svh`
-+     would shrink the mark on every short viewport — a design change with no
-+     defect to justify it — and would desynchronise it from that clearance. */
-+  it("anchors the mark on the small viewport and sizes it with the design clamp", () => {
-+    const logoRule = rules.slice(rules.indexOf(".app-logo {"), rules.indexOf(".logo-slot {"));
-+    expect(logoRule).toContain("top: 50svh;");
-+    expect(logoRule).toContain("height: clamp(88px, 30vh, 220px);");
-+    expect(logoRule).toContain("position: fixed;");
-+    // the anchor is a transform, so the flight only ever adds an offset to it
-+    expect(logoRule).toContain("transform: translate(-50%, -50%);");
-+  });
-+
-+  it("keeps the hero's clearance on the identical expression, so the two cannot disagree", () => {
-+    const spacer = rules.slice(rules.indexOf(".hero::after {"), rules.indexOf(".hero::before {"));
-+    // the fallback first, then the svh line — the minifier drops a repeated
-+    // declaration it believes the targets do not need, so it must be two rules
-+    expect(spacer).toContain(
-+      "min-height: calc(50vh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);"
-+    );
-+    expect(spacer).toContain(
-+      "min-height: calc(50svh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);"
-+    );
-+  });
-+
-+  it("still gives engines without svh the old anchor", () => {
-+    expect(rules).toContain("@supports not (top: 1svh) {");
-+  });
-+
-+  it("never recomputes the mark from a viewport NUMBER — the box is read back", () => {
-+    // This is what makes the mixed units safe: whatever the stylesheet resolved,
-+    // the flight leaves from exactly that. logo.test.js pins the same contract;
-+    // it is restated here because S1's verdict depends on it.
-+    expect(appCode).toContain("restGeometry(logo.getBoundingClientRect())");
-+    expect(logo).toContain("export function restGeometry(rect)");
-+    const effect = appCode.slice(appCode.indexOf("const logo = logoRef.current;"));
-+    expect(effect).not.toMatch(/logoLayout\(/);
-+  });
-+});
-+
-+describe("round 82 (S2) — a .reveal that mounts late is no longer invisible forever", () => {
-+  /* CONFIRMED AND FIXED. The reveal scan ran once, in a layout effect, so it
-+     only ever saw a view's first render. An element that arrived later kept
-+     `opacity: 0` — invisible content, not a missing animation — until the
-+     visitor changed tab or language. The concrete trigger is dated:
-+     NextProgram returns null until nextEvent() finds a date, it is seeded from
-+     the curated list whose last entry is 2026-12-18, and the stored events
-+     resolve afterwards. From the day after that date the homepage's feature
-+     card mounts after the scan had run. */
-+  it("watches the document for elements that arrive after the first scan", () => {
-+    expect(appCode).toContain("new MutationObserver(");
-+    expect(appCode).toContain("mo.observe(document.body, { childList: true, subtree: true });");
-+  });
-+
-+  it("watches childList ONLY — the logo flight writes a transform every frame", () => {
-+    // Round 51 removed per-frame document-wide invalidation; an observer that
-+    // watched attributes would put it straight back.
-+    const observeCall = appCode.slice(appCode.indexOf("mo.observe(document.body"));
-+    expect(observeCall).toContain("childList: true");
-+    expect(observeCall.slice(0, 80)).not.toContain("attributes");
-+    expect(observeCall.slice(0, 80)).not.toContain("characterData");
-+  });
-+
-+  it("hydrates a late element exactly like one present at mount", () => {
-+    // One definition of "hydrate", used by both the initial scan and the
-+    // observer, so the two paths cannot drift.
-+    expect(appCode).toContain("const hydrate = (el) => {");
-+    expect(appCode).toMatch(/document\.querySelectorAll\("\.reveal:not\(\.in\)"\)\.forEach\(hydrate\)/);
-+    expect(appCode).toMatch(/node\.querySelectorAll\("\.reveal:not\(\.in\)"\)\.forEach\(hydrate\)/);
-+    expect(appCode).toContain('node.matches(".reveal:not(.in)")');
-+  });
-+
-+  it("keeps the observer's own trigger, and shows everything where there is no observer", () => {
-+    expect(appCode).toContain('{ rootMargin: "0px 0px -6% 0px", threshold: 0.06 }');
-+    expect(appCode).toContain('el.classList.add("in")');
-+    // Without an IntersectionObserver the stylesheet cannot help — only reduced
-+    // motion force-shows .reveal — so showing it at once is the only safe answer.
-+    expect(appCode).toContain('const canObserve = "IntersectionObserver" in window;');
-+  });
-+
-+  it("disconnects BOTH observers, and still short-circuits on reduced motion", () => {
-+    expect(appCode).toContain("if (io) io.disconnect();");
-+    expect(appCode).toContain("if (mo) mo.disconnect();");
-+    expect(appCode).toContain('window.matchMedia("(prefers-reduced-motion: reduce)")');
-+  });
-+
-+  it("still reveals on every view change, not only the first", () => {
-+    // The effect's dependencies are the view and the language; the observer
-+    // covers everything that arrives in between.
-+    const effect = appCode.slice(appCode.indexOf("const canObserve"));
-+    expect(effect.slice(0, effect.indexOf("}, [tab, lang]);")).length).toBeGreaterThan(0);
-+    expect(appCode).toContain("}, [tab, lang]);");
-+  });
-+});
-+
-+describe("round 82 (S4) — responsive source switching cannot leave a stale measurement", () => {
-+  /* INVESTIGATED, NOT A DEFECT. Three facts close it. The <picture> has ONE
-+     <source>, gated on `type` and not on `media`, so which source is used never
-+     changes at runtime. `sizes` is the constant "220px", so the candidate
-+     chosen from each srcSet does not change with the viewport either. And every
-+     candidate is the same artwork in the same frame, so the intrinsic aspect
-+     ratio is identical whichever one is picked — the rendered box cannot change,
-+     which means there is no measurement to go stale. */
-+  it("selects by format only, at a constant size", () => {
-+    const picture = app.slice(app.indexOf("<picture>"), app.indexOf("</picture>"));
-+    expect(picture).toContain('type="image/webp"');
-+    expect(picture).not.toContain("media=");
-+    expect(picture.match(/sizes="220px"/g)).toHaveLength(2);
-+    expect(picture).toContain("width={220}");
-+    expect(picture).toContain("height={220}");
-+  });
-+
-+  it("re-reads the intrinsic size on every measure, so a future change is picked up", () => {
-+    // The defence that already exists: measure() takes the aspect from the image
-+    // as it is NOW, not from a number captured once.
-+    expect(appCode).toContain("geom.aspect = logo.naturalWidth / logo.naturalHeight;");
-+    expect(appCode).toContain('if (logo.complete) measure();');
-+    expect(appCode).toContain('else logo.addEventListener("load", measure);');
-+  });
-+
-+  it("re-measures on the events that could really move the box, with no arbitrary timer", () => {
-+    expect(appCode).toContain('window.addEventListener("resize", measureSoon);');
-+    expect(appCode).toContain("ro = new ResizeObserver(() => measureSoon());");
-+    expect(appCode).toContain("document.fonts.ready.then(measureSoon)");
-+    expect(appCode).toContain("resyncLogo.current = measure;");
-+  });
-+});
-+
-+describe("round 82 (S5) — the shimmer is composited, and reduced motion stops all of it", () => {
-+  /* PARTLY FIXED, AND THE PART THAT WAS NOT IS A BROWSER RULE.
-+     `background-position` is paint-only, so an infinite 1.4s animation on it
-+     repainted its box every frame on the CPU — in groups of six per shelf and
-+     three per fanned stack, exactly while the visitor is at the top of the
-+     homepage and the logo flight is running. Those three sites now move a
-+     pseudo-element instead, which the compositor handles.
-+
-+     `.gallery-card img.ph` keeps background-position: an <img> is a replaced
-+     element and renders no ::before or ::after in any browser, so giving it a
-+     layer would mean adding a DOM node, which this round's charter rules out as
-+     unnecessary. Its shimmer is the shortest-lived of the four and it was
-+     already covered by reduced motion.
-+
-+     The accessibility half was a straight defect: three of the four sites were
-+     MISSING from the prefers-reduced-motion block, so they animated forever for
-+     a visitor who had asked the system not to move things. */
-+  it("moves the sweep onto a transform, with the same travel", () => {
-+    expect(rules).toContain("@keyframes shimmerSlide {");
-+    const slide = rules.slice(rules.indexOf("@keyframes shimmerSlide {"));
-+    expect(slide.slice(0, 120)).toContain("transform: translateX(-100%)");
-+    expect(slide.slice(0, 120)).toContain("transform: translateX(100%)");
-+    // 200% wide, so translateX(+-100%) is +-2w — the same travel that
-+    // background-position 200% -> -200% produced with background-size 200%.
-+    expect(rules).toContain("animation: shimmerSlide 1.4s linear infinite;");
-+  });
-+
-+  it("keeps the same gradient on each site, and the same timing", () => {
-+    expect(rules).toContain(
-+      "linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%)"
-+    );
-+    expect(rules).toContain(
-+      "linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%)"
-+    );
-+    // the old keyframe stays: the gallery placeholder still uses it
-+    expect(rules).toContain("@keyframes shimmer {");
-+    expect(rules).toContain("animation: shimmer 1.4s linear infinite;");
-+  });
-+
-+  it("clips the layer without taking the skeleton out of the fan", () => {
-+    // `.stack-photo` is position:absolute; a position:relative on the skeleton
-+    // would remove it from the fan and break the stack.
-+    // One rule only: the ::after that shares this selector lives further down
-+    // the file, past the shelf skeletons, and slicing to it would swallow their
-+    // legitimate `position: relative`.
-+    const at = rules.indexOf(".stack-skeleton {");
-+    const skeleton = rules.slice(at, rules.indexOf("}", at) + 1);
-+    expect(skeleton).toBe(".stack-skeleton { overflow: hidden; }");
-+    expect(skeleton).not.toContain("position: relative");
-+    expect(rules).toContain(".stack-photo {\n  position: absolute;");
-+    // the two shelf placeholders are ordinary boxes, so they do need it
-+    const thumb = rules.slice(rules.indexOf(".skeleton-thumb {"), rules.indexOf(".skeleton-line {"));
-+    expect(thumb).toContain("position: relative;");
-+    expect(thumb).toContain("overflow: hidden;");
-+  });
-+
-+  it("stops every one of the four sites under reduced motion", () => {
-+    const reduced = rules.slice(rules.lastIndexOf("@media (prefers-reduced-motion: reduce) {"));
-+    expect(reduced).toContain(".gallery-card img.ph { animation: none !important; }");
-+    expect(reduced).toContain(".stack-skeleton::after,");
-+    expect(reduced).toContain(".skeleton-thumb::after,");
-+    expect(reduced).toContain(".skeleton-line::after");
-+    expect(reduced).toContain("animation: none !important; transform: none !important; }");
-+  });
-+});
-+
-+describe("round 82 (S6) — the open drawer holds the page still on iOS, and gives back the scroll", () => {
-+  /* CONFIRMED AND FIXED, IN TWO HALVES.
-+     `overflow: hidden` does not hold an iOS Safari page still: touch scrolling
-+     there is driven by the viewport, so the document still pans under a finger
-+     — the page sliding around behind the open menu. `touch-action` removes the
-+     gesture rather than the scrollbar.
-+     Separately, nothing put the scroll position back. Making the document
-+     unscrollable is exactly the change that makes an engine clamp an offset it
-+     can no longer represent, so the page behind the menu could come back at the
-+     top. It is restored in the SAME effect that owns the class, so there is
-+     still one mechanism, and only when it was actually lost. */
-+  it("leaves the pinned body rule exactly as round 51 wrote it", () => {
-+    expect(css).toContain("html.drawer-open body { overflow: hidden; }");
-+    expect(css).toContain("html.drawer-open .app-logo { opacity: 0; }");
-+    expect(rules).not.toContain(":has(");
-+  });
-+
-+  it("locks the GESTURE on the root element, which is the element that scrolls", () => {
-+    expect(rules).toContain("html.drawer-open { touch-action: none; }");
-+  });
-+
-+  it("keeps the drawer itself scrollable on a short viewport", () => {
-+    const drawer = rules.slice(rules.indexOf(".nav-drawer {"), rules.indexOf(".nav-drawer-tabs {"));
-+    expect(drawer).toContain("touch-action: pan-y;");
-+    expect(drawer).toContain("max-height: calc(100dvh");
-+    expect(drawer).toContain("overflow-y: auto;");
-+    expect(drawer).toContain("overscroll-behavior: contain;");
-+  });
-+
-+  it("takes the scroll offset at open and puts it back at close", () => {
-+    expect(headerCode).toContain("const openedAtScroll = window.scrollY || 0;");
-+    expect(headerCode).toContain("if ((window.scrollY || 0) === openedAtScroll) return;");
-+  });
-+
-+  it("restores INSTANTLY — html has scroll-behavior: smooth", () => {
-+    // Without `behavior: "instant"` the restore would glide the page back, which
-+    // is the jump this exists to prevent.
-+    expect(rules).toContain("html { scroll-behavior: smooth;");
-+    expect(headerCode).toContain('behavior: "instant"');
-+    // and an engine whose ScrollBehavior enum predates "instant" gets a fallback
-+    // rather than an exception thrown out of a cleanup
-+    expect(headerCode).toContain("window.scrollTo(0, openedAtScroll);");
-+  });
-+
-+  it("still owns the drawer's class in one effect, with the cleanup on unmount", () => {
-+    expect(headerCode).toContain('root.classList.toggle("drawer-open", menuOpen);');
-+    expect(headerCode).toContain('if (!menuOpen) return () => root.classList.remove("drawer-open");');
-+    expect(headerCode.match(/root\.classList\.remove\("drawer-open"\)/g)).toHaveLength(2);
-+  });
-+});
-+
-+describe("round 82 — the contact form's empty-message case belongs to the site", () => {
-+  /* CONFIRMED AND FIXED, MORE NARROWLY THAN PROPOSED. Native constraint
-+     validation runs BEFORE the submit handler, so with `required` on the
-+     textarea a completely empty message was answered by the browser's own
-+     English bubble and the site's bilingual line, its aria-invalid and its
-+     focus-move never happened — for the most common mistake of all.
-+
-+     The proposed `noValidate` on the <form> was rejected: it would also switch
-+     off the native format check on `type="email"`, and formGuard.js validates
-+     no email format, so a malformed address would have reached the committee's
-+     inbox. Removing the one attribute hands the empty case to the site's own
-+     validation and gives up nothing else. */
-+  it("no longer lets the browser pre-empt the site's own validation", () => {
-+    const textarea = contactCode.slice(
-+      contactCode.indexOf("<textarea"),
-+      contactCode.indexOf("/>", contactCode.indexOf("<textarea"))
-+    );
-+    expect(textarea).not.toMatch(/^\s*required\s*$/m);
-+    expect(textarea).not.toContain(" required\n");
-+    // ...and the form as a whole still validates the email natively
-+    expect(contactCode).not.toContain("noValidate");
-+    expect(contactCode).toContain('type="email"');
-+  });
-+
-+  it("still tells a screen reader the field is required", () => {
-+    expect(contactCode).toContain('aria-required="true"');
-+  });
-+
-+  it("still rejects blank AND whitespace-only, under the field, wired to it", () => {
-+    expect(contactCode).toContain('requiredErrors({ message }, ["message"])');
-+    expect(contactCode).toContain('aria-invalid={msgErr ? true : undefined}');
-+    expect(contactCode).toContain('aria-describedby={msgErr ? "ct-message-err" : undefined}');
-+    expect(contactCode).toContain('document.getElementById("ct-message")');
-+  });
-+
-+  it("leaves both spam guards in front of every submission", () => {
-+    expect(contactCode).toContain("botFilled({ company })");
-+    expect(contactCode).toContain("tooFast(openedAt.current)");
-+    const guard = read("../src/utils/formGuard.js");
-+    expect(guard).toContain("export const GUARD_MIN_MS = 3000;");
-+  });
-+});
-+
-+describe("round 82 — the unguarded matchMedia calls in Header are reviewed and stay", () => {
-+  /* INVESTIGATED, NOT JUSTIFIED. Every browser that can render this site has
-+     matchMedia: it has been universal since 2012, and the stylesheet already
-+     requires `svh` (Safari 15.4+, Chrome 108+). Guarding Header would protect
-+     an environment that cannot load the page anyway.
-+
-+     The decisive evidence is index.html: the pre-paint theme script calls
-+     window.matchMedia unguarded, inside a try/catch that falls back to dark. It
-+     runs before any component, and its bytes are pinned by a CSP hash, so it
-+     cannot change without its own justification. A guard added only in Header
-+     would therefore not make the app work anywhere it does not already.
-+
-+     The existing guards in App.jsx and utils/push.js are left as they are —
-+     this is an inconsistency in style, not a defect in behaviour, and the
-+     charter for this round is explicit that speculative changes are out. */
-+  it("still tracks the OS preference and the desktop breakpoint live", () => {
-+    expect(headerCode).toContain('window.matchMedia("(prefers-color-scheme: light)")');
-+    expect(headerCode).toContain('window.matchMedia("(min-width: 768px)")');
-+    expect(headerCode).toContain('mq.addEventListener("change", onChange)');
-+  });
-+
-+  it("still pins a chosen theme against the OS preference", () => {
-+    expect(headerCode).toContain('if (window.localStorage.getItem("omkar_theme")) return;');
-+  });
-+
-+  it("the pre-paint script that runs first is the unguarded one, and stays that way", () => {
-+    // Round 79 pins index.html's inline scripts by CSP hash: editing this would
-+    // fail CI on the hash alone. Recorded here so the next reader knows the
-+    // review reached the top of the document and stopped for a reason.
-+    expect(html).toContain('window.matchMedia("(prefers-color-scheme: light)").matches');
-+    expect(html).toContain('document.documentElement.setAttribute("data-theme", "dark");');
-+  });
-+});
-diff --git a/tests/round82-sw-caching.test.js b/tests/round82-sw-caching.test.js
-new file mode 100644
-index 0000000..8abdc09
---- /dev/null
-+++ b/tests/round82-sw-caching.test.js
-@@ -0,0 +1,303 @@
-+import { describe, it, expect, vi } from "vitest";
-+import { readFileSync } from "node:fs";
-+
-+/* Round 82 (S3) — the service worker's caching strategy, tested as BEHAVIOUR.
-+
-+   The finding: the worker answered every same-origin GET network-first, which
-+   is right for a document and wrong for a file that cannot change under its own
-+   name. The mark is preloaded at high priority and was already in the cache
-+   from the previous visit, yet it still waited on the network before it could
-+   decode — and the logo flight reads that box, so the signature animation
-+   started late. The content-hashed bundle waited behind the same round trip.
-+
-+   These tests RUN the fetch handler rather than grep it. sw.js is a classic
-+   script with no imports, so it can be evaluated with `self`, `caches`, `fetch`
-+   and `Response` handed in as parameters, which shadow the globals. What is
-+   asserted is the order the worker does things in and which response it hands
-+   back — the two things a strategy actually is.
-+
-+   Limitation, stated plainly: there is no real Cache Storage, no real network
-+   and no real browser here. This proves the worker's logic, not that Safari
-+   honours it, and not that a real cache hit is faster than a real request. */
-+
-+const ORIGIN = "https://omkarsamithi.com";
-+const src = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-+
-+/** One request, as the worker sees it. */
-+const req = (path, method = "GET") => ({ url: `${ORIGIN}${path}`, method });
-+
-+/** A response the worker can inspect and clone. */
-+function res(label, ok = true) {
-+  return { label, ok, clone() { return res(`${label}:copy`, ok); } };
-+}
-+
-+/** A Cache Storage that records every put, keyed by URL. */
-+function makeCaches(seed = {}) {
-+  // Real Cache Storage keys entries by absolute URL, and the worker looks them
-+  // up two ways: by `request.url` (absolute) and by the literal "/index.html"
-+  // in its fallback. Normalising on both read and write is what makes those the
-+  // same entry, exactly as a browser would.
-+  const norm = (k) => (typeof k === "string" && k.startsWith("/") ? `${ORIGIN}${k}` : k);
-+  const map = new Map(Object.entries(seed).map(([k, v]) => [norm(k), v]));
-+  const puts = [];
-+  const cache = {
-+    match: (r) => Promise.resolve(map.get(norm(typeof r === "string" ? r : r.url))),
-+    put: (r, v) => {
-+      const key = norm(typeof r === "string" ? r : r.url);
-+      puts.push(key);
-+      map.set(key, v);
-+      return Promise.resolve();
-+    },
-+    addAll: vi.fn(() => Promise.resolve()),
-+  };
-+  const caches = {
-+    open: vi.fn(() => Promise.resolve(cache)),
-+    match: (r) => cache.match(r),
-+    keys: vi.fn(() => Promise.resolve([])),
-+    delete: vi.fn(() => Promise.resolve(true)),
-+  };
-+  return { caches, cache, puts, map };
-+}
++++ b/tests/round83-admin-gate.test.js
+@@ -0,0 +1,207 @@
++import { describe, expect, it, vi, beforeEach } from "vitest";
 +
 +/**
-+ * Load the worker with fakes and return the listeners it registered, plus a
-+ * `fire()` that dispatches a fetch event and collects what the worker did.
++ * Round 83 — the dashboard gate, exercised rather than grepped.
++ *
++ * `checkAdmin` used to ask the database "can I read any row of public.admins?"
++ * and treat a non-empty answer as "this person is an admin". That was correct
++ * ONLY because the RLS policy happens to scope the read to the caller
++ * (`using (public.is_admin() or lower(email) = public.current_email())` in
++ * 0001_init.sql). The function's own name and doc comment claim it checks
++ * membership, so it now does — and these tests pin the behaviour that claim
++ * implies.
++ *
++ * Everything here is behavioural: a fake PostgREST query builder records what
++ * the component asked for and answers with rows the test chooses. Nothing reads
++ * the source text.
++ *
++ * The environment is stubbed BEFORE the module is imported because
++ * `adminConfigured` is computed once, at import time, from `import.meta.env`.
++ * Stubbing afterwards would leave the client unconfigured and every test would
++ * pass vacuously against the `not-configured` branch.
 + */
-+function loadWorker({ cached = {}, fetchImpl } = {}) {
-+  const listeners = new Map();
-+  const { caches, cache, puts, map } = makeCaches(cached);
-+  const self = {
-+    location: { origin: ORIGIN },
-+    addEventListener: (type, fn) => listeners.set(type, fn),
-+    skipWaiting: vi.fn(),
-+    clients: { claim: vi.fn(() => Promise.resolve()) },
-+    registration: {},
-+  };
-+  // The worker is a plain script with no exports, so it is evaluated with the
-+  // globals it expects passed in by hand. No eslint directive here: this
-+  // project's config does not enable `no-new-func`, and an unused directive is
-+  // itself reported as a problem.
-+  const run = new Function("self", "caches", "fetch", "Response", src);
-+  run(self, caches, fetchImpl || vi.fn(), Response);
 +
-+  const fire = (request) => {
-+    const event = {
-+      request,
-+      response: null,
-+      responded: false,
-+      waited: [],
-+      respondWith(p) { this.responded = true; this.response = p; },
-+      waitUntil(p) { this.waited.push(p); },
-+    };
-+    listeners.get("fetch")(event);
-+    return event;
-+  };
-+  return { listeners, fire, caches, cache, puts, map, self };
-+}
++/** Shared recorder: `vi.hoisted` so the mock factory below can close over it. */
++const fake = vi.hoisted(() => ({
++  rows: [],
++  error: null,
++  tables: [],
++  ops: [],
++}));
 +
-+describe("round 82 (S3) — a hashed build asset is answered from the cache", () => {
-+  const ASSET = "/assets/index-BjE2Pn3J.js";
++vi.mock("@supabase/supabase-js", () => ({
++  createClient: () => ({
++    from(table) {
++      fake.tables.push(table);
++      // A thenable builder: the production code awaits
++      // `from(...).select(...).order(...).limit(...)`, so the chain has to
++      // resolve to `{ data, error }` exactly as the real SDK does.
++      const builder = {
++        select: (cols) => (fake.ops.push(`select:${cols}`), builder),
++        order: (col) => (fake.ops.push(`order:${col}`), builder),
++        limit: (n) => (fake.ops.push(`limit:${n}`), builder),
++        eq: (col, val) => (fake.ops.push(`eq:${col}=${val}`), builder),
++        ilike: (col, val) => (fake.ops.push(`ilike:${col}=${val}`), builder),
++        then: (resolve, reject) =>
++          Promise.resolve({ data: fake.rows, error: fake.error }).then(resolve, reject),
++      };
++      return builder;
++    },
++  }),
++}));
 +
-+  it("never touches the network when a cached copy exists", async () => {
-+    const hit = res("cached-bundle");
-+    const fetchImpl = vi.fn(() => Promise.resolve(res("network-bundle")));
-+    const w = loadWorker({ cached: { [ASSET]: hit }, fetchImpl });
++// Obviously fake values: the anon key is public by design, and no real project
++// URL or key appears anywhere in this file.
++vi.stubEnv("VITE_SUPABASE_URL", "https://round83-test.supabase.co");
++vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-public-test-key");
 +
-+    const event = w.fire(req(ASSET));
++const { checkAdmin, adminConfigured } = await import("../src/admin/client.js");
 +
-+    expect(event.responded).toBe(true);
-+    expect(await event.response).toBe(hit);
-+    // The whole point of the change: no round trip at all.
-+    expect(fetchImpl).not.toHaveBeenCalled();
-+  });
++/** The smallest session object the code reads: `session.user.email`. */
++const sessionFor = (email) => ({ user: { email } });
 +
-+  it("goes to the network on a miss, and stores what comes back", async () => {
-+    const fresh = res("network-bundle");
-+    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
-+    const w = loadWorker({ fetchImpl });
++beforeEach(() => {
++  fake.rows = [];
++  fake.error = null;
++  fake.tables.length = 0;
++  fake.ops.length = 0;
++});
 +
-+    const event = w.fire(req(ASSET));
-+    expect(await event.response).toBe(fresh);
-+    expect(fetchImpl).toHaveBeenCalledTimes(1);
-+    // cache.put runs on its own promise chain, off the response path
-+    await new Promise((r) => setTimeout(r, 0));
-+    expect(w.puts).toContain(`${ORIGIN}${ASSET}`);
-+  });
-+
-+  it("does not store a response that was not ok", async () => {
-+    const fetchImpl = vi.fn(() => Promise.resolve(res("not-found", false)));
-+    const w = loadWorker({ fetchImpl });
-+
-+    await w.fire(req(ASSET)).response;
-+    await new Promise((r) => setTimeout(r, 0));
-+    expect(w.puts).toHaveLength(0);
-+  });
-+
-+  it("still has a fallback when the network fails and nothing is cached", async () => {
-+    const shell = res("shell");
-+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
-+    const w = loadWorker({ cached: { "/index.html": shell }, fetchImpl });
-+
-+    const event = w.fire(req(ASSET));
-+    expect(await event.response).toBe(shell);
++describe("round 83 — the module under test is really configured", () => {
++  it("sees the stubbed environment, so the tests below are not vacuous", () => {
++    // Without this, every assertion below could pass against the
++    // `not-configured` early return and prove nothing.
++    expect(adminConfigured).toBe(true);
 +  });
 +});
 +
-+describe("round 82 (S3) — the precached mark is stale-while-revalidate", () => {
-+  const LOGO = "/omkar-logo-512.webp";
++describe("round 83 — checkAdmin decides by MEMBERSHIP, not by readability", () => {
++  it("admits the person whose own row is in the allowlist", async () => {
++    fake.rows = [{ email: "asha@omkarsamithi.com" }];
 +
-+  it("answers from the cache at once, then refreshes it in the background", async () => {
-+    const stale = res("cached-mark");
-+    const fresh = res("network-mark");
-+    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
-+    const w = loadWorker({ cached: { [LOGO]: stale }, fetchImpl });
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
 +
-+    const event = w.fire(req(LOGO));
-+
-+    // The visitor gets the cached copy — this is what stops the mark waiting on
-+    // the network before it can decode.
-+    expect(await event.response).toBe(stale);
-+    // ...and the worker still revalidates, so a redesigned mark is not served
-+    // forever.
-+    expect(fetchImpl).toHaveBeenCalledTimes(1);
-+    expect(event.waited).toHaveLength(1);
-+    await Promise.all(event.waited);
-+    await new Promise((r) => setTimeout(r, 0));
-+    expect(w.puts).toContain(`${ORIGIN}${LOGO}`);
-+    // What is stored is the CLONE, not the response handed to the page — a
-+    // body can only be consumed once, so storing the original would break the
-+    // response the visitor is already reading.
-+    expect(w.map.get(`${ORIGIN}${LOGO}`).label).toBe("network-mark:copy");
-+    expect(fetchImpl).toHaveBeenCalledTimes(1);
++    expect(result).toEqual({ isAdmin: true });
++    expect(fake.tables).toEqual(["admins"]);
 +  });
 +
-+  it("survives a revalidation that fails, keeping the copy it served", async () => {
-+    const stale = res("cached-mark");
-+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
-+    const w = loadWorker({ cached: { [LOGO]: stale }, fetchImpl });
++  it("refuses a signed-in person when the visible row belongs to somebody else", async () => {
++    // THE regression this round exists for. Before the fix this returned
++    // `{ isAdmin: true }`: the query had no filter, so any readable row at all
++    // was taken as proof. Today RLS would not hand a non-admin anybody's row,
++    // but the client no longer depends on that staying true.
++    fake.rows = [{ email: "chair@omkarsamithi.com" }];
 +
-+    const event = w.fire(req(LOGO));
-+    expect(await event.response).toBe(stale);
-+    // waitUntil must not reject: an unhandled rejection in a service worker is
-+    // a console error the visitor never caused.
-+    await expect(Promise.all(event.waited)).resolves.toBeDefined();
-+    expect(w.map.get(`${ORIGIN}${LOGO}`)).toBe(stale);
++    const result = await checkAdmin(sessionFor("visitor@gmail.com"));
++
++    expect(result.isAdmin).toBe(false);
++    expect(result.reason).toBe("not-listed");
 +  });
 +
-+  it("falls back to the network when the mark was never cached", async () => {
-+    const fresh = res("network-mark");
-+    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
-+    const w = loadWorker({ fetchImpl });
++  it("refuses when the allowlist is empty", async () => {
++    fake.rows = [];
 +
-+    expect(await w.fire(req(LOGO)).response).toBe(fresh);
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
++
++    expect(result).toEqual({ isAdmin: false, reason: "not-listed" });
 +  });
 +
-+  it("covers exactly the precached images, and leaves every other file alone", async () => {
-+    // icon-192.png is in PRECACHE, so it is revalidated; a file that is not in
-+    // PRECACHE and not under /assets/ stays on the original network-first path.
-+    const cachedIcon = res("cached-icon");
-+    const fetchImpl = vi.fn(() => Promise.resolve(res("fresh")));
-+    const w = loadWorker({ cached: { "/icon-192.png": cachedIcon }, fetchImpl });
++  it("matches a mixed-case row, the way is_admin() does", async () => {
++    // `admins.email` is plain text with no normalisation and no trigger, while
++    // the SQL compares with lower() on both sides. A row typed as
++    // "Asha@Gmail.com" in the dashboard must still admit asha@gmail.com.
++    fake.rows = [{ email: "Asha@Gmail.com" }];
 +
-+    expect(await w.fire(req("/icon-192.png")).response).toBe(cachedIcon);
++    const result = await checkAdmin(sessionFor("asha@gmail.com"));
 +
-+    const cachedOther = res("cached-other");
-+    const w2 = loadWorker({ cached: { "/manifest-copy.png": cachedOther }, fetchImpl });
-+    expect(await w2.fire(req("/manifest-copy.png")).response).not.toBe(cachedOther);
++    expect(result.isAdmin).toBe(true);
 +  });
 +
-+  it("derives its list from PRECACHE, so the two cannot drift", () => {
-+    // Not a repeated filename list: the images are PRECACHE minus the document.
-+    // "/" and "/index.html" must stay out of it, or a deploy would never reach
-+    // a returning visitor.
-+    expect(src).toContain('PRECACHE.filter((p) => p !== "/" && p !== "/index.html")');
-+    expect(src).toContain("SWR_ASSETS.includes(url.pathname)");
-+  });
-+});
++  it("does not filter case-sensitively in the query, which would lock that admin out", async () => {
++    fake.rows = [{ email: "Asha@Gmail.com" }];
 +
-+describe("round 82 (S3) — what the change deliberately left alone", () => {
-+  it("the document is still network-first, so a deploy always arrives", async () => {
-+    const cachedShell = res("old-shell");
-+    const freshShell = res("new-shell");
-+    const fetchImpl = vi.fn(() => Promise.resolve(freshShell));
-+    const w = loadWorker({ cached: { "/index.html": cachedShell }, fetchImpl });
++    await checkAdmin(sessionFor("asha@gmail.com"));
 +
-+    expect(await w.fire(req("/index.html")).response).toBe(freshShell);
-+    expect(fetchImpl).toHaveBeenCalledTimes(1);
++    // `.eq("email", …)` compares case-sensitively in Postgres and would miss
++    // the row above; `.ilike` would treat the `_` in an ordinary address as a
++    // single-character wildcard. Neither is used — the comparison happens in
++    // JS, against the rows RLS already scoped to the caller.
++    expect(fake.ops.some((op) => op.startsWith("eq:"))).toBe(false);
++    expect(fake.ops.some((op) => op.startsWith("ilike:"))).toBe(false);
 +  });
 +
-+  it("a navigation is still network-first", async () => {
-+    const fresh = res("fresh-document");
-+    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
-+    const w = loadWorker({ cached: { "/": res("cached-root") }, fetchImpl });
++  it("finds its own row when an admin can see the whole allowlist", async () => {
++    // For a person who IS an admin, the policy's is_admin() branch is true for
++    // every row, so the read returns the entire allowlist in Postgres's order.
++    // The old `.limit(1)` could take a colleague's row; with the comparison in
++    // JS and a generous cap, the caller's own row is always considered.
++    fake.rows = [
++      { email: "chair@omkarsamithi.com" },
++      { email: "secretary@omkarsamithi.com" },
++      { email: "asha@omkarsamithi.com" },
++      { email: "treasurer@omkarsamithi.com" },
++    ];
 +
-+    expect(await w.fire(req("/")).response).toBe(fresh);
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
++
++    expect(result.isAdmin).toBe(true);
++    // Ordered and capped, not "whatever one row comes back first".
++    expect(fake.ops).toContain("order:email");
++    expect(fake.ops.some((op) => op.startsWith("limit:"))).toBe(true);
++    expect(fake.ops.find((op) => op.startsWith("limit:"))).not.toBe("limit:1");
 +  });
 +
-+  it("the gallery is still network-first — those files are not hashed either", async () => {
-+    const fresh = res("fresh-photo");
-+    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
-+    const w = loadWorker({
-+      cached: { "/gallery/OJ2026_DSC06494.webp": res("cached-photo") },
-+      fetchImpl,
++  it("tolerates a row with no email, and junk from the database", async () => {
++    fake.rows = [null, {}, { email: null }, { email: 42 }, { email: "asha@omkarsamithi.com" }];
++
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
++
++    expect(result.isAdmin).toBe(true);
++  });
++
++  it("reports a database error instead of guessing", async () => {
++    fake.error = { message: "permission denied for table admins" };
++
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
++
++    expect(result).toEqual({
++      isAdmin: false,
++      reason: "permission denied for table admins",
 +    });
-+
-+    expect(await w.fire(req("/gallery/OJ2026_DSC06494.webp")).response).toBe(fresh);
 +  });
 +
-+  it("/api/ is never answered, cached or stored — the secret rides in the query", async () => {
-+    const fetchImpl = vi.fn(() => Promise.resolve(res("api")));
-+    const w = loadWorker({ fetchImpl });
++  it("never treats a thrown error shape as an admission", async () => {
++    fake.error = { message: "row-level security" };
++    fake.rows = [{ email: "asha@omkarsamithi.com" }];
 +
-+    const event = w.fire(req("/api/gallery-sync?secret=abc123"));
-+    expect(event.responded).toBe(false);
-+    expect(fetchImpl).not.toHaveBeenCalled();
-+    await new Promise((r) => setTimeout(r, 0));
-+    expect(w.puts).toHaveLength(0);
++    // The error is checked first: rows arriving alongside an error must not
++    // be believed.
++    const result = await checkAdmin(sessionFor("asha@omkarsamithi.com"));
++
++    expect(result.isAdmin).toBe(false);
++  });
++});
++
++describe("round 83 — the short-circuits never reach the database", () => {
++  it("no email on the session", async () => {
++    const result = await checkAdmin({ user: {} });
++    expect(result).toEqual({ isAdmin: false, reason: "no-email" });
++    expect(fake.tables).toEqual([]);
 +  });
 +
-+  it("a cross-origin GET is left to the browser", () => {
-+    const w = loadWorker();
-+    const event = w.fire({ url: "https://fonts.googleapis.com/css2?family=Noto", method: "GET" });
-+    expect(event.responded).toBe(false);
++  it("no session at all", async () => {
++    const result = await checkAdmin(null);
++    expect(result).toEqual({ isAdmin: false, reason: "no-email" });
++    expect(fake.tables).toEqual([]);
 +  });
 +
-+  it("anything but GET is left alone", () => {
-+    const w = loadWorker();
-+    expect(w.fire(req("/index.html", "POST")).responded).toBe(false);
-+    expect(w.fire(req("/assets/x.js", "PUT")).responded).toBe(false);
++  it("normalises the address it compares, so a capitalised login still matches", async () => {
++    fake.rows = [{ email: "asha@omkarsamithi.com" }];
++
++    const result = await checkAdmin(sessionFor("  ASHA@OmkarSamithi.com  "));
++
++    // The session side is lowercased by the function; the stored side by the
++    // comparison. Whitespace is trimmed on both.
++    expect(result.isAdmin).toBe(true);
++  });
++});
+diff --git a/tests/round83-jsonld.test.jsx b/tests/round83-jsonld.test.jsx
+new file mode 100644
+index 0000000..9a0b44b
+--- /dev/null
++++ b/tests/round83-jsonld.test.jsx
+@@ -0,0 +1,153 @@
++import { describe, expect, it } from "vitest";
++import { renderToStaticMarkup } from "react-dom/server";
++import EventsView from "../src/components/EventsView.jsx";
++import { eventSchemaOrg, jsonLdText } from "../src/utils/events.js";
++import { translations } from "../src/data/content.js";
++
++/**
++ * Round 83 — what a dashboard-typed program title can do to a JSON-LD block.
++ *
++ * The structured data rides in `<script type="application/ld+json">`, written
++ * with dangerouslySetInnerHTML. An HTML parser ends a script element at the
++ * first `</script` it meets and does not care that those characters sit inside
++ * a JSON string, and `JSON.stringify` escapes quotes and backslashes but not
++ * `<`. `name` and `location.name` come straight off an event row, which is free
++ * text somebody types in the dashboard — so a title can close the block early
++ * and have the remainder parsed as markup.
++ *
++ * Scope, stated honestly: the CSP in vercel.json has no `'unsafe-inline'` in
++ * script-src, so an injected `<script>` tag and any inline event handler are
++ * already blocked. What is NOT blocked is a `<meta http-equiv="refresh">`
++ * redirect and a corrupted document. That is what these tests pin.
++ *
++ * Nothing here greps the source. Each assertion renders or serialises and looks
++ * at the result.
++ */
++
++/** A title that closes the data block and injects a redirect. */
++const HOSTILE = 'Sri Anjaneya Pooje</script><meta http-equiv="refresh" content="0;url=https://evil.example">';
++
++const BENIGN = {
++  id: "e3",
++  title: "Sri Anjaneya Pooje",
++  date: "2026-12-18",
++  day: "18",
++  mon: "DEC",
++  guest: "",
++  venue: "Sri Krishna Temple, Darsait, Muscat",
++  time: "",
++};
++
++/** The same extraction round 79 uses, so both tests judge one contract. */
++const blocksIn = (markup) => [
++  ...markup.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
++];
++
++const renderEvents = (events) =>
++  renderToStaticMarkup(
++    <EventsView
++      t={translations.en}
++      lang="en"
++      events={events}
++      notify={{}}
++      onToggleNotify={() => {}}
++      flash={() => {}}
++    />
++  );
++
++describe("round 83 — the serializer closes the breakout JSON.stringify leaves open", () => {
++  it("escapes every < so no </script survives in the text", () => {
++    const text = jsonLdText({ name: HOSTILE });
++
++    expect(text).not.toContain("<");
++    expect(text).not.toContain("</script");
++    expect(text).toContain("\\u003c");
 +  });
 +
-+  it("still precaches the shell on install, and still purges older caches on activate", async () => {
-+    const w = loadWorker();
-+    const install = { waitUntil: vi.fn() };
-+    w.listeners.get("install")(install);
-+    await install.waitUntil.mock.calls[0][0];
-+    expect(w.cache.addAll).toHaveBeenCalledTimes(1);
-+    const list = w.cache.addAll.mock.calls[0][0];
-+    expect(list).toContain("/");
-+    expect(list).toContain("/index.html");
-+    expect(list).toContain("/omkar-logo-220.webp");
-+    expect(list).toContain("/omkar-logo-512.webp");
-+    expect(w.self.skipWaiting).toHaveBeenCalledTimes(1);
++  it("is the same data to a crawler: JSON.parse gives the title back untouched", () => {
++    // \u003c is the same character as < to a JSON parser, so the structured
++    // data is unchanged in meaning — only its HTML-safe spelling differs.
++    const parsed = JSON.parse(jsonLdText({ name: HOSTILE }));
 +
-+    w.caches.keys.mockResolvedValue(["omkar-cache-v4", "omkar-cache-v5", "other"]);
-+    const activate = { waitUntil: vi.fn() };
-+    w.listeners.get("activate")(activate);
-+    await activate.waitUntil.mock.calls[0][0];
-+    expect(w.caches.delete).toHaveBeenCalledTimes(2);
-+    expect(w.caches.delete.mock.calls.map((c) => c[0])).toEqual(["omkar-cache-v4", "other"]);
++    expect(parsed.name).toBe(HOSTILE);
 +  });
 +
-+  it("keeps the cache version the two existing guards pin", () => {
-+    // Round 44 and round 63 both pin this string. The strategy change is scoped
-+    // by PATH, not by a new cache, so the version does not move — and moving it
-+    // would throw away every visitor's warm cache for no reason.
-+    expect(src).toContain('const CACHE = "omkar-cache-v5"');
-+    expect(src).not.toContain('"omkar-cache-v4"');
-+    // Round 44 removed the 70 KiB png from the precache; the derived SWR list
-+    // must not smuggle it back in under a new name.
-+    expect(src).not.toContain('"/omkar-logo.png"');
-+    expect(src).not.toContain('"/icon-512.png"');
++  it("shows that plain JSON.stringify really was exploitable", () => {
++    // The defect, demonstrated rather than asserted from the spec: the old
++    // serialization hands back a string with a live script terminator in it.
++    const before = JSON.stringify({ name: HOSTILE });
++
++    expect(before).toContain("</script>");
++    expect(jsonLdText({ name: HOSTILE })).not.toContain("</script>");
++  });
++
++  it("leaves ordinary titles byte-for-byte identical to JSON.stringify", () => {
++    // No behavioural change for real data: nothing in a normal title or venue
++    // contains "<", so crawlers and the round-79 assertions see the same bytes.
++    const ld = eventSchemaOrg(BENIGN, "en");
++
++    expect(jsonLdText(ld)).toBe(JSON.stringify(ld));
++  });
++});
++
++describe("round 83 — a hostile title cannot break out of the rendered page", () => {
++  const markup = renderEvents([{ ...BENIGN, id: "x", title: HOSTILE }]);
++  const blocks = blocksIn(markup);
++
++  it("still emits exactly one data block", () => {
++    // Before the fix the injected "</script>" ended the first block early and
++    // the remainder became markup, which this count and the assertions below
++    // both catch.
++    expect(blocks).toHaveLength(1);
++  });
++
++  it("keeps the whole title inside the block, parseable", () => {
++    const ld = JSON.parse(blocks[0][1]);
++
++    expect(ld.name).toBe(HOSTILE);
++    expect(ld["@type"]).toBe("Event");
++    expect(ld.startDate).toBe("2026-12-18");
++  });
++
++  it("injects no element of its own into the document", () => {
++    expect(markup).not.toContain("<meta http-equiv");
++    expect(markup).not.toContain("evil.example\">");
++    // The redirect target is still VISIBLE to a visitor as the program title —
++    // that is correct: it is text, escaped by React like any other string. What
++    // must not happen is it becoming an element.
++    expect(markup).toContain("Sri Anjaneya Pooje");
++  });
++
++  it("renders the row itself normally alongside the markup", () => {
++    expect(markup).toContain("event-row");
++    expect(markup).toContain("Sri Krishna Temple, Darsait, Muscat");
++  });
++});
++
++describe("round 83 — the honest case is untouched", () => {
++  it("still marks up a benign dated row exactly as round 79 pinned", () => {
++    const blocks = blocksIn(renderEvents([BENIGN]));
++
++    expect(blocks).toHaveLength(1);
++    const ld = JSON.parse(blocks[0][1]);
++    expect(ld.name).toBe("Sri Anjaneya Pooje");
++    expect(ld.startDate).toBe("2026-12-18");
++    expect(ld.inLanguage).toBe("en");
++  });
++
++  it("still refuses to invent markup for a row with no date", () => {
++    const blocks = blocksIn(renderEvents([{ ...BENIGN, id: "tba", date: "" }]));
++
++    expect(blocks).toHaveLength(0);
++  });
++
++  it("escapes a hostile VENUE too, not just the title", () => {
++    // location.name is admin text as well, so it gets the same treatment.
++    const venueMarkup = renderEvents([{ ...BENIGN, id: "v", venue: `Temple${HOSTILE}` }]);
++    const venueBlocks = blocksIn(venueMarkup);
++
++    expect(venueBlocks).toHaveLength(1);
++    expect(JSON.parse(venueBlocks[0][1]).location.name).toBe(`Temple${HOSTILE}`);
++    expect(venueMarkup).not.toContain("<meta http-equiv");
 +  });
 +});
 -- 
