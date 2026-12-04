@@ -172,28 +172,70 @@ export default function OmkarSamithiApp() {
   // Progressive enhancement: with reduced motion (or no IntersectionObserver)
   // everything shows immediately; otherwise elements rise in as they enter.
   useLayoutEffect(() => {
-    const els = Array.from(document.querySelectorAll(".reveal:not(.in)"));
-    if (!els.length) return undefined;
     const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || !("IntersectionObserver" in window)) {
-      els.forEach((el) => el.classList.add("in"));
+    if (reduced) {
+      // The reduced-motion block in the stylesheet force-shows every .reveal
+      // (opacity 1, no animation), so there is nothing to hydrate and nothing
+      // worth watching for: a late-arriving element is already visible.
+      document.querySelectorAll(".reveal:not(.in)").forEach((el) => el.classList.add("in"));
       return undefined;
     }
-    const io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((en) => {
-          if (en.isIntersecting) {
-            en.target.classList.add("in");
-            io.unobserve(en.target);
-          }
-        });
-      },
-      { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
+    const canObserve = "IntersectionObserver" in window;
+    let io = null;
+    if (canObserve) {
+      io = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((en) => {
+            if (en.isIntersecting) {
+              en.target.classList.add("in");
+              io.unobserve(en.target);
+            }
+          });
+        },
+        { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
+      );
+    }
+    // ONE definition of "hydrate", so an element that arrives later is treated
+    // exactly like one that was here at mount. Where there is no
+    // IntersectionObserver the stylesheet cannot help — only reduced motion
+    // force-shows .reveal — so showing it immediately is the only safe answer.
+    const hydrate = (el) => {
+      if (canObserve) io.observe(el); // observing an observed target is a no-op
+      else el.classList.add("in");
+    };
+    const scan = (node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches(".reveal:not(.in)")) hydrate(node);
+      node.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
+    };
+    document.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
+
+    // Round 82 (S2): a .reveal that MOUNTS LATER was never observed, and an
+    // unobserved .reveal keeps `opacity: 0` — that is invisible content, not a
+    // missing animation. The scan above runs once in a layout effect, so it
+    // only ever sees the first render of the view. That is not hypothetical:
+    // NextProgram returns null until nextEvent() finds a date, and it is seeded
+    // from the curated list, whose last entry is 2026-12-18. From the day after
+    // that, the homepage's feature card exists only once the stored events
+    // resolve — after this effect has run — and it stayed invisible until the
+    // visitor changed tab or language.
+    //
+    // childList only, deliberately: the logo flight writes a transform on every
+    // scroll frame, and an observer that watched attributes would wake for each
+    // of those writes, which is the exact cost Round 51 removed.
+    let mo = null;
+    if (typeof MutationObserver === "function" && document.body) {
+      mo = new MutationObserver((records) => {
+        records.forEach((rec) => rec.addedNodes.forEach(scan));
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      if (io) io.disconnect();
+      if (mo) mo.disconnect();
+    };
   }, [tab, lang]);
 
   useEffect(() => {

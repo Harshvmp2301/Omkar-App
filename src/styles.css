@@ -619,11 +619,12 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
   transform: rotate(8deg) translate(16px, -4px) scale(1.03);
   transition-delay: 0.18s;
 }
-.stack-skeleton {
-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
-}
+/* Round 82 (S5): the shimmer moved onto a composited pseudo-element — see
+   `shimmerSlide` under the shelf skeletons for the why and for the arithmetic
+   that makes the sweep identical. `.stack-photo` is already `position:
+   absolute`, so this adds the clip and NOTHING else: a `position: relative`
+   here would take the skeleton out of the fan and break the stack. */
+.stack-skeleton { overflow: hidden; }
 /* Desktop keeps all three cards in one horizontal row, whatever the width:
    they shrink gracefully instead of wrapping into a second line. */
 @media (min-width: 768px) {
@@ -644,17 +645,66 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
 .skeleton-thumb {
   aspect-ratio: 16 / 9;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+  position: relative;
+  overflow: hidden;
 }
 .skeleton-line {
   height: 12px;
   margin: 10px 12px 12px;
   border-radius: 4px;
-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Round 82 (S5): the same sweep, moved off the main thread.
+
+   `background-position` is a PAINT-only property. An infinite 1.4s animation on
+   it repaints its box every frame, on the CPU, and these placeholders appear in
+   groups — six per shelf while it reads a playlist over the network, three per
+   fanned stack — exactly while the visitor is at the top of the homepage and
+   the logo flight is running. So the loading state was competing with the one
+   animation the site is built around.
+
+   A translated layer is composited instead, and the travel is identical. With
+   `background-size: 200% 100%` on a box of width w, `background-position: P%`
+   puts the gradient's left edge at (w - 2w) * P/100 = -w*P/100:
+
+     P = 200%  ->  -2w        P = -200%  ->  +2w
+
+   On a pseudo-element that is itself 2w wide, `translateX(Q%)` is a percentage
+   of ITS OWN width, so Q = -100% -> -2w and Q = +100% -> +2w. Same gradient,
+   same 200% width, same 1.4s, same linear timing, same direction — including
+   the quarter of the cycle where the gradient has travelled clear of the box
+   and the placeholder shows through, which is the pause in the existing sweep.
+
+   `.gallery-card img.ph` keeps the background-position version below. An <img>
+   is a replaced element: it renders no ::before and no ::after in any browser,
+   so giving it a layer would mean adding a DOM node for it, which this round's
+   charter rules out as unnecessary. Its shimmer is also the shortest-lived of
+   the four — same-origin curated photographs — and it is already covered by
+   prefers-reduced-motion. */
+@keyframes shimmerSlide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+.stack-skeleton::after,
+.skeleton-thumb::after,
+.skeleton-line::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 100%;
+  background-size: 100% 100%;
+  animation: shimmerSlide 1.4s linear infinite;
+}
+.stack-skeleton::after {
+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
+}
+.skeleton-thumb::after,
+.skeleton-line::after {
+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
 }
 /* Round 70 — the in-page player: a video previews where the visitor stands,
    in a dialog over the page; YouTube itself is one button away. */
@@ -1898,10 +1948,34 @@ html.drawer-open .app-logo { opacity: 0; }
    (very obvious on iOS, where the body rubber-bands behind a fixed panel), and
    the menu itself scrolls if the viewport is too short for five rows. */
 html.drawer-open body { overflow: hidden; }
+/* Round 82 (S6): the rule above is not enough on iOS Safari. Touch scrolling
+   there is driven by the viewport, and a document made unscrollable by
+   `overflow` still pans under a finger — the page sliding around behind the
+   open menu. `touch-action` removes the GESTURE rather than the scrollbar, and
+   it goes on the root element because the root is the element that scrolls.
+   The declaration `button, a, ... { touch-action: manipulation }` further up
+   does not defeat it: the used value is the INTERSECTION of every touch-action
+   from the touched element up to the scrolling one, and `none` intersected with
+   anything is `none`.
+
+   The drawer keeps its own vertical pan below, so a viewport too short for five
+   rows still scrolls the menu: the walk from inside the drawer stops at the
+   drawer's own scroll container and never reaches this rule.
+
+   The cost, stated plainly: while the menu is open the page cannot be
+   pinch-zoomed either. `touch-action: pinch-zoom` would allow it, but Safari's
+   support for that value is unreliable, and a value an engine does not
+   understand is dropped whole — which would silently remove the lock in the one
+   browser this exists for. The menu is a transient modal that closes on Escape,
+   on a tap outside and on choosing a tab, and zoom returns the instant it does. */
+html.drawer-open { touch-action: none; }
 .nav-drawer {
   max-height: calc(100dvh - var(--header-h, 80px) - 8px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Round 82 (S6): the drawer's own gesture, declared so the root lock above
+     cannot be read as covering it. */
+  touch-action: pan-y;
 }
 .nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
 .nav-drawer .tab-btn {
@@ -1942,6 +2016,18 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
   .toast { animation: none !important; transform: translateX(-50%) !important; }
   .lightbox, .lightbox-figure, .lightbox-figure img { animation: none !important; }
   .gallery-card img.ph { animation: none !important; }
+  /* Round 82 (S5): three of the four shimmer sites were MISSING from this
+     block — `.stack-skeleton`, `.skeleton-thumb` and `.skeleton-line` kept
+     animating forever for a visitor who had asked the system not to move
+     things. An infinite animation is precisely what this preference exists to
+     stop. They animate on a pseudo-element now, so that is what must be named.
+     `transform: none` parks the layer at the same offset the gallery
+     placeholder already sits at under this preference (background-position's
+     initial 0%), so a loading shelf still reads as loading — it just holds
+     still, and all four sites hold still identically. */
+  .stack-skeleton::after,
+  .skeleton-thumb::after,
+  .skeleton-line::after { animation: none !important; transform: none !important; }
 }
 
 /* ================================================================

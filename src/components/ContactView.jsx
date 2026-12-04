@@ -141,7 +141,22 @@ export default function ContactView({ t, lang, flash }) {
                 if (msgErr) setMsgErr(false);
               }}
               placeholder={t.messagePh}
-              required
+              /* Round 82 (the Round 81 finding): NO `required` here. Native
+                 constraint validation runs BEFORE the submit handler, so with
+                 `required` on a completely empty textarea the browser blocked
+                 the submission and showed its own English bubble — the site's
+                 bilingual line under the field, its aria-invalid and its
+                 focus-move never happened for the most common mistake of all.
+                 `aria-required="true"` stays, so a screen reader still
+                 announces the field as required, and requiredErrors() below
+                 still rejects blank AND whitespace-only.
+
+                 The narrower `noValidate` on the <form> was considered and
+                 rejected: it would also switch off the native format check on
+                 `type="email"`, and formGuard.js validates no email format —
+                 so a malformed address would reach the committee's inbox. This
+                 way the empty-message case belongs to the site's own
+                 validation and nothing else is given up. */
               aria-required="true"
               aria-invalid={msgErr ? true : undefined}
               aria-describedby={msgErr ? "ct-message-err" : undefined}

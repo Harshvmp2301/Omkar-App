@@ -233,3 +233,123 @@ describe("round 81 — the shared focus trap skips what cannot take focus", () =
     expect(trigger).toHaveFocus();
   });
 });
+
+/* Round 82 (S6) — the other half of the drawer's lifecycle: the scroll offset.
+
+   Making the document unscrollable is exactly the change that makes an engine
+   clamp an offset it can no longer represent, so the page behind the menu could
+   come back at the top. Nothing put it back before this round.
+
+   happy-dom has no scrolling and no layout, so the offset is stood in for
+   directly by stubbing `window.scrollY`, and `window.scrollTo` is recorded
+   rather than performed. What this proves is the COMPONENT'S logic — that it
+   takes the offset at open, compares at close, and restores instantly only when
+   it was actually lost. It does not prove that iOS Safari clamps, or that it
+   honours `behavior: "instant"`; both remain real-device questions. */
+describe("round 82 (S6) — the open drawer gives the scroll position back", () => {
+  /** Stand in for a page scrolled `y` px down. */
+  const atScroll = (y) => vi.stubGlobal("scrollY", y);
+  const recorder = () => {
+    const fn = vi.fn();
+    vi.stubGlobal("scrollTo", fn);
+    return fn;
+  };
+
+  it("puts the visitor back where they were when the lock cost the offset", async () => {
+    const user = userEvent.setup();
+    const scrollTo = recorder();
+    atScroll(400);
+    render(<Harness />);
+
+    await openDrawer(user);
+    expect(document.documentElement).toHaveClass("drawer-open");
+
+    // What an engine does when the document stops being scrollable.
+    atScroll(0);
+
+    await user.keyboard("{Escape}");
+
+    expect(document.documentElement).not.toHaveClass("drawer-open");
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    // "instant" is not a preference: `html { scroll-behavior: smooth }` governs
+    // programmatic scrolls too, so without it closing the menu would GLIDE the
+    // page back — the jump this exists to prevent.
+    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
+  });
+
+  it("does nothing at all when the engine preserved the position", async () => {
+    const user = userEvent.setup();
+    const scrollTo = recorder();
+    atScroll(400);
+    render(<Harness />);
+
+    await openDrawer(user);
+    await user.keyboard("{Escape}");
+
+    // Desktop Chrome keeps the offset; a redundant scrollTo there would be a
+    // jump the visitor never asked for.
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("gives the position back when the drawer closes by choosing a tab", async () => {
+    const user = userEvent.setup();
+    const scrollTo = recorder();
+    atScroll(720);
+    render(<Harness />);
+    const inDrawer = await openDrawer(user);
+    atScroll(0);
+
+    await user.click(inDrawer.getByRole("button", { name: TAB_LABELS[1] }));
+
+    expect(scrollTo).toHaveBeenCalledWith({ top: 720, left: 0, behavior: "instant" });
+  });
+
+  it("gives the position back if the header unmounts with the drawer open", async () => {
+    // menuOpen is the header's own state, not a prop, so the drawer has to be
+    // opened the way a visitor opens it.
+    const user = userEvent.setup();
+    const scrollTo = recorder();
+    atScroll(400);
+    const { unmount } = render(<Harness />);
+
+    await openDrawer(user);
+    expect(document.documentElement).toHaveClass("drawer-open");
+    atScroll(0);
+
+    unmount();
+
+    expect(document.documentElement).not.toHaveClass("drawer-open");
+    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
+  });
+
+  it("never scrolls for a drawer that was not open", () => {
+    const scrollTo = recorder();
+    atScroll(400);
+    const { unmount } = render(<Harness />);
+
+    unmount();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("falls back rather than throwing where the instant option is not understood", async () => {
+    const user = userEvent.setup();
+    // An engine whose ScrollBehavior enum predates "instant" rejects the whole
+    // options dictionary. A throw out of an effect cleanup would take the header
+    // with it, so the fallback has to be there.
+    const scrollTo = vi.fn((arg) => {
+      if (arg && typeof arg === "object") throw new TypeError("not a valid ScrollBehavior");
+    });
+    vi.stubGlobal("scrollTo", scrollTo);
+    atScroll(400);
+    render(<Harness />);
+
+    await openDrawer(user);
+    atScroll(0);
+    await user.keyboard("{Escape}");
+
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    expect(scrollTo).toHaveBeenLastCalledWith(0, 400);
+    expect(document.documentElement).not.toHaveClass("drawer-open");
+  });
+});

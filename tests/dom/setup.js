@@ -101,6 +101,15 @@ afterEach(() => {
   root.removeAttribute("lang");
   root.style.removeProperty("--header-h");
 
+  // Round 82: the app writes the active view into the location hash, and
+  // `tabFromHash` reads it back on mount — so the hash outlives the render and
+  // hands the NEXT test an app that opens on whatever tab the last one
+  // navigated to. Found the hard way: a test that clicked through to Events
+  // left `#/events` behind, and the two tests after it silently rendered the
+  // Events view, with a fraction of the homepage's elements, and failed on
+  // counts that were correct for the wrong page. An empty hash is the hub.
+  if (window.location.hash) window.location.hash = "";
+
   try {
     window.localStorage.clear();
     window.sessionStorage.clear();

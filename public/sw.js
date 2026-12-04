@@ -17,6 +17,12 @@ const PRECACHE = [
   "/icon-192.png",
 ];
 
+/* Round 82 (S3): the precached IMAGES, derived from the list above rather than
+   repeated, so the two cannot drift and this file never grows a second copy of
+   a filename. "/" and "/index.html" are excluded on purpose — they are the
+   document, and a document answered from cache is a deploy that never arrives. */
+const SWR_ASSETS = PRECACHE.filter((p) => p !== "/" && p !== "/index.html");
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
@@ -49,6 +55,70 @@ self.addEventListener("fetch", (event) => {
   // the key) and never serve one from cache. Straight to the network,
   // untouched — the endpoint itself answers Cache-Control: no-store.
   if (url.pathname.startsWith("/api/")) return;
+
+  /* Round 82 (S3): network-first for EVERYTHING is right for a document and
+     wrong for a file that cannot change under its own name. On a phone it cost
+     two things. The mark — the largest element on the first screen, preloaded
+     at high priority and already in the cache from the last visit — still
+     waited on the network before it could decode, and the flight reads that
+     box, so the signature animation started late and then caught up. And the
+     content-hashed bundle waited behind the same round trip. Both are answered
+     here from the cache when there is one, scoped to the two cases where a
+     cached copy provably cannot be the wrong one, and leaving the document, the
+     gallery, the fonts and /api/ on the existing path below. The offline
+     fallback chain is the same one the site has always had. */
+
+  // Vite writes the content hash into the filename, so a new deploy is a new
+  // URL and a cached copy can never be stale. Cache-first, network on a miss.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request)
+            .then((response) => {
+              if (response && response.ok) {
+                const copy = response.clone();
+                caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+              }
+              return response;
+            })
+            .catch(() =>
+              caches.match("/index.html").then((c) => c || Response.error())
+            )
+      )
+    );
+    return;
+  }
+
+  // The precached images are NOT hashed, so plain cache-first would serve a
+  // redesigned mark forever. Stale-while-revalidate answers from the cache
+  // immediately and refreshes it in the background: one visit of lag on a file
+  // that changes rarely, and no deploy left unreachable. waitUntil keeps the
+  // worker alive to finish the write after the response has been delivered.
+  if (SWR_ASSETS.includes(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const refresh = fetch(request)
+          .then((response) => {
+            if (response && response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => null);
+        if (cached) {
+          event.waitUntil(refresh);
+          return cached;
+        }
+        return refresh.then(
+          (response) => response || caches.match("/index.html").then((c) => c || Response.error())
+        );
+      })
+    );
+    return;
+  }
 
   event.respondWith(
     fetch(request)

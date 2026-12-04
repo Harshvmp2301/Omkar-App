@@ -17,17 +17,21 @@ import { submitForm } from "../../src/utils/submitForm.js";
  * TWO FINDINGS this file is built around, both discovered by probing rather
  * than assuming:
  *
- * 1. The textarea carries `required`, and happy-dom implements constraint
- *    validation exactly as browsers do: with the field completely EMPTY the
- *    submit event never fires, so `submit()` in ContactView never runs. The
- *    custom error UI is therefore reachable only for a message that is
- *    whitespace-only — native `required` accepts `"   "` as a value, while
- *    `requiredErrors()` trims it and flags it. That is the case tested below,
- *    and it is a real user path (paste a few spaces, hit Send). The
- *    fully-empty case is handled by the browser's own bubble and is NOT
- *    testable here or in any browser-automation tool without disabling native
- *    validation. See the round 81 report: the custom path being dead for the
- *    empty case is logged as a production finding, not fixed.
+ * 1. Round 82 FIXED the one Round 81 could only document. The textarea carried
+ *    `required`, and happy-dom implements constraint validation exactly as
+ *    browsers do: with the field completely EMPTY the submit event never fired,
+ *    so `submit()` in ContactView never ran, and the site's own bilingual error
+ *    line, its aria-invalid and its focus-move were unreachable for the most
+ *    common mistake of all — the browser answered with its own English bubble
+ *    instead. Round 81 could therefore only test the whitespace-only case
+ *    (native `required` accepts `"   "`, while `requiredErrors()` trims it and
+ *    flags it).
+ *
+ *    The attribute is now gone, `aria-required="true"` stays, and BOTH cases are
+ *    tested below. `noValidate` on the <form> was the proposed fix and was
+ *    rejected: it would also have switched off the native format check on
+ *    `type="email"`, and formGuard.js validates no email format, so a malformed
+ *    address would have reached the committee's inbox.
  *
  * 2. The velocity guard measures `Date.now()` against a mount timestamp, so it
  *    is tested with fake timers — `toFake: ["Date"]` only, because faking
@@ -67,6 +71,48 @@ beforeEach(() => {
 });
 
 describe("round 81 — the contact form validates what the visitor types", () => {
+  /* Round 82: this test could not exist before, and that was the finding. With
+     `required` on the textarea, happy-dom blocked the submit event for a
+     completely empty field exactly as a browser does, so the site's own
+     validation never ran. It fails against the Round 81 source and passes
+     against Round 82's — which is what makes it a regression test rather than a
+     restatement of the code. */
+  it("refuses a COMPLETELY EMPTY message in the site's own words, not the browser's", async () => {
+    const user = userEvent.setup({ delay: null });
+    const { flash } = setup();
+    await user.type(screen.getByLabelText(t.fullName), "Asha");
+    pastGuard();
+
+    await user.click(sendButton());
+
+    const field = messageField();
+    // Nothing was typed into it at all.
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAttribute("aria-describedby", "ct-message-err");
+    expect(field).toHaveFocus();
+    expect(screen.getByText(t.messageRequired)).toBeInTheDocument();
+    // and the message the visitor was told is the site's bilingual line
+    expect(t.messageRequired).toBe("Please write a message first");
+    expect(submitForm).not.toHaveBeenCalled();
+    expect(flash).not.toHaveBeenCalled();
+  });
+
+  it("asks for the message in the DOM's own language, without the native one", () => {
+    setup();
+    const field = messageField();
+
+    // `aria-required` is the promise to an assistive-technology user; `required`
+    // is the browser's licence to intercept the submit event before the site's
+    // validation can run. Round 82 keeps the first and drops the second.
+    expect(field).toHaveAttribute("aria-required", "true");
+    expect(field.hasAttribute("required")).toBe(false);
+    // The form is deliberately NOT noValidate: the native format check on the
+    // email input is still wanted, because formGuard.js validates no format.
+    expect(field.closest("form").hasAttribute("novalidate")).toBe(false);
+    expect(field.closest("form").querySelector('input[type="email"]')).not.toBeNull();
+  });
+
   it("refuses a whitespace-only message, says why under the field, and moves focus to it", async () => {
     const user = userEvent.setup({ delay: null });
     const { flash } = setup();

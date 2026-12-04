@@ -36,7 +36,33 @@ const Header = forwardRef(function Header(
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("drawer-open", menuOpen);
-    return () => root.classList.remove("drawer-open");
+    if (!menuOpen) return () => root.classList.remove("drawer-open");
+
+    /* Round 82 (S6): the lock can cost the visitor their place. Making the
+       document unscrollable is exactly the change that makes an engine clamp a
+       scroll offset it can no longer represent, so the page behind the menu can
+       come back at the top — the "it jumped" half of the same report. The
+       offset is taken at open and put back at close, in THIS effect, so there
+       is still one mechanism and one owner of the drawer's lifecycle rather
+       than a second scroll-lock competing with the class above.
+
+       It is put back only when it was actually lost, so where the engine
+       preserved the position (desktop Chrome does) this does nothing at all. */
+    const openedAtScroll = window.scrollY || 0;
+    return () => {
+      root.classList.remove("drawer-open");
+      if ((window.scrollY || 0) === openedAtScroll) return;
+      // `html { scroll-behavior: smooth }` governs programmatic scrolls too, so
+      // "instant" is not a preference here: without it, closing the menu would
+      // GLIDE the page back instead of simply never having moved it.
+      try {
+        window.scrollTo({ top: openedAtScroll, left: 0, behavior: "instant" });
+      } catch {
+        // An engine whose ScrollBehavior enum predates "instant" rejects the
+        // whole options dictionary. Gliding beats throwing in a cleanup.
+        window.scrollTo(0, openedAtScroll);
+      }
+    };
   }, [menuOpen]);
   const menuBtnRef = useRef(null);
   const drawerRef = useRef(null);
