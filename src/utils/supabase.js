@@ -252,14 +252,23 @@ async function callRpc(name, args) {
  * because a key that is in every visitor's page source should not be able to
  * rewrite or delete somebody else's device tokens.
  *
- * This also retires the round-34 workaround for good. That workaround sent a
- * plain INSERT and, on a 409, a PATCH by endpoint, because PostgREST's
+ * This also retires the round-34 workaround. That workaround sent a plain
+ * INSERT and, on a 409, a PATCH by endpoint, because PostgREST's
  * upsert-on-conflict Prefer header ran ON CONFLICT DO UPDATE *as anon*, which
  * row-level security refused (401/42501) while the plain insert sailed through
- * — so every re-enable died at "storing the device failed". Inside a definer
- * function the same ON CONFLICT runs as the table owner, RLS does not apply,
- * and the conflict path simply works: one round trip, no status-code branch,
- * and no window where a device is half-stored.
+ * — so every re-enable died at "storing the device failed".
+ *
+ * The function keeps the same insert-then-update shape, but it runs as the
+ * table owner inside a SECURITY DEFINER function, where row-level security does
+ * not apply — so the very update that anon was refused now succeeds. From the
+ * browser it is still one request with no status-code branch, and because both
+ * statements sit inside one function call they are atomic: no window in which a
+ * device is half-stored.
+ *
+ * It is deliberately NOT written as ON CONFLICT, and cannot be: inside plpgsql
+ * the conflict target has to name the column bare, and that column shares its
+ * name with the function's own `endpoint` parameter, which Postgres rejects as
+ * ambiguous — SQLSTATE 42702, which reached production before it was caught.
  *
  * `updated_at` is no longer sent: the function stamps it with the database's
  * own clock, so a phone with a wrong date cannot make itself look newer than

@@ -72,7 +72,14 @@
 -- limits below are generous multiples, because rejecting a real device's keys
 -- is a much worse failure than storing a slightly long string.
 create table if not exists public.push_subscriptions (
-  id         uuid primary key default gen_random_uuid(),
+  -- bigint identity, matching the production table. An earlier draft of this
+  -- file invented `uuid primary key default gen_random_uuid()`; nothing reads
+  -- this column, so it would have worked, but a migration whose job is to let a
+  -- fresh database REPRODUCE production has no business differing from it in a
+  -- column type. The values in the live table (45, 46, 47, 48, 50, 51 …) also
+  -- show it is a sequence with gaps, i.e. rows the sender pruned after a
+  -- 404/410 — which a uuid would hide.
+  id         bigint generated always as identity primary key,
   endpoint   text not null unique,
   p256dh     text not null,
   auth       text not null,
@@ -134,8 +141,12 @@ create table if not exists public.push_outbox (
   kind       text not null,
   dedupe     text,
   data       jsonb not null default '{}'::jsonb,
-  title_en   text,
-  title_kn   text,
+  -- NOT NULL with the site name as the default, exactly as production has it.
+  -- That default is load-bearing: push_queue_program() inserts only
+  -- (kind, dedupe, data) and relies on it, so on a fresh database built from
+  -- this file a nullable title_en would leave program rows with nothing in it.
+  title_en   text not null default 'Omkar Samithi',
+  title_kn   text not null default 'ಓಂಕರ ಸಮಿತಿ',
   body_en    text,
   body_kn    text,
   sent_at    timestamptz,
@@ -155,20 +166,33 @@ create table if not exists public.push_outbox (
 -- working, not a failure" — so the index is part of the contract, and it is
 -- partial because re-announcing something already SENT is legitimate.
 --
+-- THE INDEX IS ON (kind, dedupe), NOT ON dedupe ALONE, because that is what the
+-- production table has always had and what push_queue_program()'s
+-- `on conflict (kind, dedupe) where sent_at is null` targets. An earlier
+-- version of this file invented a stricter one on dedupe by itself, which would
+-- reject a legitimate row whose dedupe happened to collide across two kinds —
+-- a divergence from production that nothing asked for.
+--
 -- Wrapped, because on the live database this index is being created over rows
--- that already exist: if two unsent rows happen to share a dedupe value the
+-- that already exist: if two unsent rows happen to share a (kind, dedupe) the
 -- creation fails, and that must not abort the rest of the migration.
 do $$
 begin
-  create unique index if not exists push_outbox_dedupe_unsent
-    on public.push_outbox (dedupe)
-    where sent_at is null and dedupe is not null;
+  create unique index if not exists push_outbox_pending_dedupe
+    on public.push_outbox (kind, dedupe)
+    where sent_at is null;
 exception
   when unique_violation then
     raise notice
-      'push_outbox_dedupe_unsent was NOT created: unsent rows already share a dedupe value. Find them with: select dedupe, count(*) from public.push_outbox where sent_at is null and dedupe is not null group by dedupe having count(*) > 1; then mark the older ones sent and re-run this file.';
+      'push_outbox_pending_dedupe was NOT created: unsent rows already share a (kind, dedupe) pair. Find them with: select kind, dedupe, count(*) from public.push_outbox where sent_at is null group by kind, dedupe having count(*) > 1; then mark the older ones sent and re-run this file.';
 end
 $$;
+
+-- And undo the stricter index an earlier version of this file may have created.
+-- It is redundant with the one above, and being unique on dedupe ALONE it can
+-- refuse a row the original design accepts. `if not exists` made it on the live
+-- database, so it has to be removed by name.
+drop index if exists public.push_outbox_dedupe_unsent;
 
 -- Indexes the sender's two hot queries actually use.
 create index if not exists push_outbox_pending_idx
@@ -254,6 +278,17 @@ create policy push_feed_state_admin_select on public.push_feed_state
 -- ══════════════════════════════════════════════════════════════════════════
 -- 5. The write path: three SECURITY DEFINER functions
 -- ══════════════════════════════════════════════════════════════════════════
+-- All three begin with `#variable_conflict use_column`, and all three keep
+-- every value in a v_ local and every WHERE reference alias-qualified. That is
+-- belt and braces against one specific failure, which did reach production:
+-- a name that Postgres can read as either a column or a parameter is rejected
+-- with `column reference "endpoint" is ambiguous` (SQLSTATE 42702). The
+-- directive resolves any such name in favour of the column, so an identifier
+-- list — an INSERT's column names, an UPDATE's SET targets — cannot trip it.
+-- Where no column is in scope at all, such as the assignments that read the
+-- parameters, there is no ambiguity and the parameter is used as written. It
+-- must be the FIRST line of the body, before any comment or statement.
+--
 -- All three pin search_path. A SECURITY DEFINER function that does not is
 -- exploitable by anyone who can create an object earlier on the caller's search
 -- path, and Postgres's own documentation calls this out; `set search_path`
@@ -268,15 +303,23 @@ create policy push_feed_state_admin_select on public.push_feed_state
 -- made it run ON CONFLICT DO UPDATE *as the anon role*, which RLS refused
 -- (401/42501) while a plain insert sailed through — so every re-enable died at
 -- "storing the device failed", and the workaround was two round trips plus a
--- 409 branch. Inside a definer function the same ON CONFLICT runs as the table
--- owner, RLS does not apply, and the conflict path simply works. One call, no
--- 409 dance.
+-- 409 branch. Inside a definer function the same two statements run as the
+-- table owner, where RLS does not apply, so the update anon was refused
+-- succeeds. One call from the browser, atomic, no 409 dance.
+--
+-- It keeps the insert-then-update shape rather than using ON CONFLICT, and it
+-- has to: see the note on #variable_conflict above. The conflict target cannot
+-- be qualified, so `on conflict (endpoint)` collides with the parameter of the
+-- same name and Postgres refuses the function with SQLSTATE 42702.
 
 -- ── push_subscribe ────────────────────────────────────────────────────────
 -- Parameter names match what the browser sends, so PostgREST maps the JSON body
--- straight onto them. The body is copied into local variables first and every
--- SQL statement below uses those, so no bare parameter name is ever ambiguous
--- with a column of the same name.
+-- straight onto them. The body is copied into v_ locals first, and every SQL
+-- statement below uses those locals or an alias-qualified column — which is the
+-- discipline that keeps a parameter name from being read as a column. It is
+-- worth saying plainly that an earlier version of this comment claimed the
+-- locals alone were enough; they were not, because an ON CONFLICT target has to
+-- name the column bare, and that shipped a 42702 to production.
 --
 -- DROP-then-CREATE rather than CREATE OR REPLACE, for a reason that only shows
 -- up on the live database: CREATE OR REPLACE refuses to change a return type or
@@ -298,6 +341,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+  #variable_conflict use_column
 declare
   v_endpoint text;
   v_p256dh   text;
@@ -329,13 +373,43 @@ begin
       using errcode = '22023';
   end if;
 
-  insert into public.push_subscriptions (endpoint, p256dh, auth, lang, updated_at)
-  values (v_endpoint, v_p256dh, v_auth, v_lang, now())
-  on conflict (endpoint) do update
-    set p256dh     = excluded.p256dh,
-        auth       = excluded.auth,
-        lang       = excluded.lang,
-        updated_at = now();
+  -- INSERT first, UPDATE on a unique violation.
+  --
+  -- Deliberately NOT `on conflict (endpoint) do update`, which is what this
+  -- function originally had and which fails in production with
+  --   ERROR: column reference "endpoint" is ambiguous   (SQLSTATE 42702)
+  -- Inside plpgsql the conflict target is parsed as an expression, and
+  -- `endpoint` is also this function's PARAMETER name, so Postgres cannot tell
+  -- whether it means the column or the variable and refuses to guess. Copying
+  -- the inputs into v_ locals first — which the comment at the head of this
+  -- function boasts about — does not help, because the conflict target has to
+  -- name the column itself and there is no way to qualify it.
+  --
+  -- So nothing below appears in an expression position under a bare parameter
+  -- name: every value is a v_ local, and every column reference in a WHERE
+  -- clause is qualified with a table alias. An INSERT's column list is an
+  -- identifier list rather than an expression, which is why those names are
+  -- safe there.
+  --
+  -- This is the round-34 shape — insert, then update on conflict — but it works
+  -- here and did not work there for one reason: round 34 ran the update as the
+  -- anon role through PostgREST, where row-level security refused it, and this
+  -- runs inside a SECURITY DEFINER function as the table owner, where RLS does
+  -- not apply. Still one HTTP request from the browser, still atomic, still no
+  -- window in which a device is half-stored.
+  begin
+    insert into public.push_subscriptions (endpoint, p256dh, auth, lang, updated_at)
+    values (v_endpoint, v_p256dh, v_auth, v_lang, now());
+  exception
+    when unique_violation then
+      -- This device re-enabled: same endpoint, fresh keys.
+      update public.push_subscriptions as s
+         set p256dh     = v_p256dh,
+             auth       = v_auth,
+             lang       = v_lang,
+             updated_at = now()
+       where s.endpoint = v_endpoint;
+  end;
 end;
 $$;
 
@@ -351,6 +425,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+  #variable_conflict use_column
 declare
   v_endpoint text;
 begin
@@ -360,7 +435,13 @@ begin
       using errcode = '22023';
   end if;
 
-  delete from public.push_subscriptions where endpoint = v_endpoint;
+  -- Aliased and qualified for the same reason push_subscribe() is: a bare
+  -- `endpoint` in a WHERE clause is ambiguous against this function's parameter
+  -- of the same name, and this line had exactly that bug — it simply had not
+  -- been reached yet, because nobody had pressed "Disable" since the function
+  -- was created.
+  delete from public.push_subscriptions as s
+   where s.endpoint = v_endpoint;
 end;
 $$;
 
@@ -380,6 +461,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+  #variable_conflict use_column
 declare
   v_en text;
   v_kn text;
@@ -404,13 +486,31 @@ begin
       using errcode = '22023';
   end if;
 
-  -- dedupe stays null: every Send is a distinct message, and nulls never
-  -- collide in a unique index, so two sends in a row both queue. data.url is
-  -- "/" because the sender reads row.data.url for any non-program kind.
+  -- dedupe is NOT NULL in the production table. This file's
+  -- `create table if not exists` is a no-op there, so the ORIGINAL column
+  -- definition stands — and it was reverse-engineered here from the Edge
+  -- Function, which only ever writes a value, never null. Inserting null
+  -- therefore violates a constraint this migration never saw.
+  --
+  -- The format matches what production already stores, because the outbox is a
+  -- log a human reads: existing custom rows are `custom:1792517868973` and so
+  -- on, i.e. 'custom:' plus epoch milliseconds. clock_timestamp() rather than
+  -- now() so that two calls inside one transaction do not share a value.
+  --
+  -- Every Send is a distinct message that must never be swallowed as a
+  -- duplicate of the one before it, so the value differs per row. Two Sends in
+  -- the same millisecond would collide — which needs a human to press the
+  -- button twice inside one thousandth of a second, and if it ever happened the
+  -- unique index would refuse the second with a clear error rather than lose it
+  -- quietly.
+  -- data.url is "/" because the sender reads row.data.url for any non-program
+  -- kind. title_en and title_kn are column defaults in production and are
+  -- stated here anyway, so this function does not depend on a default it cannot
+  -- see and so the values visibly agree with customPush() in push-text.js.
   insert into public.push_outbox (kind, dedupe, data, title_en, title_kn, body_en, body_kn)
   values (
     'custom',
-    null,
+    'custom:' || (extract(epoch from clock_timestamp()) * 1000)::bigint::text,
     jsonb_build_object('url', '/'),
     'Omkar Samithi',
     'ಓಂಕರ ಸಮಿತಿ',
@@ -749,92 +849,92 @@ create policy messages_admin_insert on public.messages
 --     for insert to anon, authenticated with check (true);
 
 -- ══════════════════════════════════════════════════════════════════════════
--- 9. The program-date trigger
--- ══════════════════════════════════════════════════════════════════════════
--- "Save a program date and everyone knows" is the promise the dashboard makes,
--- and this is the mechanism: no extra click, no second write from the client.
+-- 9. The program-date trigger — production's own, now committed
 --
--- It queues a row and lets the sender do the wording, storing title_en,
--- title_kn and starts_at inside data — exactly the three fields programPush()
--- reads. A row with no date still announces itself, because programPush() turns
--- a missing date into "date to be announced", and removing a date is news too.
-create or replace function public.queue_program_push()
+-- "Save a program date and everyone knows" is the promise the dashboard makes,
+-- and this is the mechanism. It has been running in production all along; what
+-- it never had was a place in the repository.
+--
+-- THIS IS NOT A REVERSE-ENGINEERED REPLACEMENT. An earlier draft of this file
+-- invented its own trigger, queue_program_push(), by reading the Edge Function
+-- and push-text.js. Against the real one it was wrong three ways, and every one
+-- of them would have been visible to subscribers:
+--
+--   · it stored raw starts_at instead of starts_at::date::text, so a
+--     timestamptz would reach programPush() carrying an offset and could render
+--     a day out in a local timezone;
+--   · it guarded on an UNSENT row, so once a program had been announced, any
+--     later edit announced it again — the real guard is `sent_at is not null`,
+--     one announcement per (event, date) ever;
+--   · it skipped an unsent duplicate rather than refreshing it, so an edit made
+--     before the sender woke up left the OLD wording queued.
+--
+-- The real trigger also filters more cheaply than anything inferred from its
+-- consumers: `UPDATE OF starts_at` and `WHEN (new.published IS TRUE)` live in
+-- the trigger definition, where Postgres applies them before the function is
+-- called at all, rather than as guards inside the body.
+--
+-- The body below is production's, character for character, taken with
+-- pg_get_functiondef(). The header and the CREATE TRIGGER use this file's
+-- formatting — qualified names, `set search_path = public` — which is
+-- semantically identical to the `SET search_path TO 'public'` and unqualified
+-- EXECUTE FUNCTION that pg_get_triggerdef() reported.
+create or replace function public.push_queue_program()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare
-  v_fingerprint text;
 begin
-  -- A draft is not news.
-  if new.published is distinct from true then
-    return new;
-  end if;
-  -- Nor is a row with nothing to call it.
-  if coalesce(btrim(new.title_en), '') = '' then
-    return new;
-  end if;
-
-  -- On UPDATE, only a date that actually changed (set, moved or removed) or a
-  -- first publication is news. Editing a description or reordering the list
-  -- must not ring anybody's phone — the dashboard saves the whole row on every
-  -- edit, so without this guard every save would announce itself.
-  if tg_op = 'UPDATE'
-     and new.starts_at is not distinct from old.starts_at
-     and not (old.published is distinct from true and new.published is true) then
-    return new;
-  end if;
-
-  -- One announcement per event per date, while it is still unsent.
-  v_fingerprint := 'program:' || new.id || ':'
-    || coalesce(to_char(new.starts_at at time zone 'utc', 'YYYY-MM-DD'), 'tba');
-
-  -- An explicit existence check rather than ON CONFLICT (dedupe) WHERE …:
-  -- conflict inference needs the partial unique index from section 2, and that
-  -- index is allowed to fail on legacy data. Without it, ON CONFLICT would
-  -- raise "there is no unique or exclusion constraint matching" and BREAK
-  -- SAVING EVENTS IN THE DASHBOARD — a much worse failure than one duplicate
-  -- notification. This form is correct whether or not the index exists, and the
-  -- index still guards the feed path in the Edge Function.
-  if not exists (
-    select 1
-      from public.push_outbox o
-     where o.dedupe = v_fingerprint
-       and o.sent_at is null
+  -- Already announced this exact program and date? Then a later edit is not
+  -- news, and queueing again would notify every device twice.
+  if exists (
+    select 1 from push_outbox o
+    where o.kind = 'program'
+      and o.dedupe = new.id::text || ':' || coalesce(new.starts_at::date::text, 'tba')
+      and o.sent_at is not null
   ) then
-    insert into public.push_outbox (kind, dedupe, data)
-    values (
-      'program',
-      v_fingerprint,
-      jsonb_build_object(
-        'title_en', new.title_en,
-        'title_kn', new.title_kn,
-        'starts_at', new.starts_at
-      )
-    );
+    return new;
   end if;
+
+  -- Otherwise queue it — or refresh the row still waiting, so a date edited
+  -- before the sender woke up announces the NEW date rather than the queued
+  -- one. A missing date still announces itself, because programPush() turns
+  -- null into "date to be announced": removing a date is news too.
+  insert into push_outbox (kind, dedupe, data)
+  values ('program',
+          new.id::text || ':' || coalesce(new.starts_at::date::text, 'tba'),
+          jsonb_build_object('title_en', new.title_en,
+                             'title_kn', new.title_kn,
+                             'starts_at', new.starts_at::date::text))
+  on conflict (kind, dedupe) where sent_at is null
+  do update set data = excluded.data, created_at = now();
 
   return new;
 end;
 $$;
 
-drop trigger if exists events_queue_program_push on public.events;
-create trigger events_queue_program_push
-  after insert or update on public.events
-  for each row execute function public.queue_program_push();
-
--- The one thing this file cannot know from the repository alone: what the
--- hand-applied production database already has. If a program-date trigger is
--- already sitting on public.events under a DIFFERENT name, this new one fires
--- beside it and every date change queues TWICE — two notifications per program,
--- with no error anywhere.
+-- Clean up after the earlier draft of this file, which attached its own trigger
+-- beside production's — and on the live database DID, so that every program
+-- date queued twice and every device was notified twice, with no error
+-- anywhere. The draft relied on a NOTICE to catch that, which is not a
+-- safeguard: nobody reads migration output to the end.
 --
--- So look for it and say so, by matching the function BODY rather than a name
--- (a name cannot be guessed). Deliberately a NOTICE and not a DROP: the other
--- trigger might be load-bearing for something else, and only the owner can tell.
--- 0001's events_touch_updated_at is not flagged — touch_updated_at() never
--- mentions push_outbox.
+-- Trigger before function, or the dependency makes the DROP fail.
+drop trigger if exists events_queue_program_push on public.events;
+drop function if exists public.queue_program_push();
+
+drop trigger if exists push_queue_program on public.events;
+create trigger push_queue_program
+  after insert or update of starts_at on public.events
+  for each row
+  when (new.published is true)
+  execute function public.push_queue_program();
+
+-- And say so if some third trigger turns up. Detected by elimination, so
+-- anything on public.events that is neither of the two this file expects is
+-- reported — over-matching on purpose, because standing down is cheap and a
+-- duplicate is silent.
 do $$
 declare
   r record;
@@ -845,20 +945,26 @@ begin
       join pg_proc p on p.oid = t.tgfoid
      where t.tgrelid = 'public.events'::regclass
        and not t.tgisinternal
-       and t.tgname <> 'events_queue_program_push'
-       and p.prosrc like '%push_outbox%'
+       and t.tgname not in ('push_queue_program', 'events_touch_updated_at')
   loop
     raise notice
-      'DUPLICATE PROGRAM TRIGGER: % on public.events (function %) also queues to push_outbox. Two triggers means two notifications per program date. See it with: select pg_get_triggerdef(oid) from pg_trigger where tgname = %; then drop the one you do not want.',
-      r.tgname, r.proname, r.tgname;
+      'UNEXPECTED TRIGGER ON public.events: % (function %). This file expects only push_queue_program and events_touch_updated_at. If it also queues to push_outbox, every program date will notify every device twice. Inspect it with: select pg_get_functiondef(oid) from pg_proc where proname = %;',
+      r.tgname, r.proname, r.proname;
   end loop;
 end
 $$;
 
 -- ROLLBACK (section 9):
+--   drop trigger if exists push_queue_program on public.events;
+--   drop function if exists public.push_queue_program();
+--   Events then save without announcing anything; the dashboard keeps working.
+--   ⚠ On the production database this trigger existed BEFORE this file ran, so
+--     rolling it back there removes a feature that was already live. Only do it
+--     on a database where this file created it.
+--   The earlier draft's objects, if they are somehow still present:
 --   drop trigger if exists events_queue_program_push on public.events;
 --   drop function if exists public.queue_program_push();
--- Events then save without announcing anything; the dashboard keeps working.
+
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- 10. After applying — verify with these, in the SQL editor

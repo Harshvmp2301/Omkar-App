@@ -93,8 +93,8 @@ describe("migration 0004 — idempotent, so it is safe to re-run", () => {
   });
 
   it("recreates the trigger rather than stacking a second one", () => {
-    const drop = code.indexOf("drop trigger if exists events_queue_program_push");
-    const create = code.indexOf("create trigger events_queue_program_push");
+    const drop = code.indexOf("drop trigger if exists push_queue_program");
+    const create = code.indexOf("create trigger push_queue_program");
     expect(drop).toBeGreaterThan(-1);
     expect(create).toBeGreaterThan(-1);
     expect(drop).toBeLessThan(create);
@@ -113,7 +113,12 @@ describe("migration 0004 — idempotent, so it is safe to re-run", () => {
       const drop = code.indexOf(`drop function if exists ${signature}`);
       expect(drop, `${signature} is not dropped first`).toBeGreaterThan(-1);
     }
-    expect(code).not.toMatch(/create or replace function public\.push_/i);
+    // Only the three RPCs. push_queue_program() is a trigger function and is
+    // legitimately CREATE OR REPLACE — it takes no parameters, so there is no
+    // argument-name list for PostgREST to fail to match.
+    expect(code).not.toMatch(
+      /create or replace function public\.push_(subscribe|unsubscribe|custom)\(/i
+    );
   });
 
   it("guards the two statements that can legitimately fail on live data", () => {
@@ -258,11 +263,56 @@ describe("migration 0004 — the three RPCs are safe to expose", () => {
   });
 
   it("keeps the round-34 fix: the conflict path runs inside the definer", () => {
+    /* Round 34's bug was that PostgREST ran ON CONFLICT DO UPDATE as the anon
+       role, where row-level security refused it. The fix is that the whole path
+       now runs inside a SECURITY DEFINER function as the table owner.
+
+       It is written insert-then-update-on-unique_violation rather than with
+       ON CONFLICT, because `on conflict (endpoint)` has to name the column
+       bare, and that column shares its name with this function's parameter —
+       which Postgres refuses as ambiguous. That refusal reached production. */
     const sub = bodyOf("push_subscribe");
-    expect(sub).toMatch(/on conflict \(endpoint\) do update/i);
+    expect(sub).toMatch(/when unique_violation then/i);
+    expect(sub).toMatch(/update public\.push_subscriptions as s/i);
+    expect(sub).toMatch(/where s\.endpoint = v_endpoint/i);
     expect(sub).toMatch(/updated_at = now\(\)/);
+    // The ambiguous form must not come back, in either function.
+    expect(sub).not.toMatch(/on conflict \(/i);
+    expect(bodyOf("push_unsubscribe")).not.toMatch(/on conflict \(/i);
     // No caller-supplied timestamp any more.
     expect(sub).not.toMatch(/updated_at\s*=\s*excluded\.updated_at/i);
+  });
+
+  it("never leaves a parameter name ambiguous against a column", () => {
+    /* SQLSTATE 42702, `column reference "endpoint" is ambiguous` — the error
+       that reached production. Inside plpgsql, any expression position that
+       could be read as either the parameter or a column is refused outright,
+       and an ON CONFLICT target cannot be qualified at all.
+
+       Three layers, because one was already trusted once and was wrong: every
+       value is a v_ local, every WHERE reference is alias-qualified, and all
+       three functions carry #variable_conflict use_column so an identifier
+       list — an INSERT's column names, an UPDATE's SET targets — cannot trip
+       it either. Where no column is in scope, such as the assignments that read
+       the parameters, there is no ambiguity and the parameter is used. */
+    for (const name of ["push_subscribe", "push_unsubscribe", "push_custom"]) {
+      const body = bodyOf(name);
+      expect(body, `${name} is missing the directive`).toMatch(
+        /#variable_conflict use_column/
+      );
+      // It has to be the FIRST line of the body, before any statement, or the
+      // plpgsql compiler does not see it.
+      expect(
+        body.slice(2).trim().split("\n")[0].trim(),
+        `${name} must put the directive first`
+      ).toBe("#variable_conflict use_column");
+    }
+    // And the unqualified DELETE that had the same bug, unreached only because
+    // nobody had pressed "Disable" yet.
+    expect(code).toMatch(
+      /delete from public\.push_subscriptions as s\s+where s\.endpoint = v_endpoint/i
+    );
+    expect(code).not.toMatch(/delete from public\.push_subscriptions where endpoint/i);
   });
 
   it("asserts the unique index that ON CONFLICT depends on", () => {
@@ -290,6 +340,42 @@ describe("migration 0004 — the three RPCs are safe to expose", () => {
     expect(custom).toMatch(/if not public\.is_admin\(\) then/);
     expect(custom).toMatch(/insert into public\.push_outbox/i);
     expect(custom).toMatch(/'custom'/);
+  });
+
+  it("writes a dedupe value the production table will accept", () => {
+    /* push_outbox.dedupe is NOT NULL in the live database, and this file cannot
+       change that: `create table if not exists` is a no-op on a table that
+       already exists, so the original column definition stands. The schema here
+       was reverse-engineered from the Edge Function, which only ever writes a
+       value — so the null this file first inserted was invisible until the
+       owner pressed Send and got a not-null violation back. */
+    const custom = bodyOf("push_custom");
+    // 'custom:' plus epoch milliseconds — the format production already stores
+    // (custom:1792517868973 and so on), because the outbox is a log a human
+    // reads. clock_timestamp(), not now(), so two calls in one transaction
+    // cannot share a value.
+    expect(custom).toMatch(/'custom:' \|\| \(extract\(epoch from clock_timestamp\(\)\) \* 1000\)::bigint::text/);
+    expect(custom).not.toMatch(/gen_random_uuid/);
+    // And it must not be a constant: two Sends in a row are two messages, and a
+    // shared dedupe value would let a unique index swallow the second.
+    expect(custom).not.toMatch(/,\s*\n\s*'custom',\s*\n\s*null,/);
+    expect(custom).not.toMatch(/'custom',\s*\n\s*'custom',/);
+  });
+
+  it("de-dupes on (kind, dedupe), the way production always has", () => {
+    /* An earlier version of this file invented a unique index on dedupe ALONE.
+       The production table has (kind, dedupe), and push_queue_program()'s
+       ON CONFLICT targets exactly that — so the stricter index could refuse a
+       legitimate row whose dedupe collided across two kinds. Redundant AND
+       wrong, which is the combination worth a test. */
+    expect(code).toMatch(
+      /create unique index if not exists push_outbox_pending_dedupe\s+on public\.push_outbox \(kind, dedupe\)\s+where sent_at is null/i
+    );
+    // It must not be left behind on a database where the earlier version ran.
+    expect(code).toMatch(/drop index if exists public\.push_outbox_dedupe_unsent/i);
+    expect(code).not.toMatch(
+      /create unique index if not exists push_outbox_dedupe_unsent/i
+    );
   });
 
   it("queues the same titles the phone will show, not a second copy of them", () => {
@@ -499,72 +585,105 @@ describe("migration 0004 — messages keeps its length checks and gains a locked
 });
 
 describe("migration 0004 — a saved program date announces itself", () => {
-  it("creates the trigger function and attaches it to events", () => {
-    expect(code).toMatch(/create or replace function public\.queue_program_push\(\)/i);
-    expect(code).toMatch(/returns trigger/i);
-    expect(code).toMatch(
-      /create trigger events_queue_program_push\s+after insert or update on public\.events/i
-    );
-    expect(code).toMatch(/for each row execute function public\.queue_program_push\(\)/i);
-    const start = code.indexOf("create or replace function public.queue_program_push()");
-    const head = code.slice(start, code.indexOf("as $$", start));
-    expect(head).toMatch(/security definer/i);
-    expect(head).toMatch(/set search_path = public/i);
-  });
-
-  it("queues exactly what programPush() needs to word the notification", () => {
-    /* The sender formats a program row itself, from row.data, using
-       programPush() in src/utils/push-text.js — which reads title_en, title_kn
-       and starts_at. Those three names are a contract between this SQL and
-       that function. */
-    const start = code.indexOf("create or replace function public.queue_program_push()");
+  /** The body of production's own trigger function. */
+  function triggerBody() {
+    const start = code.indexOf("create or replace function public.push_queue_program()");
+    expect(start, "push_queue_program() is not created").toBeGreaterThan(-1);
     const open = code.indexOf("$$", start);
     const close = code.indexOf("$$", open + 2);
-    const body = code.slice(open, close);
+    return code.slice(open, close);
+  }
+
+  it("commits production's trigger instead of an invented one", () => {
+    /* An earlier draft reverse-engineered its own queue_program_push() and got
+       it wrong in three ways subscribers would have felt: raw starts_at rather
+       than ::date::text, so a timestamptz offset could render a day out; a
+       guard on an UNSENT row, so any edit after an announcement re-announced
+       it; and skipping an unsent duplicate instead of refreshing its wording.
+       The real definition is committed verbatim and the invention is removed. */
+    expect(code).toMatch(/create or replace function public\.push_queue_program\(\)/i);
+    expect(code).not.toMatch(/create or replace function public\.queue_program_push\(\)/i);
+    // The draft's objects are cleaned up — trigger before function, or the
+    // dependency makes the DROP fail.
+    const dropTrigger = code.indexOf("drop trigger if exists events_queue_program_push");
+    const dropFn = code.indexOf("drop function if exists public.queue_program_push()");
+    expect(dropTrigger, "the draft's trigger is never dropped").toBeGreaterThan(-1);
+    expect(dropFn, "the draft's function is never dropped").toBeGreaterThan(-1);
+    expect(dropTrigger).toBeLessThan(dropFn);
+  });
+
+  it("stores the date, not the timestamp, and the fields programPush reads", () => {
+    /* programPush() in src/utils/push-text.js reads title_en, title_kn and
+       starts_at out of row.data — a contract between this SQL and that
+       function. The ::date::text cast is what stops an offset surviving into
+       the payload and shifting the day. */
+    const body = triggerBody();
     expect(body).toMatch(/'program'/);
     expect(body).toMatch(/'title_en', new\.title_en/);
     expect(body).toMatch(/'title_kn', new\.title_kn/);
-    expect(body).toMatch(/'starts_at', new\.starts_at/);
+    expect(body).toMatch(/'starts_at', new\.starts_at::date::text/);
+    expect(body).not.toMatch(/'starts_at', new\.starts_at\)/);
+    // A missing date still announces itself; programPush words it as TBA.
+    expect(body).toMatch(/coalesce\(new\.starts_at::date::text, 'tba'\)/);
   });
 
-  it("does not ring anybody's phone for an edit that changed no date", () => {
-    /* The dashboard saves the whole row on every edit, so without these guards
-       reordering the list or fixing a typo would announce itself. */
-    const start = code.indexOf("create or replace function public.queue_program_push()");
-    const open = code.indexOf("$$", start);
-    const close = code.indexOf("$$", open + 2);
-    const body = code.slice(open, close);
-    expect(body).toMatch(/if new\.published is distinct from true then\s+return new;/i);
-    expect(body).toMatch(/new\.starts_at is not distinct from old\.starts_at/);
-    // A date with no value still announces itself — "date to be announced" is
-    // news, and programPush() has wording for exactly that.
-    expect(body).toMatch(/'tba'/);
+  it("announces once per program and date, ever", () => {
+    /* The guard is `sent_at is not null` — already announced — not "no unsent
+       row yet". That difference is the only thing stopping a later edit to a
+       past program from notifying everybody a second time. */
+    const body = triggerBody();
+    expect(body).toMatch(/o\.kind = 'program'/);
+    expect(body).toMatch(/o\.sent_at is not null/);
+    expect(body).not.toMatch(/o\.sent_at is null/);
+    expect(body).toMatch(/if exists \(/i);
+    expect(body).toMatch(/return new;/);
   });
 
-  it("de-duplicates by event and date, without depending on the index", () => {
-    /* ON CONFLICT (dedupe) WHERE … needs the partial unique index to exist, and
-       that index is allowed to fail on legacy data. If the trigger relied on it,
-       a missing index would raise "there is no unique or exclusion constraint
-       matching" and BREAK SAVING EVENTS in the dashboard — far worse than one
-       duplicate notification. */
-    const start = code.indexOf("create or replace function public.queue_program_push()");
-    const open = code.indexOf("$$", start);
-    const close = code.indexOf("$$", open + 2);
-    const body = code.slice(open, close);
-    expect(body).toMatch(/if not exists \(/i);
-    expect(body).toMatch(/o\.sent_at is null/);
-    expect(body).not.toMatch(/on conflict/i);
+  it("refreshes a row still waiting, using the index section 2 creates", () => {
+    /* ON CONFLICT infers against an INDEX, so push_outbox_pending_dedupe —
+       (kind, dedupe) WHERE sent_at IS NULL — is load-bearing for this trigger
+       and not only for the Edge Function. Lose it and saving an event breaks
+       with "there is no unique or exclusion constraint matching". */
+    const body = triggerBody();
+    expect(body).toMatch(/on conflict \(kind, dedupe\) where sent_at is null/i);
+    expect(body).toMatch(/do update set data = excluded\.data, created_at = now\(\)/i);
+    expect(body).toMatch(/new\.id::text \|\| ':' \|\| coalesce\(new\.starts_at::date::text, 'tba'\)/);
+    expect(code).toMatch(
+      /create unique index if not exists push_outbox_pending_dedupe\s+on public\.push_outbox \(kind, dedupe\)\s+where sent_at is null/i
+    );
   });
 
-  it("warns if another trigger on events already queues to the outbox", () => {
-    /* The one thing this file cannot know from the repository: what the
-       hand-applied production database already has. Two triggers means two
-       notifications per program date, with no error anywhere. */
-    expect(sql).toMatch(/DUPLICATE PROGRAM TRIGGER/);
-    expect(code).toMatch(/p\.prosrc like '%push_outbox%'/);
-    expect(code).toMatch(/t\.tgrelid = 'public\.events'::regclass/);
+  it("filters in the trigger definition, before the function is called", () => {
+    /* UPDATE OF starts_at and WHEN (new.published IS TRUE) are production's,
+       and they are cheaper than guards in the body because Postgres applies
+       them before invoking the function at all. Both are pinned because losing
+       either changes when subscribers are rung: without UPDATE OF every save of
+       the row fires it, and without the WHEN clause drafts announce themselves. */
+    expect(code).toMatch(
+      /create trigger push_queue_program\s+after insert or update of starts_at on public\.events\s+for each row\s+when \(new\.published is true\)\s+execute function public\.push_queue_program\(\)/i
+    );
+    const drop = code.indexOf("drop trigger if exists push_queue_program");
+    const create = code.indexOf("create trigger push_queue_program");
+    expect(drop).toBeGreaterThan(-1);
+    expect(create).toBeGreaterThan(-1);
+    expect(drop, "it must be dropped before it is created").toBeLessThan(create);
+    expect(code.match(/create trigger push_queue_program/g)?.length).toBe(1);
+  });
+
+  it("reports any third trigger on events rather than assuming there is none", () => {
+    /* Detected by elimination, so it over-matches on purpose: reporting is
+       cheap, while a second queueing trigger silently notifies every device
+       twice. 0001's events_touch_updated_at is the only other name excluded. */
+    const hit = code.indexOf("UNEXPECTED TRIGGER ON public.events");
+    expect(hit, "the report is missing").toBeGreaterThan(-1);
+    const block = code.slice(code.lastIndexOf("do $$", hit), code.indexOf("$$;", hit) + 3);
+    expect(block).toMatch(/t\.tgname not in \('push_queue_program', 'events_touch_updated_at'\)/);
+    expect(block).toMatch(/raise notice/i);
+    expect(block).not.toMatch(/raise exception/i);
+    expect(block).toMatch(/t\.tgrelid = 'public\.events'::regclass/);
   });
 });
+
 
 describe("migration 0004 — the outbox matches what the sender reads", () => {
   it("has an ascending id, because the sender drains oldest-first", () => {
@@ -594,6 +713,38 @@ describe("migration 0004 — the outbox matches what the sender reads", () => {
   it("indexes the pending queue the sender polls", () => {
     expect(code).toMatch(/create index if not exists push_outbox_pending_idx/i);
     expect(code).toMatch(/where sent_at is null/i);
+  });
+});
+
+describe("migration 0004 — matches the production schema it was checked against", () => {
+  /* Verified against the live project with information_schema.columns after the
+     first two drafts of this file turned out to differ from it. A migration
+     whose whole job is to let a fresh database REPRODUCE production has failed
+     at that one job if it declares different types — so both divergences are
+     pinned here rather than left as prose. */
+
+  it("uses the production column types, not invented ones", () => {
+    // push_subscriptions.id is a bigint identity in production; an early draft
+    // invented `uuid primary key default gen_random_uuid()`. Nothing reads the
+    // column, so it would have worked — and that is exactly why it would have
+    // gone unnoticed.
+    expect(code).toMatch(/id\s+bigint generated always as identity primary key/i);
+    expect(code).not.toMatch(/id\s+uuid primary key/i);
+    expect(code).not.toMatch(/default gen_random_uuid\(\)/i);
+  });
+
+  it("keeps the outbox title defaults the program trigger relies on", () => {
+    /* push_queue_program() inserts only (kind, dedupe, data), so title_en and
+       title_kn come from the column default. Production declares them NOT NULL
+       DEFAULT the site name; a nullable version — what this file first said —
+       would leave every program row on a fresh database with no title. */
+    expect(code).toMatch(/title_en\s+text not null default 'Omkar Samithi'/i);
+    expect(code).toMatch(/title_kn\s+text not null default 'ಓಂಕರ ಸಮಿತಿ'/i);
+  });
+
+  it("keeps the dedupe index on the columns production de-dupes on", () => {
+    // (kind, dedupe), which is what push_queue_program()'s ON CONFLICT targets.
+    expect(code).toMatch(/on public\.push_outbox \(kind, dedupe\)/i);
   });
 });
 
