@@ -1,97 +1,1702 @@
-From d10731e8c2a712d544f224ec8ab8af7bf35cbf31 Mon Sep 17 00:00:00 2001
-From: arena <arena@local>
-Date: Thu, 3 Dec 2026 21:01:46 +0000
-Subject: [PATCH] Round 81.1: stop happy-dom printing a DOMException for the
- stylesheet it refuses to load
+From 725b0d97fa2d6454ad065820a33ad7684068451e Mon Sep 17 00:00:00 2001
+From: Omkar Samithi <samithi@example.invalid>
+Date: Fri, 4 Dec 2026 07:38:51 +0000
+Subject: [PATCH] =?UTF-8?q?Round=2082=20=E2=80=94=20Consolidated=20Safari/?=
+ =?UTF-8?q?iOS=20Compatibility=20and=20Frontend=20Reliability?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
-App.jsx appends the Kannada font <link>; happy-dom refuses external CSS by
-default (enableCSSFileLoading: false) and, with handleDisabledFileLoadingAsSuccess
-also false, console.error()s a DOMException and fires an error event per attempt.
-The language tests printed six stack traces on a suite that was passing.
+S1 logo viewport units: investigated, intentionally unchanged. vh and svh are
+both static units, so a mixture cannot drift while Safari's toolbar slides; only
+dvh and percentages of a changing box move. The flight measures the box as drawn
+(restGeometry(logo.getBoundingClientRect())), never a viewport number.
 
-Turn the setting on in tests/dom/vitest.config.js: the supported remedy, and the
-honest model of production, where the link is added and the browser simply has
-nothing to fetch here. Nothing is suppressed - external CSS stays disabled, and
-the network blocker in tests/dom/setup.js still fails any test that attempts a
-request.
+S2 reveal vs page transition: fixed. The scan ran once per view and language, so
+a .reveal that mounted later was never observed and kept opacity: 0 — invisible
+content, not a missing animation. NextProgram returns null until a date resolves
+and the curated list ends 2026-12-18, so from the next day the homepage feature
+card mounts after the scan has run. Now: hydrate + scan + a childList-only
+MutationObserver on document.body, with reduced-motion and no-IntersectionObserver
+paths that show everything outright. Both observers are disconnected in cleanup.
 
-Add a node-tier guard pinning the camelCase key (vitest forwards
-environmentOptions.happyDOM; "happy-dom" would be silently ignored) and
-forbidding the setting from growing into enableCSSFileLoading or
-enableJavaScriptEvaluation.
+S3 service worker: fixed narrowly. /assets/* is content-hashed, so a cached copy
+can never be stale — cache-first with store-on-miss. The precached images are not
+hashed, so they are stale-while-revalidate under event.waitUntil, and the list is
+derived from PRECACHE so the two cannot drift. Document, navigation, gallery,
+/api/, cross-origin and non-GET are untouched; CACHE stays omkar-cache-v5.
 
-No production file changed. No dependency changed. Verified: 6 occurrences of
-the DOMException before, 0 after; node 56 files / 730 tests, DOM 7 files / 63
-tests, eslint exit 0, build byte-identical (index-BjE2Pn3J.js 331.56 kB).
+S4 responsive image source switching: investigated, intentionally unchanged. The
+single <source> is gated on type, not media, so the chosen source never changes
+at runtime; every candidate is the same artwork at the same aspect ratio, and
+measure() re-reads naturalWidth and naturalHeight each time. No timeouts added.
+
+S5 shimmer: fixed. Three skeleton sites now animate a 200%-wide ::after with
+translateX(±100%) — arithmetically identical travel to the background-position it
+replaces, same gradient, timing, direction and quarter-cycle pause — instead of
+repainting on the CPU every frame. .gallery-card img.ph keeps background-position:
+an <img> is a replaced element and renders no pseudo-elements in any browser, so a
+layer there would need an added DOM node. All three sites were also missing from
+prefers-reduced-motion and animated forever for a visitor who asked for none.
+
+S6 drawer and scroll restoration: fixed in two halves. overflow: hidden does not
+hold an iOS Safari page still — touch scrolling is viewport-driven — so
+touch-action: none goes on html, with .nav-drawer { touch-action: pan-y } keeping
+the menu scrollable on a short viewport. And nothing restored the scroll position
+afterwards, which an unscrollable document invites an engine to clamp: it is now
+saved at open and restored instantly (html has scroll-behavior: smooth) only when
+it was actually lost, inside the effect that already owns the class.
+
+Contact form validation: fixed, and noValidate rejected. Native required on the
+textarea ran constraint validation before the submit handler, so a completely
+empty message got the browser's English bubble instead of the site's bilingual
+error line, its aria-invalid, aria-describedby and focus move — the most common
+mistake of all. The attribute is removed and aria-required is kept. noValidate
+would also have switched off the native format check on type="email", and
+formGuard.js validates no email format, so malformed addresses would have reached
+the committee's inbox.
+
+9. unguarded window.matchMedia in Header.jsx: reviewed, not justified. index.html's
+pre-paint theme script already calls it unguarded and is CSP-hash-pinned, and any
+browser that can render this site supports svh (Safari 15.4+), so matchMedia is
+present wherever the site can be seen at all.
+
+Tests: node 58 files / 777 passed (730 baseline + 30 source guards + 17 that run
+the service worker's fetch handler against fakes); DOM 8 files / 80 passed (63 + 6
+drawer scroll + 2 contact + 9 reveal). eslint 0 problems. vite build clean: index
+CSS 60.19 to 60.50 kB, index JS 331.56 to 332.10 kB, the dist chunk and
+index.html unchanged. The DOM tier also gained a teardown fix: App writes the
+active view into the location hash and tabFromHash reads it on mount, so one test
+navigating to Events left the next tests rendering Events.
+
+happy-dom has no layout engine, no CSS cascade and an IntersectionObserver that
+never fires, so these prove component logic and the service worker's decisions —
+not Safari rendering, GPU compositing or real scrolling. Those remain real-device
+checks and are listed in the round report.
 ---
- tests/dom/vitest.config.js            | 25 +++++++++++++++++++++++++
- tests/round81-dom-tier-guards.test.js | 18 ++++++++++++++++++
- 2 files changed, 43 insertions(+)
+ public/sw.js                               |  70 ++++
+ src/App.jsx                                |  76 +++-
+ src/components/ContactView.jsx             |  17 +-
+ src/components/Header.jsx                  |  28 +-
+ src/styles.css                             | 108 +++++-
+ tests/dom/contact-interactions.test.jsx    |  68 +++-
+ tests/dom/navigation-interactions.test.jsx | 120 +++++++
+ tests/dom/reveal-interactions.test.jsx     | 264 ++++++++++++++
+ tests/dom/setup.js                         |   9 +
+ tests/round82-safari.test.js               | 392 +++++++++++++++++++++
+ tests/round82-sw-caching.test.js           | 303 ++++++++++++++++
+ 11 files changed, 1414 insertions(+), 41 deletions(-)
+ create mode 100644 tests/dom/reveal-interactions.test.jsx
+ create mode 100644 tests/round82-safari.test.js
+ create mode 100644 tests/round82-sw-caching.test.js
 
-diff --git a/tests/dom/vitest.config.js b/tests/dom/vitest.config.js
-index 2587c7f..995a43b 100644
---- a/tests/dom/vitest.config.js
-+++ b/tests/dom/vitest.config.js
-@@ -36,5 +36,30 @@ export default defineConfig({
-     environment: "happy-dom",
-     include: ["tests/dom/**/*.test.jsx"],
-     setupFiles: ["tests/dom/setup.js"],
-+    /* happy-dom ships `enableCSSFileLoading: false`, so appending a <link rel=
-+       stylesheet> is refused — correctly, and no request is made. But its
-+       companion default `handleDisabledFileLoadingAsSuccess: false` makes it
-+       console.error(DOMException "CSS file loading is disabled") and fire an
-+       `error` event on the link instead of a `load` event. App.jsx appends
-+       exactly such a link when Kannada is chosen, so the language tests
-+       printed six stack traces per run: noise that reads like a failure, on a
-+       suite that was passing.
-+
-+       Turning this on is the supported remedy and the honest model of
-+       production — the font link IS added to the document, the browser just
-+       has nothing to fetch here. It is not a suppression of a real problem:
-+       the tier's network blocker in setup.js still fails any test that
-+       attempts a request, and this setting only covers the loading happy-dom
-+       has already disabled. Verified: 6 occurrences before, 0 after, 63/63
-+       either way.
-+
-+       The key is `happyDOM` (camelCase) — vitest forwards
-+       `environmentOptions.happyDOM` into `new Window({ settings: {...} })`,
-+       and `happy-dom` would be silently ignored. */
-+    environmentOptions: {
-+      happyDOM: {
-+        settings: { handleDisabledFileLoadingAsSuccess: true },
-+      },
-+    },
-   },
- });
-diff --git a/tests/round81-dom-tier-guards.test.js b/tests/round81-dom-tier-guards.test.js
-index 0394e6f..90182c7 100644
---- a/tests/round81-dom-tier-guards.test.js
-+++ b/tests/round81-dom-tier-guards.test.js
-@@ -73,6 +73,24 @@ describe("round 81 — the DOM tier cannot leak into the node suite", () => {
-     expect(domConfig).not.toMatch(/root: "\.\./);
-   });
+diff --git a/public/sw.js b/public/sw.js
+index f5e1ed9..2ac76c5 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -17,6 +17,12 @@ const PRECACHE = [
+   "/icon-192.png",
+ ];
  
-+  it("silences happy-dom's refused-stylesheet DOMException, and only that", () => {
-+    /* App.jsx appends the Kannada font <link>; happy-dom refuses external CSS
-+       by default and, without this setting, console.error()s a DOMException
-+       per attempt — six stack traces on a passing suite, which reads exactly
-+       like a failure. The setting is the supported remedy, and the camelCase
-+       key matters: vitest forwards `environmentOptions.happyDOM` into
-+       `new Window({ settings })`, and `happy-dom` would be silently ignored. */
-+    expect(domConfig).toMatch(/happyDOM:\s*\{/);
-+    expect(domConfig).toContain("handleDisabledFileLoadingAsSuccess: true");
-+    expect(domConfig).not.toContain('"happy-dom": {');
-+    // It must not become a general excuse: the stylesheet is still refused, so
-+    // nothing may turn external CSS or JS loading back on.
-+    expect(domConfig).not.toContain("enableCSSFileLoading");
-+    expect(domConfig).not.toContain("enableJavaScriptFileLoading");
-+    expect(domConfig).not.toContain("enableJavaScriptEvaluation");
-+    expect(domConfig).not.toContain("disableErrorCapturing: false");
++/* Round 82 (S3): the precached IMAGES, derived from the list above rather than
++   repeated, so the two cannot drift and this file never grows a second copy of
++   a filename. "/" and "/index.html" are excluded on purpose — they are the
++   document, and a document answered from cache is a deploy that never arrives. */
++const SWR_ASSETS = PRECACHE.filter((p) => p !== "/" && p !== "/index.html");
++
+ self.addEventListener("install", (event) => {
+   event.waitUntil(
+     caches
+@@ -50,6 +56,70 @@ self.addEventListener("fetch", (event) => {
+   // untouched — the endpoint itself answers Cache-Control: no-store.
+   if (url.pathname.startsWith("/api/")) return;
+ 
++  /* Round 82 (S3): network-first for EVERYTHING is right for a document and
++     wrong for a file that cannot change under its own name. On a phone it cost
++     two things. The mark — the largest element on the first screen, preloaded
++     at high priority and already in the cache from the last visit — still
++     waited on the network before it could decode, and the flight reads that
++     box, so the signature animation started late and then caught up. And the
++     content-hashed bundle waited behind the same round trip. Both are answered
++     here from the cache when there is one, scoped to the two cases where a
++     cached copy provably cannot be the wrong one, and leaving the document, the
++     gallery, the fonts and /api/ on the existing path below. The offline
++     fallback chain is the same one the site has always had. */
++
++  // Vite writes the content hash into the filename, so a new deploy is a new
++  // URL and a cached copy can never be stale. Cache-first, network on a miss.
++  if (url.pathname.startsWith("/assets/")) {
++    event.respondWith(
++      caches.match(request).then(
++        (cached) =>
++          cached ||
++          fetch(request)
++            .then((response) => {
++              if (response && response.ok) {
++                const copy = response.clone();
++                caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
++              }
++              return response;
++            })
++            .catch(() =>
++              caches.match("/index.html").then((c) => c || Response.error())
++            )
++      )
++    );
++    return;
++  }
++
++  // The precached images are NOT hashed, so plain cache-first would serve a
++  // redesigned mark forever. Stale-while-revalidate answers from the cache
++  // immediately and refreshes it in the background: one visit of lag on a file
++  // that changes rarely, and no deploy left unreachable. waitUntil keeps the
++  // worker alive to finish the write after the response has been delivered.
++  if (SWR_ASSETS.includes(url.pathname)) {
++    event.respondWith(
++      caches.match(request).then((cached) => {
++        const refresh = fetch(request)
++          .then((response) => {
++            if (response && response.ok) {
++              const copy = response.clone();
++              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
++            }
++            return response;
++          })
++          .catch(() => null);
++        if (cached) {
++          event.waitUntil(refresh);
++          return cached;
++        }
++        return refresh.then(
++          (response) => response || caches.match("/index.html").then((c) => c || Response.error())
++        );
++      })
++    );
++    return;
++  }
++
+   event.respondWith(
+     fetch(request)
+       .then((response) => {
+diff --git a/src/App.jsx b/src/App.jsx
+index 8cd874b..b4f9dc2 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -172,28 +172,70 @@ export default function OmkarSamithiApp() {
+   // Progressive enhancement: with reduced motion (or no IntersectionObserver)
+   // everything shows immediately; otherwise elements rise in as they enter.
+   useLayoutEffect(() => {
+-    const els = Array.from(document.querySelectorAll(".reveal:not(.in)"));
+-    if (!els.length) return undefined;
+     const reduced =
+       typeof window.matchMedia === "function" &&
+       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+-    if (reduced || !("IntersectionObserver" in window)) {
+-      els.forEach((el) => el.classList.add("in"));
++    if (reduced) {
++      // The reduced-motion block in the stylesheet force-shows every .reveal
++      // (opacity 1, no animation), so there is nothing to hydrate and nothing
++      // worth watching for: a late-arriving element is already visible.
++      document.querySelectorAll(".reveal:not(.in)").forEach((el) => el.classList.add("in"));
+       return undefined;
+     }
+-    const io = new IntersectionObserver(
+-      (entries) => {
+-        entries.forEach((en) => {
+-          if (en.isIntersecting) {
+-            en.target.classList.add("in");
+-            io.unobserve(en.target);
+-          }
+-        });
+-      },
+-      { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
+-    );
+-    els.forEach((el) => io.observe(el));
+-    return () => io.disconnect();
++    const canObserve = "IntersectionObserver" in window;
++    let io = null;
++    if (canObserve) {
++      io = new IntersectionObserver(
++        (entries) => {
++          entries.forEach((en) => {
++            if (en.isIntersecting) {
++              en.target.classList.add("in");
++              io.unobserve(en.target);
++            }
++          });
++        },
++        { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
++      );
++    }
++    // ONE definition of "hydrate", so an element that arrives later is treated
++    // exactly like one that was here at mount. Where there is no
++    // IntersectionObserver the stylesheet cannot help — only reduced motion
++    // force-shows .reveal — so showing it immediately is the only safe answer.
++    const hydrate = (el) => {
++      if (canObserve) io.observe(el); // observing an observed target is a no-op
++      else el.classList.add("in");
++    };
++    const scan = (node) => {
++      if (!(node instanceof Element)) return;
++      if (node.matches(".reveal:not(.in)")) hydrate(node);
++      node.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
++    };
++    document.querySelectorAll(".reveal:not(.in)").forEach(hydrate);
++
++    // Round 82 (S2): a .reveal that MOUNTS LATER was never observed, and an
++    // unobserved .reveal keeps `opacity: 0` — that is invisible content, not a
++    // missing animation. The scan above runs once in a layout effect, so it
++    // only ever sees the first render of the view. That is not hypothetical:
++    // NextProgram returns null until nextEvent() finds a date, and it is seeded
++    // from the curated list, whose last entry is 2026-12-18. From the day after
++    // that, the homepage's feature card exists only once the stored events
++    // resolve — after this effect has run — and it stayed invisible until the
++    // visitor changed tab or language.
++    //
++    // childList only, deliberately: the logo flight writes a transform on every
++    // scroll frame, and an observer that watched attributes would wake for each
++    // of those writes, which is the exact cost Round 51 removed.
++    let mo = null;
++    if (typeof MutationObserver === "function" && document.body) {
++      mo = new MutationObserver((records) => {
++        records.forEach((rec) => rec.addedNodes.forEach(scan));
++      });
++      mo.observe(document.body, { childList: true, subtree: true });
++    }
++    return () => {
++      if (io) io.disconnect();
++      if (mo) mo.disconnect();
++    };
+   }, [tab, lang]);
+ 
+   useEffect(() => {
+diff --git a/src/components/ContactView.jsx b/src/components/ContactView.jsx
+index d1538b3..d3617f9 100644
+--- a/src/components/ContactView.jsx
++++ b/src/components/ContactView.jsx
+@@ -141,7 +141,22 @@ export default function ContactView({ t, lang, flash }) {
+                 if (msgErr) setMsgErr(false);
+               }}
+               placeholder={t.messagePh}
+-              required
++              /* Round 82 (the Round 81 finding): NO `required` here. Native
++                 constraint validation runs BEFORE the submit handler, so with
++                 `required` on a completely empty textarea the browser blocked
++                 the submission and showed its own English bubble — the site's
++                 bilingual line under the field, its aria-invalid and its
++                 focus-move never happened for the most common mistake of all.
++                 `aria-required="true"` stays, so a screen reader still
++                 announces the field as required, and requiredErrors() below
++                 still rejects blank AND whitespace-only.
++
++                 The narrower `noValidate` on the <form> was considered and
++                 rejected: it would also switch off the native format check on
++                 `type="email"`, and formGuard.js validates no email format —
++                 so a malformed address would reach the committee's inbox. This
++                 way the empty-message case belongs to the site's own
++                 validation and nothing else is given up. */
+               aria-required="true"
+               aria-invalid={msgErr ? true : undefined}
+               aria-describedby={msgErr ? "ct-message-err" : undefined}
+diff --git a/src/components/Header.jsx b/src/components/Header.jsx
+index f742b6f..8744021 100644
+--- a/src/components/Header.jsx
++++ b/src/components/Header.jsx
+@@ -36,7 +36,33 @@ const Header = forwardRef(function Header(
+   useEffect(() => {
+     const root = document.documentElement;
+     root.classList.toggle("drawer-open", menuOpen);
+-    return () => root.classList.remove("drawer-open");
++    if (!menuOpen) return () => root.classList.remove("drawer-open");
++
++    /* Round 82 (S6): the lock can cost the visitor their place. Making the
++       document unscrollable is exactly the change that makes an engine clamp a
++       scroll offset it can no longer represent, so the page behind the menu can
++       come back at the top — the "it jumped" half of the same report. The
++       offset is taken at open and put back at close, in THIS effect, so there
++       is still one mechanism and one owner of the drawer's lifecycle rather
++       than a second scroll-lock competing with the class above.
++
++       It is put back only when it was actually lost, so where the engine
++       preserved the position (desktop Chrome does) this does nothing at all. */
++    const openedAtScroll = window.scrollY || 0;
++    return () => {
++      root.classList.remove("drawer-open");
++      if ((window.scrollY || 0) === openedAtScroll) return;
++      // `html { scroll-behavior: smooth }` governs programmatic scrolls too, so
++      // "instant" is not a preference here: without it, closing the menu would
++      // GLIDE the page back instead of simply never having moved it.
++      try {
++        window.scrollTo({ top: openedAtScroll, left: 0, behavior: "instant" });
++      } catch {
++        // An engine whose ScrollBehavior enum predates "instant" rejects the
++        // whole options dictionary. Gliding beats throwing in a cleanup.
++        window.scrollTo(0, openedAtScroll);
++      }
++    };
+   }, [menuOpen]);
+   const menuBtnRef = useRef(null);
+   const drawerRef = useRef(null);
+diff --git a/src/styles.css b/src/styles.css
+index ca9c06e..c98d60a 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -619,11 +619,12 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+   transform: rotate(8deg) translate(16px, -4px) scale(1.03);
+   transition-delay: 0.18s;
+ }
+-.stack-skeleton {
+-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
+-  background-size: 200% 100%;
+-  animation: shimmer 1.4s linear infinite;
+-}
++/* Round 82 (S5): the shimmer moved onto a composited pseudo-element — see
++   `shimmerSlide` under the shelf skeletons for the why and for the arithmetic
++   that makes the sweep identical. `.stack-photo` is already `position:
++   absolute`, so this adds the clip and NOTHING else: a `position: relative`
++   here would take the skeleton out of the fan and break the stack. */
++.stack-skeleton { overflow: hidden; }
+ /* Desktop keeps all three cards in one horizontal row, whatever the width:
+    they shrink gracefully instead of wrapping into a second line. */
+ @media (min-width: 768px) {
+@@ -644,17 +645,66 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+ .skeleton-thumb {
+   aspect-ratio: 16 / 9;
+   border-radius: 6px;
+-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
+-  background-size: 200% 100%;
+-  animation: shimmer 1.4s linear infinite;
++  position: relative;
++  overflow: hidden;
+ }
+ .skeleton-line {
+   height: 12px;
+   margin: 10px 12px 12px;
+   border-radius: 4px;
+-  background: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
+-  background-size: 200% 100%;
+-  animation: shimmer 1.4s linear infinite;
++  position: relative;
++  overflow: hidden;
++}
++
++/* Round 82 (S5): the same sweep, moved off the main thread.
++
++   `background-position` is a PAINT-only property. An infinite 1.4s animation on
++   it repaints its box every frame, on the CPU, and these placeholders appear in
++   groups — six per shelf while it reads a playlist over the network, three per
++   fanned stack — exactly while the visitor is at the top of the homepage and
++   the logo flight is running. So the loading state was competing with the one
++   animation the site is built around.
++
++   A translated layer is composited instead, and the travel is identical. With
++   `background-size: 200% 100%` on a box of width w, `background-position: P%`
++   puts the gradient's left edge at (w - 2w) * P/100 = -w*P/100:
++
++     P = 200%  ->  -2w        P = -200%  ->  +2w
++
++   On a pseudo-element that is itself 2w wide, `translateX(Q%)` is a percentage
++   of ITS OWN width, so Q = -100% -> -2w and Q = +100% -> +2w. Same gradient,
++   same 200% width, same 1.4s, same linear timing, same direction — including
++   the quarter of the cycle where the gradient has travelled clear of the box
++   and the placeholder shows through, which is the pause in the existing sweep.
++
++   `.gallery-card img.ph` keeps the background-position version below. An <img>
++   is a replaced element: it renders no ::before and no ::after in any browser,
++   so giving it a layer would mean adding a DOM node for it, which this round's
++   charter rules out as unnecessary. Its shimmer is also the shortest-lived of
++   the four — same-origin curated photographs — and it is already covered by
++   prefers-reduced-motion. */
++@keyframes shimmerSlide {
++  from { transform: translateX(-100%); }
++  to { transform: translateX(100%); }
++}
++.stack-skeleton::after,
++.skeleton-thumb::after,
++.skeleton-line::after {
++  content: "";
++  position: absolute;
++  top: 0;
++  left: 0;
++  width: 200%;
++  height: 100%;
++  background-size: 100% 100%;
++  animation: shimmerSlide 1.4s linear infinite;
++}
++.stack-skeleton::after {
++  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
++}
++.skeleton-thumb::after,
++.skeleton-line::after {
++  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
+ }
+ /* Round 70 — the in-page player: a video previews where the visitor stands,
+    in a dialog over the page; YouTube itself is one button away. */
+@@ -1898,10 +1948,34 @@ html.drawer-open .app-logo { opacity: 0; }
+    (very obvious on iOS, where the body rubber-bands behind a fixed panel), and
+    the menu itself scrolls if the viewport is too short for five rows. */
+ html.drawer-open body { overflow: hidden; }
++/* Round 82 (S6): the rule above is not enough on iOS Safari. Touch scrolling
++   there is driven by the viewport, and a document made unscrollable by
++   `overflow` still pans under a finger — the page sliding around behind the
++   open menu. `touch-action` removes the GESTURE rather than the scrollbar, and
++   it goes on the root element because the root is the element that scrolls.
++   The declaration `button, a, ... { touch-action: manipulation }` further up
++   does not defeat it: the used value is the INTERSECTION of every touch-action
++   from the touched element up to the scrolling one, and `none` intersected with
++   anything is `none`.
++
++   The drawer keeps its own vertical pan below, so a viewport too short for five
++   rows still scrolls the menu: the walk from inside the drawer stops at the
++   drawer's own scroll container and never reaches this rule.
++
++   The cost, stated plainly: while the menu is open the page cannot be
++   pinch-zoomed either. `touch-action: pinch-zoom` would allow it, but Safari's
++   support for that value is unreliable, and a value an engine does not
++   understand is dropped whole — which would silently remove the lock in the one
++   browser this exists for. The menu is a transient modal that closes on Escape,
++   on a tap outside and on choosing a tab, and zoom returns the instant it does. */
++html.drawer-open { touch-action: none; }
+ .nav-drawer {
+   max-height: calc(100dvh - var(--header-h, 80px) - 8px);
+   overflow-y: auto;
+   overscroll-behavior: contain;
++  /* Round 82 (S6): the drawer's own gesture, declared so the root lock above
++     cannot be read as covering it. */
++  touch-action: pan-y;
+ }
+ .nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
+ .nav-drawer .tab-btn {
+@@ -1942,6 +2016,18 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
+   .toast { animation: none !important; transform: translateX(-50%) !important; }
+   .lightbox, .lightbox-figure, .lightbox-figure img { animation: none !important; }
+   .gallery-card img.ph { animation: none !important; }
++  /* Round 82 (S5): three of the four shimmer sites were MISSING from this
++     block — `.stack-skeleton`, `.skeleton-thumb` and `.skeleton-line` kept
++     animating forever for a visitor who had asked the system not to move
++     things. An infinite animation is precisely what this preference exists to
++     stop. They animate on a pseudo-element now, so that is what must be named.
++     `transform: none` parks the layer at the same offset the gallery
++     placeholder already sits at under this preference (background-position's
++     initial 0%), so a loading shelf still reads as loading — it just holds
++     still, and all four sites hold still identically. */
++  .stack-skeleton::after,
++  .skeleton-thumb::after,
++  .skeleton-line::after { animation: none !important; transform: none !important; }
+ }
+ 
+ /* ================================================================
+diff --git a/tests/dom/contact-interactions.test.jsx b/tests/dom/contact-interactions.test.jsx
+index 3becb8b..f9a8883 100644
+--- a/tests/dom/contact-interactions.test.jsx
++++ b/tests/dom/contact-interactions.test.jsx
+@@ -17,17 +17,21 @@ import { submitForm } from "../../src/utils/submitForm.js";
+  * TWO FINDINGS this file is built around, both discovered by probing rather
+  * than assuming:
+  *
+- * 1. The textarea carries `required`, and happy-dom implements constraint
+- *    validation exactly as browsers do: with the field completely EMPTY the
+- *    submit event never fires, so `submit()` in ContactView never runs. The
+- *    custom error UI is therefore reachable only for a message that is
+- *    whitespace-only — native `required` accepts `"   "` as a value, while
+- *    `requiredErrors()` trims it and flags it. That is the case tested below,
+- *    and it is a real user path (paste a few spaces, hit Send). The
+- *    fully-empty case is handled by the browser's own bubble and is NOT
+- *    testable here or in any browser-automation tool without disabling native
+- *    validation. See the round 81 report: the custom path being dead for the
+- *    empty case is logged as a production finding, not fixed.
++ * 1. Round 82 FIXED the one Round 81 could only document. The textarea carried
++ *    `required`, and happy-dom implements constraint validation exactly as
++ *    browsers do: with the field completely EMPTY the submit event never fired,
++ *    so `submit()` in ContactView never ran, and the site's own bilingual error
++ *    line, its aria-invalid and its focus-move were unreachable for the most
++ *    common mistake of all — the browser answered with its own English bubble
++ *    instead. Round 81 could therefore only test the whitespace-only case
++ *    (native `required` accepts `"   "`, while `requiredErrors()` trims it and
++ *    flags it).
++ *
++ *    The attribute is now gone, `aria-required="true"` stays, and BOTH cases are
++ *    tested below. `noValidate` on the <form> was the proposed fix and was
++ *    rejected: it would also have switched off the native format check on
++ *    `type="email"`, and formGuard.js validates no email format, so a malformed
++ *    address would have reached the committee's inbox.
+  *
+  * 2. The velocity guard measures `Date.now()` against a mount timestamp, so it
+  *    is tested with fake timers — `toFake: ["Date"]` only, because faking
+@@ -67,6 +71,48 @@ beforeEach(() => {
+ });
+ 
+ describe("round 81 — the contact form validates what the visitor types", () => {
++  /* Round 82: this test could not exist before, and that was the finding. With
++     `required` on the textarea, happy-dom blocked the submit event for a
++     completely empty field exactly as a browser does, so the site's own
++     validation never ran. It fails against the Round 81 source and passes
++     against Round 82's — which is what makes it a regression test rather than a
++     restatement of the code. */
++  it("refuses a COMPLETELY EMPTY message in the site's own words, not the browser's", async () => {
++    const user = userEvent.setup({ delay: null });
++    const { flash } = setup();
++    await user.type(screen.getByLabelText(t.fullName), "Asha");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    const field = messageField();
++    // Nothing was typed into it at all.
++    expect(field).toHaveValue("");
++    expect(field).toHaveAttribute("aria-invalid", "true");
++    expect(field).toHaveAttribute("aria-describedby", "ct-message-err");
++    expect(field).toHaveFocus();
++    expect(screen.getByText(t.messageRequired)).toBeInTheDocument();
++    // and the message the visitor was told is the site's bilingual line
++    expect(t.messageRequired).toBe("Please write a message first");
++    expect(submitForm).not.toHaveBeenCalled();
++    expect(flash).not.toHaveBeenCalled();
 +  });
 +
-   it("npm test runs both suites, and each stays runnable on its own", () => {
-     expect(scripts.test).toBe("npm run test:node && npm run test:dom");
-     // test:node must remain the ORIGINAL command verbatim — CI's `npm test`
++  it("asks for the message in the DOM's own language, without the native one", () => {
++    setup();
++    const field = messageField();
++
++    // `aria-required` is the promise to an assistive-technology user; `required`
++    // is the browser's licence to intercept the submit event before the site's
++    // validation can run. Round 82 keeps the first and drops the second.
++    expect(field).toHaveAttribute("aria-required", "true");
++    expect(field.hasAttribute("required")).toBe(false);
++    // The form is deliberately NOT noValidate: the native format check on the
++    // email input is still wanted, because formGuard.js validates no format.
++    expect(field.closest("form").hasAttribute("novalidate")).toBe(false);
++    expect(field.closest("form").querySelector('input[type="email"]')).not.toBeNull();
++  });
++
+   it("refuses a whitespace-only message, says why under the field, and moves focus to it", async () => {
+     const user = userEvent.setup({ delay: null });
+     const { flash } = setup();
+diff --git a/tests/dom/navigation-interactions.test.jsx b/tests/dom/navigation-interactions.test.jsx
+index c2b601a..1e263ad 100644
+--- a/tests/dom/navigation-interactions.test.jsx
++++ b/tests/dom/navigation-interactions.test.jsx
+@@ -233,3 +233,123 @@ describe("round 81 — the shared focus trap skips what cannot take focus", () =
+     expect(trigger).toHaveFocus();
+   });
+ });
++
++/* Round 82 (S6) — the other half of the drawer's lifecycle: the scroll offset.
++
++   Making the document unscrollable is exactly the change that makes an engine
++   clamp an offset it can no longer represent, so the page behind the menu could
++   come back at the top. Nothing put it back before this round.
++
++   happy-dom has no scrolling and no layout, so the offset is stood in for
++   directly by stubbing `window.scrollY`, and `window.scrollTo` is recorded
++   rather than performed. What this proves is the COMPONENT'S logic — that it
++   takes the offset at open, compares at close, and restores instantly only when
++   it was actually lost. It does not prove that iOS Safari clamps, or that it
++   honours `behavior: "instant"`; both remain real-device questions. */
++describe("round 82 (S6) — the open drawer gives the scroll position back", () => {
++  /** Stand in for a page scrolled `y` px down. */
++  const atScroll = (y) => vi.stubGlobal("scrollY", y);
++  const recorder = () => {
++    const fn = vi.fn();
++    vi.stubGlobal("scrollTo", fn);
++    return fn;
++  };
++
++  it("puts the visitor back where they were when the lock cost the offset", async () => {
++    const user = userEvent.setup();
++    const scrollTo = recorder();
++    atScroll(400);
++    render(<Harness />);
++
++    await openDrawer(user);
++    expect(document.documentElement).toHaveClass("drawer-open");
++
++    // What an engine does when the document stops being scrollable.
++    atScroll(0);
++
++    await user.keyboard("{Escape}");
++
++    expect(document.documentElement).not.toHaveClass("drawer-open");
++    expect(scrollTo).toHaveBeenCalledTimes(1);
++    // "instant" is not a preference: `html { scroll-behavior: smooth }` governs
++    // programmatic scrolls too, so without it closing the menu would GLIDE the
++    // page back — the jump this exists to prevent.
++    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
++  });
++
++  it("does nothing at all when the engine preserved the position", async () => {
++    const user = userEvent.setup();
++    const scrollTo = recorder();
++    atScroll(400);
++    render(<Harness />);
++
++    await openDrawer(user);
++    await user.keyboard("{Escape}");
++
++    // Desktop Chrome keeps the offset; a redundant scrollTo there would be a
++    // jump the visitor never asked for.
++    expect(scrollTo).not.toHaveBeenCalled();
++  });
++
++  it("gives the position back when the drawer closes by choosing a tab", async () => {
++    const user = userEvent.setup();
++    const scrollTo = recorder();
++    atScroll(720);
++    render(<Harness />);
++    const inDrawer = await openDrawer(user);
++    atScroll(0);
++
++    await user.click(inDrawer.getByRole("button", { name: TAB_LABELS[1] }));
++
++    expect(scrollTo).toHaveBeenCalledWith({ top: 720, left: 0, behavior: "instant" });
++  });
++
++  it("gives the position back if the header unmounts with the drawer open", async () => {
++    // menuOpen is the header's own state, not a prop, so the drawer has to be
++    // opened the way a visitor opens it.
++    const user = userEvent.setup();
++    const scrollTo = recorder();
++    atScroll(400);
++    const { unmount } = render(<Harness />);
++
++    await openDrawer(user);
++    expect(document.documentElement).toHaveClass("drawer-open");
++    atScroll(0);
++
++    unmount();
++
++    expect(document.documentElement).not.toHaveClass("drawer-open");
++    expect(scrollTo).toHaveBeenCalledWith({ top: 400, left: 0, behavior: "instant" });
++  });
++
++  it("never scrolls for a drawer that was not open", () => {
++    const scrollTo = recorder();
++    atScroll(400);
++    const { unmount } = render(<Harness />);
++
++    unmount();
++
++    expect(scrollTo).not.toHaveBeenCalled();
++  });
++
++  it("falls back rather than throwing where the instant option is not understood", async () => {
++    const user = userEvent.setup();
++    // An engine whose ScrollBehavior enum predates "instant" rejects the whole
++    // options dictionary. A throw out of an effect cleanup would take the header
++    // with it, so the fallback has to be there.
++    const scrollTo = vi.fn((arg) => {
++      if (arg && typeof arg === "object") throw new TypeError("not a valid ScrollBehavior");
++    });
++    vi.stubGlobal("scrollTo", scrollTo);
++    atScroll(400);
++    render(<Harness />);
++
++    await openDrawer(user);
++    atScroll(0);
++    await user.keyboard("{Escape}");
++
++    expect(scrollTo).toHaveBeenCalledTimes(2);
++    expect(scrollTo).toHaveBeenLastCalledWith(0, 400);
++    expect(document.documentElement).not.toHaveClass("drawer-open");
++  });
++});
+diff --git a/tests/dom/reveal-interactions.test.jsx b/tests/dom/reveal-interactions.test.jsx
+new file mode 100644
+index 0000000..5ed2748
+--- /dev/null
++++ b/tests/dom/reveal-interactions.test.jsx
+@@ -0,0 +1,264 @@
++import { describe, expect, it, vi, beforeEach } from "vitest";
++import { useState } from "react";
++import { render, screen, within } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import App from "../../src/App.jsx";
++import { translations } from "../../src/data/content.js";
++
++/**
++ * Round 82 (S2) — the scroll-reveal, and what happens to content that arrives
++ * after the first paint.
++ *
++ * THE DEFECT. The reveal scan ran once, in a layout effect keyed on the view and
++ * the language, so it only ever saw a view's first render. An element carrying
++ * `.reveal` that mounted LATER was never observed — and an unobserved `.reveal`
++ * keeps `opacity: 0`, which is invisible content, not a missing animation. The
++ * trigger is dated, not hypothetical: `NextProgram` returns null until
++ * `nextEvent()` finds a date, it is seeded from the curated list whose last
++ * entry is 2026-12-18, and the stored events resolve afterwards. From the day
++ * after that date the homepage's feature card mounts after the scan has run, and
++ * stays invisible until the visitor changes tab or language.
++ *
++ * HOW THIS IS TESTED, and the limit of it. The IntersectionObserver is replaced
++ * with a recorder, because happy-dom's own implementation never invokes its
++ * callback — so "an element that enters the viewport becomes visible" CANNOT be
++ * tested here, and is not claimed. What is tested is the contract the effect
++ * actually owns: which elements it hands to an observer, when, whether it hands
++ * a late one over at all, whether it stops watching a revealed one, and whether
++ * both observers are disconnected. The MutationObserver is the REAL happy-dom
++ * one, and the late element is inserted by a REAL React state change, so the
++ * path under test is the same one NextProgram will take.
++ *
++ * happy-dom has no layout and no cascade: nothing here proves an element is
++ * genuinely on screen, and nothing here proves WebKit delivers an intersection
++ * callback during a transform animation. That remains a real-browser question.
++ */
++
++const en = translations.en;
++
++/** 15 October 2026: the curated list still has a program ahead of it. */
++const TODAY = new Date("2026-10-15T09:00:00.000Z");
++
++/**
++ * A recorder standing in for IntersectionObserver. It keeps every element handed
++ * to it, so a test can ask "was THIS element ever observed?" — the question the
++ * defect turned on.
++ */
++function installObserverSpy() {
++  const instances = [];
++  class RecorderIO {
++    constructor(callback, options) {
++      this.callback = callback;
++      this.options = options;
++      this.observed = [];
++      this.unobserved = [];
++      this.disconnects = 0;
++      instances.push(this);
++    }
++    observe(el) { this.observed.push(el); }
++    unobserve(el) { this.unobserved.push(el); }
++    disconnect() { this.disconnects += 1; }
++    takeRecords() { return []; }
++  }
++  vi.stubGlobal("IntersectionObserver", RecorderIO);
++  return instances;
++}
++
++/** Report an intersection the way a browser would, to one observer instance. */
++const intersect = (io, targets, isIntersecting = true) =>
++  io.callback(targets.map((target) => ({ target, isIntersecting })), io);
++
++/* App plus one element that arrives on a click. This is the shape of the real
++   defect: the view is already mounted and its scan already run, and then React
++   inserts something that carries `.reveal`. Nothing re-runs the effect, because
++   neither the view nor the language changed. */
++function Scene() {
++  const [arrived, setArrived] = useState(false);
++  return (
++    <>
++      <App />
++      <button type="button" onClick={() => setArrived(true)}>
++        arrive
++      </button>
++      {arrived ? <div className="reveal">arrived late</div> : null}
++    </>
++  );
++}
++
++const primaryNav = () => screen.getByRole("navigation", { name: "Primary" });
++const tabButton = (label) => within(primaryNav()).getByRole("button", { name: label });
++const reveals = () => Array.from(document.querySelectorAll(".reveal"));
++const late = () => screen.getByText("arrived late");
++
++beforeEach(() => {
++  vi.useFakeTimers({ toFake: ["Date"] });
++  vi.setSystemTime(TODAY);
++});
++
++describe("round 82 (S2) — every .reveal on the view is handed to an observer", () => {
++  it("observes them all on the first render, exactly once each", () => {
++    const ios = installObserverSpy();
++    render(<App />);
++
++    expect(ios).toHaveLength(1);
++    const present = reveals();
++    // A guard against a vacuous pass: the homepage really does carry reveals.
++    expect(present.length).toBeGreaterThan(3);
++    expect(ios[0].observed).toHaveLength(present.length);
++    expect(new Set(ios[0].observed).size).toBe(present.length);
++    present.forEach((el) => expect(ios[0].observed).toContain(el));
++    // and with the trigger the design asks for, not a default
++    expect(ios[0].options).toEqual({ rootMargin: "0px 0px -6% 0px", threshold: 0.06 });
++  });
++
++  it("shows an element that enters, and stops watching it so it cannot replay", () => {
++    const ios = installObserverSpy();
++    render(<App />);
++    const [first] = ios[0].observed;
++
++    intersect(ios[0], [first]);
++
++    expect(first).toHaveClass("in");
++    // The unobserve IS the guarantee against a replayed entrance: once a target
++    // is out of the observation set, a browser cannot report it again. Driving
++    // the callback a second time by hand is not something a browser can do, so
++    // asserting it would only test the recorder.
++    expect(ios[0].unobserved).toEqual([first]);
++    // The other reveals are untouched by one element arriving.
++    expect(ios[0].observed.slice(1).some((el) => el.classList.contains("in"))).toBe(false);
++  });
++
++  it("leaves an element alone until it actually enters", () => {
++    const ios = installObserverSpy();
++    render(<App />);
++    const [first] = ios[0].observed;
++
++    intersect(ios[0], [first], false);
++
++    expect(first).not.toHaveClass("in");
++    expect(ios[0].unobserved).toEqual([]);
++  });
++});
++
++describe("round 82 (S2) — a .reveal that mounts late is no longer invisible forever", () => {
++  it("is picked up by the observer the moment React inserts it", async () => {
++    const user = userEvent.setup({ delay: null });
++    const ios = installObserverSpy();
++    render(<Scene />);
++
++    const before = reveals().length;
++    expect(screen.queryByText("arrived late")).toBeNull();
++
++    await user.click(screen.getByRole("button", { name: "arrive" }));
++
++    const arrived = late();
++    expect(arrived).toHaveClass("reveal");
++    expect(reveals()).toHaveLength(before + 1);
++    // THE fix. Without the MutationObserver this element is never observed, and
++    // an unobserved .reveal keeps opacity: 0 — invisible content.
++    expect(ios[0].observed).toContain(arrived);
++    // Still no second observer: one instance covers the whole life of the view.
++    expect(ios).toHaveLength(1);
++
++    // and it behaves like any other reveal once it has been picked up
++    intersect(ios[0], [arrived]);
++    expect(arrived).toHaveClass("in");
++  });
++
++  it("does not touch an element that has already been revealed", async () => {
++    const ios = installObserverSpy();
++    render(<Scene />);
++    const observedBefore = ios[0].observed.length;
++
++    // A node that arrives already carrying `.in` — a re-mounted element whose
++    // class survived, or markup authored as revealed — must not be re-observed,
++    // or its entrance animation would play again for no reason.
++    const done = document.createElement("div");
++    done.className = "reveal in";
++    document.body.append(done);
++    await Promise.resolve();
++
++    expect(ios[0].observed).toHaveLength(observedBefore);
++    expect(ios[0].observed).not.toContain(done);
++  });
++});
++
++describe("round 82 (S2) — the observers are cleaned up, and rebuilt per view", () => {
++  it("disconnects both when the tree goes away", () => {
++    const ios = installObserverSpy();
++    const moDisconnects = [];
++    const RealMO = window.MutationObserver;
++    class RecorderMO extends RealMO {
++      disconnect() {
++        moDisconnects.push(1);
++        return super.disconnect();
++      }
++    }
++    vi.stubGlobal("MutationObserver", RecorderMO);
++
++    const { unmount } = render(<App />);
++    unmount();
++
++    expect(ios[0].disconnects).toBe(1);
++    expect(moDisconnects).toHaveLength(1);
++  });
++
++  it("hands the next view to a fresh observer, and lets the old one go", async () => {
++    const user = userEvent.setup({ delay: null });
++    const ios = installObserverSpy();
++    render(<App />);
++
++    await user.click(tabButton(en.events));
++
++    expect(ios).toHaveLength(2);
++    expect(ios[0].disconnects).toBe(1);
++    // The events view carries its own reveals, and they are the new observer's.
++    expect(ios[1].observed.length).toBeGreaterThan(0);
++    // Every reveal now on screen belongs to the new observer, and to no other.
++    reveals().forEach((el) => {
++      expect(ios[1].observed).toContain(el);
++      expect(ios[0].observed).not.toContain(el);
++    });
++  });
++});
++
++describe("round 82 (S2) — where there is no animation to protect, nothing is hidden", () => {
++  it("reduced motion shows everything at once and watches for nothing", () => {
++    const ios = installObserverSpy();
++    const realMatchMedia = window.matchMedia.bind(window);
++    vi.stubGlobal("matchMedia", (query) =>
++      String(query).includes("prefers-reduced-motion")
++        ? { matches: true, addEventListener() {}, removeEventListener() {} }
++        : realMatchMedia(query),
++    );
++
++    render(<App />);
++
++    // The stylesheet force-shows .reveal under this preference, so the effect
++    // takes its early exit: no observer is constructed at all, and nothing is
++    // left running to clean up.
++    expect(ios).toHaveLength(0);
++    expect(reveals().length).toBeGreaterThan(3);
++    reveals().forEach((el) => expect(el).toHaveClass("in"));
++  });
++
++  it("with no IntersectionObserver at all, everything shows — including what arrives later", async () => {
++    const user = userEvent.setup({ delay: null });
++    const original = window.IntersectionObserver;
++    delete window.IntersectionObserver;
++    try {
++      render(<Scene />);
++      expect(reveals().length).toBeGreaterThan(3);
++      reveals().forEach((el) => expect(el).toHaveClass("in"));
++
++      // The stylesheet only force-shows .reveal under reduced motion, so an
++      // engine with no observer has to be told about late elements too — this
++      // is the branch that would otherwise strand them.
++      await user.click(screen.getByRole("button", { name: "arrive" }));
++      await Promise.resolve();
++      expect(late()).toHaveClass("in");
++    } finally {
++      window.IntersectionObserver = original;
++    }
++  });
++});
+diff --git a/tests/dom/setup.js b/tests/dom/setup.js
+index 7fe2bbd..d775e3a 100644
+--- a/tests/dom/setup.js
++++ b/tests/dom/setup.js
+@@ -101,6 +101,15 @@ afterEach(() => {
+   root.removeAttribute("lang");
+   root.style.removeProperty("--header-h");
+ 
++  // Round 82: the app writes the active view into the location hash, and
++  // `tabFromHash` reads it back on mount — so the hash outlives the render and
++  // hands the NEXT test an app that opens on whatever tab the last one
++  // navigated to. Found the hard way: a test that clicked through to Events
++  // left `#/events` behind, and the two tests after it silently rendered the
++  // Events view, with a fraction of the homepage's elements, and failed on
++  // counts that were correct for the wrong page. An empty hash is the hub.
++  if (window.location.hash) window.location.hash = "";
++
+   try {
+     window.localStorage.clear();
+     window.sessionStorage.clear();
+diff --git a/tests/round82-safari.test.js b/tests/round82-safari.test.js
+new file mode 100644
+index 0000000..c101538
+--- /dev/null
++++ b/tests/round82-safari.test.js
+@@ -0,0 +1,392 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync } from "node:fs";
++
++/* Round 82 — the consolidated Safari/iOS and frontend-reliability round.
++
++   Six findings were investigated against the source. Two were confirmed and
++   fixed (S2, S6), two were fixed in a narrower form than proposed (S3, S5),
++   and three were confirmed NOT to be defects and deliberately left alone
++   (S1, S4, and the matchMedia review). A decision not to change something is
++   only durable if it is written down where a future round will trip over it,
++   so both kinds are pinned here: the changes, and the reasons the unchanged
++   things must stay unchanged.
++
++   These are source-level guards, in the tradition of the rest of this suite.
++   What can be tested as behaviour is tested as behaviour elsewhere: the worker
++   in tests/round82-sw-caching.test.js, and the reveal observer, the drawer's
++   scroll restoration and the contact form in tests/dom/.
++
++   Comment stripping, and why it is line-anchored: the stylesheet and the
++   components now carry long comments that QUOTE the declarations being judged
++   (`background-position`, `position: relative`, `touch-action: pinch-zoom`,
++   `noValidate`, `required`). A negative assertion against unstripped text would
++   fail on prose. Round 81 proved that the naive "any block comment" pattern is
++   unsafe on a file containing a glob, because the slash-then-star inside a
++   double-star glob opens a comment that never closes and swallows the rest of
++   the file — it took the whole vitest config with it. So the block pattern here
++   is anchored to a line start, and whole-line double-slash comments are removed
++   separately. Trailing comments survive on purpose; no assertion below depends
++   on one. (This paragraph is itself the reason: it describes that hazard
++   without spelling the two characters that would trigger it.) */
++
++const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
++const css = read("../src/styles.css");
++const app = read("../src/App.jsx");
++const header = read("../src/components/Header.jsx");
++const contact = read("../src/components/ContactView.jsx");
++const logo = read("../src/utils/logo.js");
++const html = read("../index.html");
++
++/** Judge the code, not the prose. See the header comment.
++ *
++ *  Line endings are normalised FIRST, and that is load-bearing rather than
++ *  cosmetic: the owner checks out on Windows, so on their machine every file
++ *  this reads arrives with CRLF. Two assertions below span a line break, and
++ *  against a CRLF file one of them failed outright while the other — a NEGATIVE
++ *  assertion, `not.toContain(" required\n")` — passed VACUOUSLY, testing
++ *  nothing at all. A carriage return carries no meaning in CSS or JSX, so
++ *  dropping it weakens nothing and makes the whole file work on both checkouts.
++ *  The CRLF gate is what caught this; it is not a theoretical risk. */
++const code = (text) =>
++  text
++    .replace(/\r\n/g, "\n")
++    .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "")
++    .replace(/^[ \t]*\/\/.*$/gm, "");
++
++const rules = code(css);
++const appCode = code(app);
++const headerCode = code(header);
++const contactCode = code(contact);
++
++describe("round 82 (S1) — the mark's mixed viewport units are deliberate, and stay", () => {
++  /* INVESTIGATED, NOT A DEFECT. `vh` and `svh` are BOTH static units: `vh` is
++     the large viewport and `svh` the small one, and neither changes while
++     Safari's toolbar slides — only `dvh`, and `50%` of a fixed box, do. So the
++     mixture cannot drift during chrome expansion or collapse, which was the
++     suspected failure.
++
++     The size is 30vh (the large viewport) while the anchor is 50svh (the small
++     one), so on a viewport short enough for the clamp to be active the mark is
++     proportionally larger than the visible area alone would suggest. That is
++     the design size, and it cannot collide with anything: the hero's clearance
++     is computed from the IDENTICAL expression, and the flight reads the box the
++     browser actually drew rather than recomputing it. Changing `30vh` to `30svh`
++     would shrink the mark on every short viewport — a design change with no
++     defect to justify it — and would desynchronise it from that clearance. */
++  it("anchors the mark on the small viewport and sizes it with the design clamp", () => {
++    const logoRule = rules.slice(rules.indexOf(".app-logo {"), rules.indexOf(".logo-slot {"));
++    expect(logoRule).toContain("top: 50svh;");
++    expect(logoRule).toContain("height: clamp(88px, 30vh, 220px);");
++    expect(logoRule).toContain("position: fixed;");
++    // the anchor is a transform, so the flight only ever adds an offset to it
++    expect(logoRule).toContain("transform: translate(-50%, -50%);");
++  });
++
++  it("keeps the hero's clearance on the identical expression, so the two cannot disagree", () => {
++    const spacer = rules.slice(rules.indexOf(".hero::after {"), rules.indexOf(".hero::before {"));
++    // the fallback first, then the svh line — the minifier drops a repeated
++    // declaration it believes the targets do not need, so it must be two rules
++    expect(spacer).toContain(
++      "min-height: calc(50vh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);"
++    );
++    expect(spacer).toContain(
++      "min-height: calc(50svh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);"
++    );
++  });
++
++  it("still gives engines without svh the old anchor", () => {
++    expect(rules).toContain("@supports not (top: 1svh) {");
++  });
++
++  it("never recomputes the mark from a viewport NUMBER — the box is read back", () => {
++    // This is what makes the mixed units safe: whatever the stylesheet resolved,
++    // the flight leaves from exactly that. logo.test.js pins the same contract;
++    // it is restated here because S1's verdict depends on it.
++    expect(appCode).toContain("restGeometry(logo.getBoundingClientRect())");
++    expect(logo).toContain("export function restGeometry(rect)");
++    const effect = appCode.slice(appCode.indexOf("const logo = logoRef.current;"));
++    expect(effect).not.toMatch(/logoLayout\(/);
++  });
++});
++
++describe("round 82 (S2) — a .reveal that mounts late is no longer invisible forever", () => {
++  /* CONFIRMED AND FIXED. The reveal scan ran once, in a layout effect, so it
++     only ever saw a view's first render. An element that arrived later kept
++     `opacity: 0` — invisible content, not a missing animation — until the
++     visitor changed tab or language. The concrete trigger is dated:
++     NextProgram returns null until nextEvent() finds a date, it is seeded from
++     the curated list whose last entry is 2026-12-18, and the stored events
++     resolve afterwards. From the day after that date the homepage's feature
++     card mounts after the scan had run. */
++  it("watches the document for elements that arrive after the first scan", () => {
++    expect(appCode).toContain("new MutationObserver(");
++    expect(appCode).toContain("mo.observe(document.body, { childList: true, subtree: true });");
++  });
++
++  it("watches childList ONLY — the logo flight writes a transform every frame", () => {
++    // Round 51 removed per-frame document-wide invalidation; an observer that
++    // watched attributes would put it straight back.
++    const observeCall = appCode.slice(appCode.indexOf("mo.observe(document.body"));
++    expect(observeCall).toContain("childList: true");
++    expect(observeCall.slice(0, 80)).not.toContain("attributes");
++    expect(observeCall.slice(0, 80)).not.toContain("characterData");
++  });
++
++  it("hydrates a late element exactly like one present at mount", () => {
++    // One definition of "hydrate", used by both the initial scan and the
++    // observer, so the two paths cannot drift.
++    expect(appCode).toContain("const hydrate = (el) => {");
++    expect(appCode).toMatch(/document\.querySelectorAll\("\.reveal:not\(\.in\)"\)\.forEach\(hydrate\)/);
++    expect(appCode).toMatch(/node\.querySelectorAll\("\.reveal:not\(\.in\)"\)\.forEach\(hydrate\)/);
++    expect(appCode).toContain('node.matches(".reveal:not(.in)")');
++  });
++
++  it("keeps the observer's own trigger, and shows everything where there is no observer", () => {
++    expect(appCode).toContain('{ rootMargin: "0px 0px -6% 0px", threshold: 0.06 }');
++    expect(appCode).toContain('el.classList.add("in")');
++    // Without an IntersectionObserver the stylesheet cannot help — only reduced
++    // motion force-shows .reveal — so showing it at once is the only safe answer.
++    expect(appCode).toContain('const canObserve = "IntersectionObserver" in window;');
++  });
++
++  it("disconnects BOTH observers, and still short-circuits on reduced motion", () => {
++    expect(appCode).toContain("if (io) io.disconnect();");
++    expect(appCode).toContain("if (mo) mo.disconnect();");
++    expect(appCode).toContain('window.matchMedia("(prefers-reduced-motion: reduce)")');
++  });
++
++  it("still reveals on every view change, not only the first", () => {
++    // The effect's dependencies are the view and the language; the observer
++    // covers everything that arrives in between.
++    const effect = appCode.slice(appCode.indexOf("const canObserve"));
++    expect(effect.slice(0, effect.indexOf("}, [tab, lang]);")).length).toBeGreaterThan(0);
++    expect(appCode).toContain("}, [tab, lang]);");
++  });
++});
++
++describe("round 82 (S4) — responsive source switching cannot leave a stale measurement", () => {
++  /* INVESTIGATED, NOT A DEFECT. Three facts close it. The <picture> has ONE
++     <source>, gated on `type` and not on `media`, so which source is used never
++     changes at runtime. `sizes` is the constant "220px", so the candidate
++     chosen from each srcSet does not change with the viewport either. And every
++     candidate is the same artwork in the same frame, so the intrinsic aspect
++     ratio is identical whichever one is picked — the rendered box cannot change,
++     which means there is no measurement to go stale. */
++  it("selects by format only, at a constant size", () => {
++    const picture = app.slice(app.indexOf("<picture>"), app.indexOf("</picture>"));
++    expect(picture).toContain('type="image/webp"');
++    expect(picture).not.toContain("media=");
++    expect(picture.match(/sizes="220px"/g)).toHaveLength(2);
++    expect(picture).toContain("width={220}");
++    expect(picture).toContain("height={220}");
++  });
++
++  it("re-reads the intrinsic size on every measure, so a future change is picked up", () => {
++    // The defence that already exists: measure() takes the aspect from the image
++    // as it is NOW, not from a number captured once.
++    expect(appCode).toContain("geom.aspect = logo.naturalWidth / logo.naturalHeight;");
++    expect(appCode).toContain('if (logo.complete) measure();');
++    expect(appCode).toContain('else logo.addEventListener("load", measure);');
++  });
++
++  it("re-measures on the events that could really move the box, with no arbitrary timer", () => {
++    expect(appCode).toContain('window.addEventListener("resize", measureSoon);');
++    expect(appCode).toContain("ro = new ResizeObserver(() => measureSoon());");
++    expect(appCode).toContain("document.fonts.ready.then(measureSoon)");
++    expect(appCode).toContain("resyncLogo.current = measure;");
++  });
++});
++
++describe("round 82 (S5) — the shimmer is composited, and reduced motion stops all of it", () => {
++  /* PARTLY FIXED, AND THE PART THAT WAS NOT IS A BROWSER RULE.
++     `background-position` is paint-only, so an infinite 1.4s animation on it
++     repainted its box every frame on the CPU — in groups of six per shelf and
++     three per fanned stack, exactly while the visitor is at the top of the
++     homepage and the logo flight is running. Those three sites now move a
++     pseudo-element instead, which the compositor handles.
++
++     `.gallery-card img.ph` keeps background-position: an <img> is a replaced
++     element and renders no ::before or ::after in any browser, so giving it a
++     layer would mean adding a DOM node, which this round's charter rules out as
++     unnecessary. Its shimmer is the shortest-lived of the four and it was
++     already covered by reduced motion.
++
++     The accessibility half was a straight defect: three of the four sites were
++     MISSING from the prefers-reduced-motion block, so they animated forever for
++     a visitor who had asked the system not to move things. */
++  it("moves the sweep onto a transform, with the same travel", () => {
++    expect(rules).toContain("@keyframes shimmerSlide {");
++    const slide = rules.slice(rules.indexOf("@keyframes shimmerSlide {"));
++    expect(slide.slice(0, 120)).toContain("transform: translateX(-100%)");
++    expect(slide.slice(0, 120)).toContain("transform: translateX(100%)");
++    // 200% wide, so translateX(+-100%) is +-2w — the same travel that
++    // background-position 200% -> -200% produced with background-size 200%.
++    expect(rules).toContain("animation: shimmerSlide 1.4s linear infinite;");
++  });
++
++  it("keeps the same gradient on each site, and the same timing", () => {
++    expect(rules).toContain(
++      "linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%)"
++    );
++    expect(rules).toContain(
++      "linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%)"
++    );
++    // the old keyframe stays: the gallery placeholder still uses it
++    expect(rules).toContain("@keyframes shimmer {");
++    expect(rules).toContain("animation: shimmer 1.4s linear infinite;");
++  });
++
++  it("clips the layer without taking the skeleton out of the fan", () => {
++    // `.stack-photo` is position:absolute; a position:relative on the skeleton
++    // would remove it from the fan and break the stack.
++    // One rule only: the ::after that shares this selector lives further down
++    // the file, past the shelf skeletons, and slicing to it would swallow their
++    // legitimate `position: relative`.
++    const at = rules.indexOf(".stack-skeleton {");
++    const skeleton = rules.slice(at, rules.indexOf("}", at) + 1);
++    expect(skeleton).toBe(".stack-skeleton { overflow: hidden; }");
++    expect(skeleton).not.toContain("position: relative");
++    expect(rules).toContain(".stack-photo {\n  position: absolute;");
++    // the two shelf placeholders are ordinary boxes, so they do need it
++    const thumb = rules.slice(rules.indexOf(".skeleton-thumb {"), rules.indexOf(".skeleton-line {"));
++    expect(thumb).toContain("position: relative;");
++    expect(thumb).toContain("overflow: hidden;");
++  });
++
++  it("stops every one of the four sites under reduced motion", () => {
++    const reduced = rules.slice(rules.lastIndexOf("@media (prefers-reduced-motion: reduce) {"));
++    expect(reduced).toContain(".gallery-card img.ph { animation: none !important; }");
++    expect(reduced).toContain(".stack-skeleton::after,");
++    expect(reduced).toContain(".skeleton-thumb::after,");
++    expect(reduced).toContain(".skeleton-line::after");
++    expect(reduced).toContain("animation: none !important; transform: none !important; }");
++  });
++});
++
++describe("round 82 (S6) — the open drawer holds the page still on iOS, and gives back the scroll", () => {
++  /* CONFIRMED AND FIXED, IN TWO HALVES.
++     `overflow: hidden` does not hold an iOS Safari page still: touch scrolling
++     there is driven by the viewport, so the document still pans under a finger
++     — the page sliding around behind the open menu. `touch-action` removes the
++     gesture rather than the scrollbar.
++     Separately, nothing put the scroll position back. Making the document
++     unscrollable is exactly the change that makes an engine clamp an offset it
++     can no longer represent, so the page behind the menu could come back at the
++     top. It is restored in the SAME effect that owns the class, so there is
++     still one mechanism, and only when it was actually lost. */
++  it("leaves the pinned body rule exactly as round 51 wrote it", () => {
++    expect(css).toContain("html.drawer-open body { overflow: hidden; }");
++    expect(css).toContain("html.drawer-open .app-logo { opacity: 0; }");
++    expect(rules).not.toContain(":has(");
++  });
++
++  it("locks the GESTURE on the root element, which is the element that scrolls", () => {
++    expect(rules).toContain("html.drawer-open { touch-action: none; }");
++  });
++
++  it("keeps the drawer itself scrollable on a short viewport", () => {
++    const drawer = rules.slice(rules.indexOf(".nav-drawer {"), rules.indexOf(".nav-drawer-tabs {"));
++    expect(drawer).toContain("touch-action: pan-y;");
++    expect(drawer).toContain("max-height: calc(100dvh");
++    expect(drawer).toContain("overflow-y: auto;");
++    expect(drawer).toContain("overscroll-behavior: contain;");
++  });
++
++  it("takes the scroll offset at open and puts it back at close", () => {
++    expect(headerCode).toContain("const openedAtScroll = window.scrollY || 0;");
++    expect(headerCode).toContain("if ((window.scrollY || 0) === openedAtScroll) return;");
++  });
++
++  it("restores INSTANTLY — html has scroll-behavior: smooth", () => {
++    // Without `behavior: "instant"` the restore would glide the page back, which
++    // is the jump this exists to prevent.
++    expect(rules).toContain("html { scroll-behavior: smooth;");
++    expect(headerCode).toContain('behavior: "instant"');
++    // and an engine whose ScrollBehavior enum predates "instant" gets a fallback
++    // rather than an exception thrown out of a cleanup
++    expect(headerCode).toContain("window.scrollTo(0, openedAtScroll);");
++  });
++
++  it("still owns the drawer's class in one effect, with the cleanup on unmount", () => {
++    expect(headerCode).toContain('root.classList.toggle("drawer-open", menuOpen);');
++    expect(headerCode).toContain('if (!menuOpen) return () => root.classList.remove("drawer-open");');
++    expect(headerCode.match(/root\.classList\.remove\("drawer-open"\)/g)).toHaveLength(2);
++  });
++});
++
++describe("round 82 — the contact form's empty-message case belongs to the site", () => {
++  /* CONFIRMED AND FIXED, MORE NARROWLY THAN PROPOSED. Native constraint
++     validation runs BEFORE the submit handler, so with `required` on the
++     textarea a completely empty message was answered by the browser's own
++     English bubble and the site's bilingual line, its aria-invalid and its
++     focus-move never happened — for the most common mistake of all.
++
++     The proposed `noValidate` on the <form> was rejected: it would also switch
++     off the native format check on `type="email"`, and formGuard.js validates
++     no email format, so a malformed address would have reached the committee's
++     inbox. Removing the one attribute hands the empty case to the site's own
++     validation and gives up nothing else. */
++  it("no longer lets the browser pre-empt the site's own validation", () => {
++    const textarea = contactCode.slice(
++      contactCode.indexOf("<textarea"),
++      contactCode.indexOf("/>", contactCode.indexOf("<textarea"))
++    );
++    expect(textarea).not.toMatch(/^\s*required\s*$/m);
++    expect(textarea).not.toContain(" required\n");
++    // ...and the form as a whole still validates the email natively
++    expect(contactCode).not.toContain("noValidate");
++    expect(contactCode).toContain('type="email"');
++  });
++
++  it("still tells a screen reader the field is required", () => {
++    expect(contactCode).toContain('aria-required="true"');
++  });
++
++  it("still rejects blank AND whitespace-only, under the field, wired to it", () => {
++    expect(contactCode).toContain('requiredErrors({ message }, ["message"])');
++    expect(contactCode).toContain('aria-invalid={msgErr ? true : undefined}');
++    expect(contactCode).toContain('aria-describedby={msgErr ? "ct-message-err" : undefined}');
++    expect(contactCode).toContain('document.getElementById("ct-message")');
++  });
++
++  it("leaves both spam guards in front of every submission", () => {
++    expect(contactCode).toContain("botFilled({ company })");
++    expect(contactCode).toContain("tooFast(openedAt.current)");
++    const guard = read("../src/utils/formGuard.js");
++    expect(guard).toContain("export const GUARD_MIN_MS = 3000;");
++  });
++});
++
++describe("round 82 — the unguarded matchMedia calls in Header are reviewed and stay", () => {
++  /* INVESTIGATED, NOT JUSTIFIED. Every browser that can render this site has
++     matchMedia: it has been universal since 2012, and the stylesheet already
++     requires `svh` (Safari 15.4+, Chrome 108+). Guarding Header would protect
++     an environment that cannot load the page anyway.
++
++     The decisive evidence is index.html: the pre-paint theme script calls
++     window.matchMedia unguarded, inside a try/catch that falls back to dark. It
++     runs before any component, and its bytes are pinned by a CSP hash, so it
++     cannot change without its own justification. A guard added only in Header
++     would therefore not make the app work anywhere it does not already.
++
++     The existing guards in App.jsx and utils/push.js are left as they are —
++     this is an inconsistency in style, not a defect in behaviour, and the
++     charter for this round is explicit that speculative changes are out. */
++  it("still tracks the OS preference and the desktop breakpoint live", () => {
++    expect(headerCode).toContain('window.matchMedia("(prefers-color-scheme: light)")');
++    expect(headerCode).toContain('window.matchMedia("(min-width: 768px)")');
++    expect(headerCode).toContain('mq.addEventListener("change", onChange)');
++  });
++
++  it("still pins a chosen theme against the OS preference", () => {
++    expect(headerCode).toContain('if (window.localStorage.getItem("omkar_theme")) return;');
++  });
++
++  it("the pre-paint script that runs first is the unguarded one, and stays that way", () => {
++    // Round 79 pins index.html's inline scripts by CSP hash: editing this would
++    // fail CI on the hash alone. Recorded here so the next reader knows the
++    // review reached the top of the document and stopped for a reason.
++    expect(html).toContain('window.matchMedia("(prefers-color-scheme: light)").matches');
++    expect(html).toContain('document.documentElement.setAttribute("data-theme", "dark");');
++  });
++});
+diff --git a/tests/round82-sw-caching.test.js b/tests/round82-sw-caching.test.js
+new file mode 100644
+index 0000000..8abdc09
+--- /dev/null
++++ b/tests/round82-sw-caching.test.js
+@@ -0,0 +1,303 @@
++import { describe, it, expect, vi } from "vitest";
++import { readFileSync } from "node:fs";
++
++/* Round 82 (S3) — the service worker's caching strategy, tested as BEHAVIOUR.
++
++   The finding: the worker answered every same-origin GET network-first, which
++   is right for a document and wrong for a file that cannot change under its own
++   name. The mark is preloaded at high priority and was already in the cache
++   from the previous visit, yet it still waited on the network before it could
++   decode — and the logo flight reads that box, so the signature animation
++   started late. The content-hashed bundle waited behind the same round trip.
++
++   These tests RUN the fetch handler rather than grep it. sw.js is a classic
++   script with no imports, so it can be evaluated with `self`, `caches`, `fetch`
++   and `Response` handed in as parameters, which shadow the globals. What is
++   asserted is the order the worker does things in and which response it hands
++   back — the two things a strategy actually is.
++
++   Limitation, stated plainly: there is no real Cache Storage, no real network
++   and no real browser here. This proves the worker's logic, not that Safari
++   honours it, and not that a real cache hit is faster than a real request. */
++
++const ORIGIN = "https://omkarsamithi.com";
++const src = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
++
++/** One request, as the worker sees it. */
++const req = (path, method = "GET") => ({ url: `${ORIGIN}${path}`, method });
++
++/** A response the worker can inspect and clone. */
++function res(label, ok = true) {
++  return { label, ok, clone() { return res(`${label}:copy`, ok); } };
++}
++
++/** A Cache Storage that records every put, keyed by URL. */
++function makeCaches(seed = {}) {
++  // Real Cache Storage keys entries by absolute URL, and the worker looks them
++  // up two ways: by `request.url` (absolute) and by the literal "/index.html"
++  // in its fallback. Normalising on both read and write is what makes those the
++  // same entry, exactly as a browser would.
++  const norm = (k) => (typeof k === "string" && k.startsWith("/") ? `${ORIGIN}${k}` : k);
++  const map = new Map(Object.entries(seed).map(([k, v]) => [norm(k), v]));
++  const puts = [];
++  const cache = {
++    match: (r) => Promise.resolve(map.get(norm(typeof r === "string" ? r : r.url))),
++    put: (r, v) => {
++      const key = norm(typeof r === "string" ? r : r.url);
++      puts.push(key);
++      map.set(key, v);
++      return Promise.resolve();
++    },
++    addAll: vi.fn(() => Promise.resolve()),
++  };
++  const caches = {
++    open: vi.fn(() => Promise.resolve(cache)),
++    match: (r) => cache.match(r),
++    keys: vi.fn(() => Promise.resolve([])),
++    delete: vi.fn(() => Promise.resolve(true)),
++  };
++  return { caches, cache, puts, map };
++}
++
++/**
++ * Load the worker with fakes and return the listeners it registered, plus a
++ * `fire()` that dispatches a fetch event and collects what the worker did.
++ */
++function loadWorker({ cached = {}, fetchImpl } = {}) {
++  const listeners = new Map();
++  const { caches, cache, puts, map } = makeCaches(cached);
++  const self = {
++    location: { origin: ORIGIN },
++    addEventListener: (type, fn) => listeners.set(type, fn),
++    skipWaiting: vi.fn(),
++    clients: { claim: vi.fn(() => Promise.resolve()) },
++    registration: {},
++  };
++  // The worker is a plain script with no exports, so it is evaluated with the
++  // globals it expects passed in by hand. No eslint directive here: this
++  // project's config does not enable `no-new-func`, and an unused directive is
++  // itself reported as a problem.
++  const run = new Function("self", "caches", "fetch", "Response", src);
++  run(self, caches, fetchImpl || vi.fn(), Response);
++
++  const fire = (request) => {
++    const event = {
++      request,
++      response: null,
++      responded: false,
++      waited: [],
++      respondWith(p) { this.responded = true; this.response = p; },
++      waitUntil(p) { this.waited.push(p); },
++    };
++    listeners.get("fetch")(event);
++    return event;
++  };
++  return { listeners, fire, caches, cache, puts, map, self };
++}
++
++describe("round 82 (S3) — a hashed build asset is answered from the cache", () => {
++  const ASSET = "/assets/index-BjE2Pn3J.js";
++
++  it("never touches the network when a cached copy exists", async () => {
++    const hit = res("cached-bundle");
++    const fetchImpl = vi.fn(() => Promise.resolve(res("network-bundle")));
++    const w = loadWorker({ cached: { [ASSET]: hit }, fetchImpl });
++
++    const event = w.fire(req(ASSET));
++
++    expect(event.responded).toBe(true);
++    expect(await event.response).toBe(hit);
++    // The whole point of the change: no round trip at all.
++    expect(fetchImpl).not.toHaveBeenCalled();
++  });
++
++  it("goes to the network on a miss, and stores what comes back", async () => {
++    const fresh = res("network-bundle");
++    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
++    const w = loadWorker({ fetchImpl });
++
++    const event = w.fire(req(ASSET));
++    expect(await event.response).toBe(fresh);
++    expect(fetchImpl).toHaveBeenCalledTimes(1);
++    // cache.put runs on its own promise chain, off the response path
++    await new Promise((r) => setTimeout(r, 0));
++    expect(w.puts).toContain(`${ORIGIN}${ASSET}`);
++  });
++
++  it("does not store a response that was not ok", async () => {
++    const fetchImpl = vi.fn(() => Promise.resolve(res("not-found", false)));
++    const w = loadWorker({ fetchImpl });
++
++    await w.fire(req(ASSET)).response;
++    await new Promise((r) => setTimeout(r, 0));
++    expect(w.puts).toHaveLength(0);
++  });
++
++  it("still has a fallback when the network fails and nothing is cached", async () => {
++    const shell = res("shell");
++    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
++    const w = loadWorker({ cached: { "/index.html": shell }, fetchImpl });
++
++    const event = w.fire(req(ASSET));
++    expect(await event.response).toBe(shell);
++  });
++});
++
++describe("round 82 (S3) — the precached mark is stale-while-revalidate", () => {
++  const LOGO = "/omkar-logo-512.webp";
++
++  it("answers from the cache at once, then refreshes it in the background", async () => {
++    const stale = res("cached-mark");
++    const fresh = res("network-mark");
++    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
++    const w = loadWorker({ cached: { [LOGO]: stale }, fetchImpl });
++
++    const event = w.fire(req(LOGO));
++
++    // The visitor gets the cached copy — this is what stops the mark waiting on
++    // the network before it can decode.
++    expect(await event.response).toBe(stale);
++    // ...and the worker still revalidates, so a redesigned mark is not served
++    // forever.
++    expect(fetchImpl).toHaveBeenCalledTimes(1);
++    expect(event.waited).toHaveLength(1);
++    await Promise.all(event.waited);
++    await new Promise((r) => setTimeout(r, 0));
++    expect(w.puts).toContain(`${ORIGIN}${LOGO}`);
++    // What is stored is the CLONE, not the response handed to the page — a
++    // body can only be consumed once, so storing the original would break the
++    // response the visitor is already reading.
++    expect(w.map.get(`${ORIGIN}${LOGO}`).label).toBe("network-mark:copy");
++    expect(fetchImpl).toHaveBeenCalledTimes(1);
++  });
++
++  it("survives a revalidation that fails, keeping the copy it served", async () => {
++    const stale = res("cached-mark");
++    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
++    const w = loadWorker({ cached: { [LOGO]: stale }, fetchImpl });
++
++    const event = w.fire(req(LOGO));
++    expect(await event.response).toBe(stale);
++    // waitUntil must not reject: an unhandled rejection in a service worker is
++    // a console error the visitor never caused.
++    await expect(Promise.all(event.waited)).resolves.toBeDefined();
++    expect(w.map.get(`${ORIGIN}${LOGO}`)).toBe(stale);
++  });
++
++  it("falls back to the network when the mark was never cached", async () => {
++    const fresh = res("network-mark");
++    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
++    const w = loadWorker({ fetchImpl });
++
++    expect(await w.fire(req(LOGO)).response).toBe(fresh);
++  });
++
++  it("covers exactly the precached images, and leaves every other file alone", async () => {
++    // icon-192.png is in PRECACHE, so it is revalidated; a file that is not in
++    // PRECACHE and not under /assets/ stays on the original network-first path.
++    const cachedIcon = res("cached-icon");
++    const fetchImpl = vi.fn(() => Promise.resolve(res("fresh")));
++    const w = loadWorker({ cached: { "/icon-192.png": cachedIcon }, fetchImpl });
++
++    expect(await w.fire(req("/icon-192.png")).response).toBe(cachedIcon);
++
++    const cachedOther = res("cached-other");
++    const w2 = loadWorker({ cached: { "/manifest-copy.png": cachedOther }, fetchImpl });
++    expect(await w2.fire(req("/manifest-copy.png")).response).not.toBe(cachedOther);
++  });
++
++  it("derives its list from PRECACHE, so the two cannot drift", () => {
++    // Not a repeated filename list: the images are PRECACHE minus the document.
++    // "/" and "/index.html" must stay out of it, or a deploy would never reach
++    // a returning visitor.
++    expect(src).toContain('PRECACHE.filter((p) => p !== "/" && p !== "/index.html")');
++    expect(src).toContain("SWR_ASSETS.includes(url.pathname)");
++  });
++});
++
++describe("round 82 (S3) — what the change deliberately left alone", () => {
++  it("the document is still network-first, so a deploy always arrives", async () => {
++    const cachedShell = res("old-shell");
++    const freshShell = res("new-shell");
++    const fetchImpl = vi.fn(() => Promise.resolve(freshShell));
++    const w = loadWorker({ cached: { "/index.html": cachedShell }, fetchImpl });
++
++    expect(await w.fire(req("/index.html")).response).toBe(freshShell);
++    expect(fetchImpl).toHaveBeenCalledTimes(1);
++  });
++
++  it("a navigation is still network-first", async () => {
++    const fresh = res("fresh-document");
++    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
++    const w = loadWorker({ cached: { "/": res("cached-root") }, fetchImpl });
++
++    expect(await w.fire(req("/")).response).toBe(fresh);
++  });
++
++  it("the gallery is still network-first — those files are not hashed either", async () => {
++    const fresh = res("fresh-photo");
++    const fetchImpl = vi.fn(() => Promise.resolve(fresh));
++    const w = loadWorker({
++      cached: { "/gallery/OJ2026_DSC06494.webp": res("cached-photo") },
++      fetchImpl,
++    });
++
++    expect(await w.fire(req("/gallery/OJ2026_DSC06494.webp")).response).toBe(fresh);
++  });
++
++  it("/api/ is never answered, cached or stored — the secret rides in the query", async () => {
++    const fetchImpl = vi.fn(() => Promise.resolve(res("api")));
++    const w = loadWorker({ fetchImpl });
++
++    const event = w.fire(req("/api/gallery-sync?secret=abc123"));
++    expect(event.responded).toBe(false);
++    expect(fetchImpl).not.toHaveBeenCalled();
++    await new Promise((r) => setTimeout(r, 0));
++    expect(w.puts).toHaveLength(0);
++  });
++
++  it("a cross-origin GET is left to the browser", () => {
++    const w = loadWorker();
++    const event = w.fire({ url: "https://fonts.googleapis.com/css2?family=Noto", method: "GET" });
++    expect(event.responded).toBe(false);
++  });
++
++  it("anything but GET is left alone", () => {
++    const w = loadWorker();
++    expect(w.fire(req("/index.html", "POST")).responded).toBe(false);
++    expect(w.fire(req("/assets/x.js", "PUT")).responded).toBe(false);
++  });
++
++  it("still precaches the shell on install, and still purges older caches on activate", async () => {
++    const w = loadWorker();
++    const install = { waitUntil: vi.fn() };
++    w.listeners.get("install")(install);
++    await install.waitUntil.mock.calls[0][0];
++    expect(w.cache.addAll).toHaveBeenCalledTimes(1);
++    const list = w.cache.addAll.mock.calls[0][0];
++    expect(list).toContain("/");
++    expect(list).toContain("/index.html");
++    expect(list).toContain("/omkar-logo-220.webp");
++    expect(list).toContain("/omkar-logo-512.webp");
++    expect(w.self.skipWaiting).toHaveBeenCalledTimes(1);
++
++    w.caches.keys.mockResolvedValue(["omkar-cache-v4", "omkar-cache-v5", "other"]);
++    const activate = { waitUntil: vi.fn() };
++    w.listeners.get("activate")(activate);
++    await activate.waitUntil.mock.calls[0][0];
++    expect(w.caches.delete).toHaveBeenCalledTimes(2);
++    expect(w.caches.delete.mock.calls.map((c) => c[0])).toEqual(["omkar-cache-v4", "other"]);
++  });
++
++  it("keeps the cache version the two existing guards pin", () => {
++    // Round 44 and round 63 both pin this string. The strategy change is scoped
++    // by PATH, not by a new cache, so the version does not move — and moving it
++    // would throw away every visitor's warm cache for no reason.
++    expect(src).toContain('const CACHE = "omkar-cache-v5"');
++    expect(src).not.toContain('"omkar-cache-v4"');
++    // Round 44 removed the 70 KiB png from the precache; the derived SWR list
++    // must not smuggle it back in under a new name.
++    expect(src).not.toContain('"/omkar-logo.png"');
++    expect(src).not.toContain('"/icon-512.png"');
++  });
++});
 -- 
 2.39.5
 
