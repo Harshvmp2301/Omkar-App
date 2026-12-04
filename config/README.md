@@ -159,10 +159,17 @@ because nobody can create a password account to confirm.
 
 **Why this matters.** Since migration `0004`, the database's own `is_admin()`
 check requires two things on top of the address being in the `admins` table:
-that the token says the email is verified, and that
+that Supabase Auth has a **confirmed email** for that account
+(`auth.users.email_confirmed_at`), and that the sign-in token's
 `app_metadata.provider = 'google'`. So a person who signs in with a password or
 a magic link is refused by every admin-only rule — they cannot read messages,
 cannot edit events, and cannot queue a push notification.
+
+> The confirmation check reads the `auth.users` table rather than the token,
+> because **a Supabase access token has no `email_verified` claim** — that
+> field belongs to the OIDC ID token, which the database never sees. A check
+> written against the claim would read nothing on every request and, having to
+> tolerate that so it could not lock anyone out, would pass for everybody.
 
 But the dashboard *shell* would still open for them, because the `admins` read
 policy also lets anyone see their own row. They would land on an empty

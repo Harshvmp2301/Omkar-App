@@ -447,33 +447,77 @@ grant execute on function public.push_custom(text, text) to authenticated;
 -- magic link, phone OTP, a second OAuth provider — reaches the dashboard, as
 -- long as the resulting token carries an allow-listed address. Two additions:
 --
---   · email_verified must not be false. Absent is accepted, because GoTrue
---     omits the claim on some token versions and rejecting those would lock out
---     a legitimate admin for a reason nobody can see.
+--   · the account's email must be CONFIRMED — read from auth.users.
 --   · app_metadata.provider must be 'google'. This is the provider the dashboard
 --     actually signs people in with (signInWithGoogle in src/admin/client.js),
 --     and app_metadata is set by the server, not by the client, so a caller
 --     cannot forge it.
 --
--- ⚠ CHECK YOUR OWN ACCOUNTS FIRST. Run this in the SQL editor BEFORE applying
---   this section, and confirm every address in public.admins shows
---   provider = 'google':
+-- ── WHY THE CONFIRMATION CHECK READS A TABLE AND NOT THE TOKEN ──────────────
+-- The obvious way to write this is `claims ->> 'email_verified'`, and it is a
+-- trap: THERE IS NO email_verified CLAIM IN A SUPABASE ACCESS TOKEN. The claims
+-- GoTrue puts in one are iss, aud, exp, iat, sub, role, aal, session_id, email,
+-- phone and is_anonymous — optionally jti, nbf, app_metadata, user_metadata,
+-- amr, client_id and scope. `email_verified` belongs to the OIDC ID token and
+-- the UserInfo endpoint, which PostgREST never sees.
 --
---     select u.email,
---            u.email_verified,
+-- So a check written against it reads NULL on every request. And because a
+-- missing claim has to be tolerated — refusing every admin whose token happens
+-- to lack it would be a lockout nobody could diagnose — the check has to fail
+-- open, which means it passes for everybody and protects nothing while looking
+-- exactly like protection. That version of this section was written, and
+-- withdrawn before it reached the database.
+--
+-- The authoritative fact is auth.users.email_confirmed_at, which is what the
+-- claim would have been derived from in the first place. Reading it means the
+-- function has to see the auth schema, so guard 1 below refuses to install the
+-- hardened version if it cannot.
+--
+-- ⚠ TWO WAYS THIS SECTION CAN LOCK THE COMMITTEE OUT OF ITS OWN DASHBOARD, and
+--   both are checked for you rather than left to chance:
+--
+--   1. If the role that owns this function reads no rows from auth.users, an
+--      email_confirmed_at check denies EVERY admin. Guard 1 aborts the
+--      migration in that case instead of installing a lockout.
+--   2. If an admins row belongs to someone who signs in some other way, they
+--      lose the dashboard. Guard 2 names them in the migration's output.
+--
+--   To check by hand beforehand — note the column is email_confirmed_at, NOT
+--   email_verified, which does not exist on auth.users either:
+--
+--     select a.email,
+--            u.email_confirmed_at,
 --            u.raw_app_meta_data ->> 'provider' as provider
---       from auth.users u
---       order by u.email;
+--       from public.admins a
+--       left join auth.users u on lower(u.email) = lower(a.email)
+--       order by a.email;
 --
---   If an admin shows provider = 'email', they will lose the dashboard the
---   moment this runs. Either sign them in with Google once, or leave this
---   section commented out and say so.
---
--- The result is wrapped in coalesce(..., false): with a missing
--- app_metadata the provider comparison yields NULL rather than false, and an
--- RLS USING clause that evaluates to NULL denies access — which is the right
--- outcome, but a function named is_admin() should still answer false rather
--- than null to anything that asks it directly.
+-- The result is wrapped in coalesce(..., false): with a missing app_metadata
+-- the provider comparison yields NULL rather than false, and an RLS USING
+-- clause that evaluates to NULL denies access — which is the right outcome, but
+-- a function named is_admin() should still answer false rather than null to
+-- anything that asks it directly.
+
+-- ── GUARD 1 — refuse to install a gate that would deny everyone ─────────────
+-- This block runs as the role applying the migration, and the function created
+-- below is owned by that same role, so what it can see is exactly what
+-- is_admin() will be able to see later when it runs as its definer. A
+-- permission error aborts the migration on its own; the dangerous case is the
+-- silent one, where row level security on auth.users filters the read to zero
+-- rows without complaining — hence the explicit count.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from auth.users;
+  if n = 0 then
+    raise exception
+      'is_admin() was NOT hardened: this role reads zero rows from auth.users, so an email_confirmed_at check would deny every admin and lock the dashboard. Grant this role select on auth.users, or leave section 6 unapplied and rely on disabling the Email provider in Supabase Auth instead.'
+      using errcode = '42501';
+  end if;
+end
+$$;
+
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -482,18 +526,62 @@ security definer
 set search_path = public
 as $$
   select coalesce(
+    -- on the allowlist …
     exists (
       select 1
         from public.admins a
        where lower(a.email) = lower(coalesce(c.claims ->> 'email', ''))
     )
-    and coalesce(c.claims ->> 'email_verified', 'true') <> 'false'
+    -- … with an email this project has actually confirmed …
+    and exists (
+      select 1
+        from auth.users u
+       where lower(u.email) = lower(coalesce(c.claims ->> 'email', ''))
+         and u.email_confirmed_at is not null
+    )
+    -- … who signed in with Google.
     and c.claims -> 'app_metadata' ->> 'provider' = 'google',
     false
   )
   from (
     select nullif(current_setting('request.jwt.claims', true), '')::jsonb as claims
   ) c;
+$$;
+
+-- The second exists() is an unindexed scan on lower(email), which is fine here
+-- and would not be on a large project: auth.users on this site holds the
+-- handful of people who have ever signed into the dashboard. If it ever grows,
+-- add `create index on auth.users (lower(email))` rather than removing the
+-- check.
+
+-- ── GUARD 2 — name anyone on the allowlist who just lost access ─────────────
+-- A NOTICE, not an exception. Being refused is the intended outcome for an
+-- account that is not a confirmed Google one, and the committee may have
+-- deliberately left a stale row in the table; aborting the migration over it
+-- would be worse than reporting it. But it must not be discovered later, as a
+-- person who cannot open the dashboard and no idea why.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select a.email,
+           u.id,
+           u.email_confirmed_at,
+           u.raw_app_meta_data ->> 'provider' as provider
+      from public.admins a
+      left join auth.users u on lower(u.email) = lower(a.email)
+     order by a.email
+  loop
+    if r.id is null then
+      raise notice 'ADMIN WILL BE REFUSED: % has no auth user — that address has never signed in.', r.email;
+    elsif r.email_confirmed_at is null then
+      raise notice 'ADMIN WILL BE REFUSED: % has an unconfirmed email.', r.email;
+    elsif coalesce(r.provider, '') <> 'google' then
+      raise notice 'ADMIN WILL BE REFUSED: % signs in with provider "%". Have them sign in with Google once, or roll section 6 back.', r.email, coalesce(r.provider, 'none');
+    end if;
+  end loop;
+end
 $$;
 
 -- ROLLBACK (section 6, on its own — this is the one you are most likely to

@@ -317,7 +317,15 @@ describe("migration 0004 — is_admin() now requires a real Google session", () 
 
     expect(body).toMatch(/from public\.admins a/);
     expect(body).toMatch(/lower\(a\.email\) = lower\(/);
-    expect(body).toMatch(/email_verified/);
+    /* The confirmation check reads the authoritative table, NOT a token claim.
+       There is no email_verified claim in a Supabase access token — it belongs
+       to the OIDC ID token and UserInfo endpoint — so a check written against
+       one reads NULL on every request, and because a missing claim has to be
+       tolerated to avoid an undiagnosable lockout, it fails open: passing for
+       everybody while looking exactly like protection. */
+    expect(body).toMatch(/from auth\.users u/);
+    expect(body).toMatch(/u\.email_confirmed_at is not null/);
+    expect(body).not.toMatch(/claims ->> 'email_verified'/);
     expect(body).toMatch(/'app_metadata'/);
     expect(body).toMatch(/'provider'/);
     expect(body).toMatch(/=\s*'google'/);
@@ -338,14 +346,62 @@ describe("migration 0004 — is_admin() now requires a real Google session", () 
     const close = code.indexOf("$$", open + 2);
     expect(code.slice(open, close)).toMatch(/coalesce\(\s*\n?\s*exists/i);
     expect(code.slice(open, close)).toMatch(/,\s*\n?\s*false\s*\n?\s*\)/i);
-    // A missing email_verified claim must not lock a legitimate admin out.
-    expect(code.slice(open, close)).toMatch(/coalesce\(c\.claims ->> 'email_verified', 'true'\) <> 'false'/);
+    // Both gates are separate exists() subqueries — allowlist membership, then
+    // a confirmed account. Folding them into one join would make a missing
+    // auth.users row indistinguishable from not being on the allowlist.
+    expect(code.slice(open, close).match(/exists \(/g)?.length).toBe(2);
   });
 
   it("warns about the lockout, and says how to check first", () => {
     expect(sql).toMatch(/raw_app_meta_data/i); // the verification query
     expect(sql).toMatch(/from auth\.users/i);
-    expect(sql).toMatch(/LOCK YOU OUT/i);
+    expect(sql).toMatch(/LOCK THE COMMITTEE OUT/i);
+    // The query it tells you to run must name columns that exist. Asking
+    // auth.users for email_verified fails with "column does not exist" — that
+    // is not a hypothetical, it is how this defect was found.
+    expect(sql).toMatch(/email_confirmed_at/);
+    // And the reasoning must be recorded, so nobody re-adds the claim version.
+    expect(sql).toMatch(/THERE IS NO email_verified CLAIM IN A SUPABASE ACCESS TOKEN/i);
+  });
+
+  it("refuses to install a gate that would deny everyone", () => {
+    /* Guard 1. A permission error on auth.users is loud and aborts on its own,
+       but row level security filtering the read to zero rows is SILENT — and
+       then email_confirmed_at is never satisfied, is_admin() answers false for
+       everybody, and the committee is locked out of its own dashboard with no
+       error anywhere. So count the rows first and abort if there are none. */
+    const guard = code.indexOf("select count(*) into n from auth.users");
+    const fn = code.indexOf("create or replace function public.is_admin()");
+    expect(guard, "the auth.users readability guard is missing").toBeGreaterThan(-1);
+    expect(fn).toBeGreaterThan(-1);
+    expect(guard, "it must run before the function it protects").toBeLessThan(fn);
+
+    const block = code.slice(code.lastIndexOf("do $$", guard), code.indexOf("$$;", guard) + 3);
+    expect(block).toMatch(/if n = 0 then/i);
+    expect(block).toMatch(/raise exception/i);
+    expect(block).toMatch(/errcode = '42501'/);
+  });
+
+  it("names every admin the change will refuse, instead of letting them find out", () => {
+    /* Guard 2. Deliberately a NOTICE and not an exception: being refused is the
+       intended outcome for an account that is not a confirmed Google one, and
+       the committee may have left a stale row in the table on purpose. But it
+       must be reported at apply time, not discovered weeks later as a person
+       who cannot open the dashboard and has no idea why. */
+    const fn = code.indexOf("create or replace function public.is_admin()");
+    const hit = code.indexOf("ADMIN WILL BE REFUSED");
+    expect(hit, "the post-apply report is missing").toBeGreaterThan(-1);
+    expect(hit, "it must run after the gate it reports on").toBeGreaterThan(fn);
+
+    const block = code.slice(code.lastIndexOf("do $$", hit), code.indexOf("$$;", hit) + 3);
+    expect(block).toMatch(/left join auth\.users u/i);
+    expect(block).toMatch(/raise notice/i);
+    expect(block).not.toMatch(/raise exception/i);
+    // All three ways an account can fail the new gate are told apart, because
+    // each has a different remedy.
+    expect(block).toMatch(/r\.id is null/);
+    expect(block).toMatch(/r\.email_confirmed_at is null/);
+    expect(block).toMatch(/<> 'google'/);
   });
 
   it("records that tightening is_admin() alone does not close the dashboard", () => {
