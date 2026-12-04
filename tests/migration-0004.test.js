@@ -707,7 +707,211 @@ describe("migration 0004 — the outbox matches what the sender reads", () => {
     for (const kind of ["program", "video", "blog", "custom"]) {
       expect(code).toMatch(new RegExp(`'${kind}'`));
     }
-    expect(code).toMatch(/constraint push_outbox_kind_ok/i);
+    expect(code).toMatch(/constraint push_outbox_kind_check/i);
+  });
+
+  it("reproduces the constraint set production actually has", () => {
+    /* Taken from the owner's own pg_get_constraintdef dump, which returned
+       exactly five constraints across the three tables:
+
+         push_feed_state_pkey          PRIMARY KEY (kind)
+         push_outbox_kind_check        CHECK (kind = ANY (ARRAY['program',
+                                                      'blog','video','custom']))
+         push_outbox_pkey              PRIMARY KEY (id)
+         push_subscriptions_endpoint_key UNIQUE (endpoint)
+         push_subscriptions_pkey       PRIMARY KEY (id)
+
+       A migration whose job is reproducibility has to produce those, under
+       those names. Naming a constraint differently is not a cosmetic choice:
+       no script can address it by name on both databases at once. */
+    expect(code).toMatch(/constraint push_outbox_kind_check\s+check \(kind in \('program', 'blog', 'video', 'custom'\)\)/i);
+    // The invented name must not come back.
+    expect(code).not.toMatch(/push_outbox_kind_ok/i);
+
+    // dedupe is NOT NULL in production. It was the column whose NOT NULL-ness
+    // broke push_custom, and this file defined it as nullable — so a fresh
+    // database could not have reproduced the failure it exists to prevent.
+    expect(code).toMatch(/\n\s*dedupe\s+text not null,/i);
+    expect(code).not.toMatch(/\n\s*dedupe\s+text,/i);
+
+    // Primary keys and the endpoint uniqueness, all inline so Postgres derives
+    // the same auto-generated names production has.
+    expect(code).toMatch(/id\s+bigint generated always as identity primary key/i);
+    expect(code).toMatch(/endpoint\s+text not null unique/i);
+    expect(code).toMatch(/kind\s+text primary key/i);
+  });
+
+  /**
+   * The twelve limits 0004 originally invented, which production does not have.
+   * Owner's decision 2026-12-04: sections 1-3 reproduce production exactly, so
+   * these live in section 3b, commented out, and turning them on is a deliberate
+   * act rather than a side effect of running the migration.
+   */
+  const OPTIONAL_LIMITS = [
+    "push_sub_endpoint_len",
+    "push_sub_p256dh_len",
+    "push_sub_auth_len",
+    "push_sub_lang_len",
+    "push_outbox_title_len",
+    "push_outbox_titlekn_len",
+    "push_outbox_dedupe_len",
+    "push_outbox_body_len",
+    "push_outbox_bodykn_len",
+    "push_outbox_error_len",
+    "push_feed_state_kind_ok",
+    "push_feed_state_last_id_len",
+  ];
+
+  /** Section 3b, read from the raw file — it is comments, so `code` cannot see it. */
+  function optionalSection() {
+    const start = sql.indexOf("3b. OPTIONAL");
+    const end = sql.indexOf("ROLLBACK (section 3b)");
+    expect(start, "section 3b is missing").toBeGreaterThan(-1);
+    expect(end, "section 3b has no rollback note").toBeGreaterThan(start);
+    return sql.slice(start, end);
+  }
+
+  it("leaves the invented length limits out of the tables it creates", () => {
+    /* `create table if not exists` is a no-op on a table that already exists, so
+       a constraint written here only ever reaches a FRESH database. Inventing
+       twelve that production does not have makes the fresh build stricter than
+       the thing it claims to reproduce — and makes this file read as a
+       description of production that is false. That is the email_verified
+       mistake in schema form: it looks like protection and protects nothing. */
+    for (const name of OPTIONAL_LIMITS) {
+      expect(
+        code,
+        `${name} must not be an active constraint`
+      ).not.toContain(name);
+    }
+    // And the one check production genuinely has is still there, under its name.
+    expect(code).toMatch(/constraint push_outbox_kind_check/i);
+  });
+
+  it("keeps them available as an opt-in that is off by default", () => {
+    const section = optionalSection();
+    for (const name of OPTIONAL_LIMITS) {
+      expect(section, `${name} is missing from section 3b`).toContain(name);
+    }
+    // Off by default means commented out, with the markers that say where to
+    // start and stop uncommenting — "one edit" is only true if the region is
+    // delimited.
+    expect(section).toMatch(/uncomment from here/);
+    expect(section).toMatch(/uncomment to here/);
+    expect(section).toMatch(/do \$optional_limits\$/);
+    // And it has to survive being run against rows that already exist.
+    expect(section, "3b must tolerate a constraint that is already there")
+      .toMatch(/when duplicate_object then/i);
+    expect(section, "3b must not abort when a live row violates a new limit")
+      .toMatch(/when check_violation then/i);
+  });
+
+  it("has no CHECK branch that can never be taken", () => {
+    /* `x is null or char_length(x) <= n` on a column declared NOT NULL is dead
+       on arrival — it always evaluates the right-hand side, so it reads as
+       tolerating a null it can never see. Same failure shape as the
+       email_verified clause that failed open for everybody. Checked against the
+       opt-in section, because that is where these constraints now live. */
+    const section = optionalSection();
+    for (const column of ["title_en", "title_kn", "dedupe"]) {
+      expect(
+        section,
+        `${column} is NOT NULL, so "is null or" would be unreachable`
+      ).not.toMatch(new RegExp(`${column} is null or`, "i"));
+    }
+    // The genuinely nullable ones keep the escape, and must.
+    for (const column of ["body_en", "body_kn", "error"]) {
+      expect(section, `${column} is nullable`).toMatch(
+        new RegExp(`${column} is null or char_length`, "i")
+      );
+    }
+  });
+
+  it("drops the hand-made anon write policies on push_subscriptions", () => {
+    /* The live database had "push insert", "push update" and "push delete" —
+       names with spaces, so written by hand in the dashboard — all for anon, all
+       using(true)/check(true). They were inert only because Postgres checks the
+       table GRANT before it consults RLS and section 4 had revoked anon's
+       grants. One re-grant away from any visitor rewriting every device token
+       in the table. The revoke is half the fix; this is the other half. */
+    for (const name of ["push insert", "push update", "push delete"]) {
+      expect(code).toContain(`drop policy if exists "${name}" on public.push_subscriptions`);
+    }
+    // Removing them is not the same as recreating them under a new name.
+    expect(code).not.toMatch(/create policy "push (insert|update|delete)"/i);
+    // And the one policy that should survive is the admin read.
+    expect(code).toMatch(
+      /create policy push_subscriptions_admin_select on public\.push_subscriptions\s+for select to authenticated\s+using \(public\.is_admin\(\)\)/i
+    );
+  });
+
+  it("revokes TRUNCATE from anon, which row level security does not restrict", () => {
+    /* RLS governs rows. TRUNCATE is a whole-table operation and RLS does not
+       apply to it at all — what stood between the public anon key and an emptied
+       messages table was only that PostgREST exposes no truncate endpoint.
+       Protection by nobody happening to call, not by the database refusing.
+       Owner's decision 2026-12-04: revoke it. */
+    expect(code).toMatch(/revoke truncate on public\.messages from anon/i);
+    expect(code).toMatch(/revoke truncate on public\.seva_signups from anon/i);
+    // SELECT, UPDATE and DELETE stay: those ARE policy-gated, neither table has
+    // an anon policy, so they already permit nothing. Revoking them was offered
+    // and not taken up, and this pins that the narrower decision was the one
+    // implemented rather than a wider change slipping in.
+    expect(code).not.toMatch(
+      /revoke (all|select, update, delete)[^;]*on public\.(messages|seva_signups) from anon/i
+    );
+    // Section 7's anon insert revoke is still there — that was charter item 3.
+    expect(code).toMatch(/revoke insert on public\.seva_signups from anon/i);
+  });
+
+  it("refuses to apply over a push cron that cannot possibly run", () => {
+    /* Two months of notifications were lost to a job whose command was a `curl`
+       line. pg_cron executes its command as a SQL statement, not through a
+       shell, so it failed at parse time every ten minutes and never made a
+       network call. cron.job_run_details said "failed" in a table nobody reads.
+
+       This file is the migration that makes push work, so applying it over a
+       schedule that has never run would leave "push is reproducible" true on
+       paper and false in fact. Hence an exception, not a notice — a notice is
+       advice in output nobody reads, which is the mistake section 9 already
+       made once. */
+    const start = sql.indexOf("9b. The schedule that actually drains the queue");
+    expect(start, "section 9b is missing").toBeGreaterThan(-1);
+    const section = sql.slice(start);
+
+    // pg_cron is an extension, not a given: a fresh build has no cron.job and
+    // this must not abort the migration over an extension it never installed.
+    expect(section).toMatch(/nspname = 'cron' and c\.relname = 'job'/);
+    expect(section).toMatch(/pg_cron is not installed here/i);
+
+    // Only jobs that mention push-send are this file's business.
+    expect(section).toMatch(/where command ilike '%push-send%'/i);
+    // The shape that works is confirmed rather than silently accepted.
+    expect(section).toMatch(/if j\.command ilike '%net\.http_post%' then/i);
+    // Anything else is fatal, with the reason and the job id in the message.
+    // Pinned as an exception and not a notice: a notice is advice in output
+    // nobody reads, which is precisely how the original failure survived two
+    // months, and section 9 had already made that mistake once.
+    expect(section).toMatch(
+      /raise exception\s+'cron job % \(%\) targets push-send but its command is not a net\.http_post call/i
+    );
+    expect(section).toMatch(/errcode = '22023'/);
+    expect(section).not.toMatch(
+      /raise notice\s+'cron job % \(%\) targets push-send/i
+    );
+    // And no job at all is said so, since the token can never be committed and
+    // therefore the job itself can never live in this file.
+    expect(section).toMatch(/if found = 0 then/i);
+    expect(section).toMatch(/No cron job calls push-send/i);
+
+    // The trap that hid the original failure has to be written down where the
+    // next person will look: pg_cron reports success when net.http_post QUEUES
+    // the request, before the function answers.
+    expect(sql).toMatch(/cron\.job_run_details reports "succeeded" the instant/i);
+    expect(sql).toMatch(/net\._http_response/);
+    // No secret may appear in this file, and the section is the one place a
+    // token would be tempting to hardcode.
+    expect(code).not.toMatch(/[0-9a-f]{32}/i);
   });
 
   it("indexes the pending queue the sender polls", () => {

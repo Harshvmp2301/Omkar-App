@@ -86,12 +86,25 @@ create table if not exists public.push_subscriptions (
   -- The device's language at enable time, so a Kannada phone reads Kannada.
   lang       text not null default 'en',
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 
-  constraint push_sub_endpoint_len check (char_length(endpoint) between 1 and 1000),
-  constraint push_sub_p256dh_len   check (char_length(p256dh) between 1 and 200),
-  constraint push_sub_auth_len     check (char_length(auth) between 1 and 100),
-  constraint push_sub_lang_len     check (char_length(lang) between 1 and 8)
+  -- No length CHECK constraints here, deliberately. Production has none: its
+  -- pg_constraint dump returns exactly two rows for this table, the primary key
+  -- and push_subscriptions_endpoint_key. A migration whose stated job is to
+  -- REPRODUCE production has no business inventing rules production does not
+  -- have — and because `create table if not exists` is a no-op on a table that
+  -- already exists, invented rules would only ever exist on a fresh database,
+  -- making it stricter than the thing it claims to reproduce. That is worse than
+  -- cosmetic: it makes this file read as a description of production that is
+  -- false, which is how the email_verified check came to look like protection
+  -- and protect nothing.
+  --
+  -- The limits are enforced where untrusted input actually arrives instead —
+  -- inside push_subscribe() in section 5, which raises 22023 with a message the
+  -- notification panel displays to the person who caused it. Section 3b below
+  -- has them as table constraints too, commented out, for whoever wants the
+  -- second lock and accepts that production will then differ from a fresh build
+  -- until it is run there as well.
 );
 
 -- ROLLBACK (section 1): drop table if exists public.push_subscriptions cascade;
@@ -139,7 +152,13 @@ create table if not exists public.push_outbox (
   id         bigint generated always as identity primary key,
   created_at timestamptz not null default now(),
   kind       text not null,
-  dedupe     text,
+  -- NOT NULL, exactly as production has it. This file originally said plain
+  -- `dedupe text`, which is the one divergence that mattered most: a NOT NULL
+  -- dedupe is what made push_custom fail in production with "null value in
+  -- column dedupe", and a migration whose whole job is reproducing the schema
+  -- reproduced it as nullable — so a fresh database could never have shown the
+  -- bug, and the file read as if the column were optional.
+  dedupe     text not null,
   data       jsonb not null default '{}'::jsonb,
   -- NOT NULL with the site name as the default, exactly as production has it.
   -- That default is load-bearing: push_queue_program() inserts only
@@ -152,13 +171,14 @@ create table if not exists public.push_outbox (
   sent_at    timestamptz,
   error      text,
 
-  constraint push_outbox_kind_ok   check (kind in ('program', 'video', 'blog', 'custom')),
-  constraint push_outbox_title_len check (title_en is null or char_length(title_en) <= 200),
-  constraint push_outbox_titlekn_len check (title_kn is null or char_length(title_kn) <= 200),
-  constraint push_outbox_body_len  check (body_en is null or char_length(body_en) <= 400),
-  constraint push_outbox_bodykn_len check (body_kn is null or char_length(body_kn) <= 400),
-  constraint push_outbox_error_len check (error is null or char_length(error) <= 200),
-  constraint push_outbox_dedupe_len check (dedupe is null or char_length(dedupe) <= 200)
+  -- Production's name and production's array order, both taken from its own
+  -- pg_get_constraintdef: push_outbox_kind_check, ('program','blog','video',
+  -- 'custom'). This file had push_outbox_kind_ok in a different order — the
+  -- same semantics under a different name, which is how a fresh database and
+  -- production end up with constraints that no shared script can address.
+  -- This is the ONLY check constraint production has on this table, so it is
+  -- the only one here. The length limits live in section 3b, commented out.
+  constraint push_outbox_kind_check check (kind in ('program', 'blog', 'video', 'custom'))
 );
 
 -- The sender polls two feeds and queues at most three items per feed per run.
@@ -211,14 +231,114 @@ create index if not exists push_outbox_pending_idx
 create table if not exists public.push_feed_state (
   kind       text primary key,
   last_id    text not null,
-  updated_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 
-  constraint push_feed_state_kind_ok check (kind in ('blog', 'video')),
-  constraint push_feed_state_last_id_len check (char_length(last_id) between 1 and 200)
+  -- Production's dump returns one constraint for this table, the primary key,
+  -- so that is the one constraint here. See the note in section 1.
 );
 
 -- ROLLBACK (section 3): drop table if exists public.push_feed_state cascade;
 --   — harmless to lose: the next poll re-baselines and sends nothing.
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- 3b. OPTIONAL — length limits as table constraints. COMMENTED OUT ON PURPOSE.
+-- ══════════════════════════════════════════════════════════════════════════
+-- Owner's decision, 2026-12-04: sections 1-3 reproduce production exactly, and
+-- production has five constraints across these three tables, not seventeen. So
+-- the twelve limits this file originally invented live here instead, off by
+-- default, and turning them on is a deliberate act rather than a side effect of
+-- running the migration.
+--
+-- WHAT THEY WOULD ADD. A second lock behind the first. push_subscribe() and
+-- push_custom() already refuse over-long input and say why, in words the
+-- notification panel displays; these constraints would also refuse it at the
+-- table, which matters only for a writer that bypasses the functions — the Edge
+-- Function, holding service_role, is exactly such a writer and builds its own
+-- values.
+--
+-- WHY IT IS SAFE TO RUN ON THE LIVE DATABASE. `add constraint` validates the
+-- rows already there, so a limit an existing row breaks would abort the whole
+-- migration. Each one is therefore attempted separately and a violation is
+-- reported and skipped rather than fatal — the same shape sections 2 and 8 use.
+-- `duplicate_object` is caught because this block has no `if not exists` and is
+-- meant to be re-runnable.
+--
+-- TO TURN IT ON: delete the leading "-- " from every line between the two
+-- markers below, then run this section on its own in the SQL editor. Note that
+-- doing so makes production stricter than a fresh database built from this file
+-- unless you also uncomment it there — which is the divergence this section
+-- exists to avoid, so decide once and write it down.
+--
+-- The format() call interpolates r.expr unescaped. That is safe only because
+-- every value comes from the literal list below and none from a caller; do not
+-- turn this into a function that takes the expression as an argument.
+--
+-- ─── uncomment from here ───────────────────────────────────────────────────
+-- do $optional_limits$
+-- declare
+--   r record;
+-- begin
+--   for r in
+--     select * from (values
+--       ('push_subscriptions', 'push_sub_endpoint_len',
+--        'char_length(endpoint) between 1 and 1000'),
+--       ('push_subscriptions', 'push_sub_p256dh_len',
+--        'char_length(p256dh) between 1 and 200'),
+--       ('push_subscriptions', 'push_sub_auth_len',
+--        'char_length(auth) between 1 and 100'),
+--       ('push_subscriptions', 'push_sub_lang_len',
+--        'char_length(lang) between 1 and 8'),
+--       -- title_en, title_kn and dedupe are NOT NULL, so there is no
+--       -- "is null or" escape on them: a branch that cannot be taken reads as
+--       -- tolerating a value it will never see.
+--       ('push_outbox', 'push_outbox_title_len',
+--        'char_length(title_en) <= 200'),
+--       ('push_outbox', 'push_outbox_titlekn_len',
+--        'char_length(title_kn) <= 200'),
+--       ('push_outbox', 'push_outbox_dedupe_len',
+--        'char_length(dedupe) <= 200'),
+--       -- These three genuinely are nullable.
+--       ('push_outbox', 'push_outbox_body_len',
+--        'body_en is null or char_length(body_en) <= 400'),
+--       ('push_outbox', 'push_outbox_bodykn_len',
+--        'body_kn is null or char_length(body_kn) <= 400'),
+--       ('push_outbox', 'push_outbox_error_len',
+--        'error is null or char_length(error) <= 200'),
+--       ('push_feed_state', 'push_feed_state_kind_ok',
+--        'kind in (''blog'', ''video'')'),
+--       ('push_feed_state', 'push_feed_state_last_id_len',
+--        'char_length(last_id) between 1 and 200')
+--     ) as v(tbl, cname, expr)
+--   loop
+--     begin
+--       execute format('alter table public.%I add constraint %I check (%s)',
+--                      r.tbl, r.cname, r.expr);
+--       raise notice 'added %.%', r.tbl, r.cname;
+--     exception
+--       when duplicate_object then
+--         raise notice '%.% already exists, left alone', r.tbl, r.cname;
+--       when check_violation then
+--         raise notice 'SKIPPED %.%: a row already violates it. Find the rows before retrying.',
+--           r.tbl, r.cname;
+--     end;
+--   end loop;
+-- end
+-- $optional_limits$;
+-- ─── uncomment to here ─────────────────────────────────────────────────────
+--
+-- ROLLBACK (section 3b): twelve statements, each independently safe —
+--   alter table public.push_subscriptions drop constraint if exists push_sub_endpoint_len;
+--   alter table public.push_subscriptions drop constraint if exists push_sub_p256dh_len;
+--   alter table public.push_subscriptions drop constraint if exists push_sub_auth_len;
+--   alter table public.push_subscriptions drop constraint if exists push_sub_lang_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_title_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_titlekn_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_dedupe_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_body_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_bodykn_len;
+--   alter table public.push_outbox drop constraint if exists push_outbox_error_len;
+--   alter table public.push_feed_state drop constraint if exists push_feed_state_kind_ok;
+--   alter table public.push_feed_state drop constraint if exists push_feed_state_last_id_len;
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- 4. Row level security and grants on the three push tables
@@ -250,6 +370,27 @@ grant select on public.push_subscriptions to authenticated;
 grant select on public.push_outbox to authenticated;
 grant select on public.push_feed_state to authenticated;
 
+-- The live database also had three policies nobody wrote in a migration —
+-- "push insert", "push update" and "push delete", names with spaces in them, so
+-- made by hand in the dashboard — all for anon, all with using(true) and
+-- check(true): any row, any values. Its pg_policy dump proved it.
+--
+-- They were inert for one reason only: Postgres checks the table GRANT before it
+-- consults row level security, and the revoke above had already taken anon's
+-- grants away. So the revoke was doing all the work and the policies none. But
+-- that is a loaded gun pointing at every device token in the table — the moment
+-- anything re-grants to anon, a visitor holding the public anon key can rewrite
+-- or delete anybody's subscription. Charter item 2 is about removing direct anon
+-- write access to this table, and a permissive write policy is the RLS half of
+-- that same access, so both halves go.
+--
+-- Dropping them cannot break the write path: push_subscribe() is SECURITY
+-- DEFINER and relforcerowsecurity is false, so its owner bypasses RLS entirely
+-- and never consulted these policies. Neither does service_role.
+drop policy if exists "push insert" on public.push_subscriptions;
+drop policy if exists "push update" on public.push_subscriptions;
+drop policy if exists "push delete" on public.push_subscriptions;
+
 -- An admin may look at the queue and the device list from the dashboard. There
 -- is deliberately NO insert, update or delete policy for anyone: the RPCs run as
 -- their definer (the table owner), which is not subject to these policies, and
@@ -272,8 +413,16 @@ create policy push_feed_state_admin_select on public.push_feed_state
 -- ROLLBACK (section 4): re-grant what Supabase grants by default —
 --   grant all on public.push_subscriptions to anon, authenticated, service_role;
 --   (and the same for the other two), then drop the three *_admin_select
---   policies. That restores the previous posture, which is the thing being
---   fixed, so it is a rollback and not a remedy.
+--   policies and recreate the three permissive anon ones this section removed:
+--     create policy "push insert" on public.push_subscriptions
+--       for insert to anon with check (true);
+--     create policy "push update" on public.push_subscriptions
+--       for update to anon using (true) with check (true);
+--     create policy "push delete" on public.push_subscriptions
+--       for delete to anon using (true);
+--   That restores the previous posture, which is the thing being fixed, so it is
+--   a rollback and not a remedy. Do not do it without also re-granting to anon,
+--   and do not do either on a database that holds real device tokens.
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- 5. The write path: three SECURITY DEFINER functions
@@ -763,7 +912,23 @@ $$;
 drop policy if exists seva_signups_public_insert on public.seva_signups;
 revoke insert on public.seva_signups from anon;
 
+-- TRUNCATE as well, and this one is not covered by the policy above. Row level
+-- security governs ROWS; TRUNCATE is a whole-table operation and RLS does not
+-- restrict it at all. What has been stopping it is that PostgREST exposes no
+-- truncate endpoint, so a browser cannot reach it — protection by nobody
+-- happening to call, not by the database refusing. anon still held the grant
+-- after 0001, which the owner's role_table_grants dump confirmed, so any SQL
+-- that ever runs as anon could empty the record of every seva signup.
+-- Owner's decision, 2026-12-04: revoke it. Nothing in the app uses it.
+--
+-- SELECT, UPDATE and DELETE are left granted to anon on purpose here: unlike
+-- TRUNCATE those ARE policy-gated, seva_signups has no anon policy at all, so
+-- they already permit nothing and return nothing. Revoking them too would be
+-- harmless but is a wider change than the one that was approved.
+revoke truncate on public.seva_signups from anon;
+
 -- ROLLBACK (section 7): restore 0001's public insert policy —
+--   grant truncate on public.seva_signups to anon;
 --   create policy seva_signups_public_insert on public.seva_signups
 --     for insert to anon, authenticated with check (true);
 --   grant insert on public.seva_signups to anon;
@@ -840,7 +1005,16 @@ create policy messages_admin_insert on public.messages
   for insert to authenticated
   with check (public.is_admin());
 
+-- The same TRUNCATE gap as section 7, and the same reason: row level security
+-- does not restrict it, and the only thing between the public anon key and an
+-- emptied messages table is that PostgREST exposes no truncate endpoint. The
+-- owner's role_table_grants dump showed anon holding it. Owner's decision,
+-- 2026-12-04: revoke it. anon keeps SELECT, UPDATE and DELETE, which the absence
+-- of any anon policy on this table already renders inert.
+revoke truncate on public.messages from anon;
+
 -- ROLLBACK (section 8):
+--   grant truncate on public.messages to anon;
 --   alter table public.messages drop constraint if exists messages_lang_len;
 --   alter table public.messages drop constraint if exists messages_source_len;
 --   drop policy if exists messages_admin_insert on public.messages;
@@ -967,6 +1141,95 @@ $$;
 
 
 -- ══════════════════════════════════════════════════════════════════════════
+-- 9b. The schedule that actually drains the queue — detect a broken one
+-- ══════════════════════════════════════════════════════════════════════════
+-- Everything above can be perfect and push still never arrives, because nothing
+-- in this file sends anything: supabase/functions/push-send/index.ts does, and
+-- something has to call it. On this project that caller is a pg_cron job, and
+-- the job's own history is the reason this section exists.
+--
+-- WHAT HAPPENED. From 2026-10-11 the job ran every ten minutes and every run
+-- was refused with 401. Somebody read that as "the mechanism is broken" and
+-- replaced the job with a shell command —
+--     curl -s -X POST https://…/functions/v1/push-send -H "x-cron-token: …"
+-- — and pg_cron executes its command as a SQL STATEMENT, not through a shell,
+-- so it failed at parse time in two milliseconds and never made a network call
+-- at all. Two unrelated bugs, the second hiding the first. Push was dead for
+-- two months and cron.job_run_details said "failed" in a table nobody reads.
+--
+-- The 401 was the real defect and it was a secret, not a mechanism: the
+-- response body was {"error":"unauthorized"}, which is push-send's OWN refusal
+-- (index.ts:202), not Supabase's platform JWT rejection. So the request reached
+-- the function and `x-cron-token` did not equal the CRON_TOKEN secret. Proven
+-- the day it was fixed: the same call with a matching token returned 200 and
+-- {"mode":"full","subscriptions":7}.
+--
+-- So this section does not create the job — it cannot, because the token is a
+-- secret and must never be committed. It makes a broken one impossible to miss,
+-- which is the thing that was missing.
+--
+-- ⚠ VERIFYING A PUSH CRON. cron.job_run_details reports "succeeded" the instant
+--   net.http_post accepts the request into its queue, which happens BEFORE the
+--   function answers. A job can therefore look permanently healthy while every
+--   single call is refused — that is exactly how the 401s went unnoticed. The
+--   only honest check is the response table:
+--     select id, status_code, left(content, 300), created
+--       from net._http_response where id > <last seen> order by id desc;
+do $$
+declare
+  j        record;
+  found    integer := 0;
+begin
+  -- pg_cron is an extension, not a given. A fresh database built from 0001-0004
+  -- will not have it, and this section must not abort the migration over an
+  -- extension the file never claimed to install.
+  if not exists (
+    select 1 from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'cron' and c.relname = 'job'
+  ) then
+    raise notice 'pg_cron is not installed here, so nothing will ever drain push_outbox automatically. Create the schedule by hand — see config/README.md, "The push cron". Queued rows would otherwise wait for someone to press Send in the dashboard, which is how this project ran for two months without noticing.';
+    return;
+  end if;
+
+  for j in
+    select jobid, jobname, active, command
+      from cron.job
+     where command ilike '%push-send%'
+  loop
+    found := found + 1;
+
+    if j.command ilike '%net.http_post%' then
+      -- The shape that works. Say so, because "nothing complained" is not the
+      -- same as "this is right", and the token match still has to be verified
+      -- against net._http_response rather than assumed from here.
+      raise notice 'cron job % (%) calls push-send through net.http_post — correct shape. active=% This does NOT prove the token matches: confirm with select id, status_code, left(content,200) from net._http_response order by id desc limit 3; and look for 200 with "mode":"full".',
+        j.jobid, j.jobname, j.active;
+
+    else
+      -- Anything that mentions push-send but is not a net.http_post call cannot
+      -- work: pg_cron parses its command as SQL. This aborts the migration on
+      -- purpose. It is not scope creep — this file is the migration that makes
+      -- push work, and applying it over a schedule that has never run would
+      -- leave "push is now reproducible" true on paper and false in fact, which
+      -- is the exact failure this whole file exists to stop.
+      raise exception
+        'cron job % (%) targets push-send but its command is not a net.http_post call, so it has never executed. pg_cron runs its command as a SQL statement, not through a shell. Replace it — see config/README.md, "The push cron". Command begins: %',
+        j.jobid, j.jobname, left(j.command, 80)
+        using errcode = '22023';
+    end if;
+  end loop;
+
+  if found = 0 then
+    raise notice 'No cron job calls push-send, so nothing drains push_outbox on a schedule. Create it by hand — see config/README.md, "The push cron". It cannot live in this file: the job needs the CRON_TOKEN secret and a secret is never committed.';
+  end if;
+end
+$$;
+
+-- ROLLBACK (section 9b): nothing to roll back — this section only reads
+--   cron.job and either reports or refuses. It creates no object.
+
+-- ══════════════════════════════════════════════════════════════════════════
 -- 10. After applying — verify with these, in the SQL editor
 -- ══════════════════════════════════════════════════════════════════════════
 --   -- the three tables exist and are protected
@@ -1004,3 +1267,32 @@ $$;
 --   select polname, polcmd, polroles::regrole[]
 --     from pg_policy where polrelid = 'public.seva_signups'::regclass;
 --   -- no INSERT policy for anon should remain.
+--
+--   -- anon cannot empty either table (TRUNCATE is not restricted by RLS):
+--   select table_name, privilege_type
+--     from information_schema.role_table_grants
+--    where table_schema = 'public' and grantee = 'anon'
+--      and privilege_type = 'TRUNCATE';
+--   -- must return no rows at all.
+--
+--   -- the three hand-made anon write policies on push_subscriptions are gone:
+--   select polname, polcmd::text, polroles::regrole[]
+--     from pg_policy where polrelid = 'public.push_subscriptions'::regclass;
+--   -- exactly one row should remain: push_subscriptions_admin_select, cmd 'r'.
+--
+--   -- the push cron exists and uses pg_net rather than a shell command:
+--   select jobid, jobname, schedule, active,
+--          (command ilike '%net.http_post%') as uses_pg_net
+--     from cron.job where command ilike '%push-send%';
+--   -- one row, uses_pg_net true, active true.
+--
+--   -- and it is ACTUALLY being answered, which the row above cannot tell you:
+--   select id, status_code, left(content, 300) as body, created
+--     from net._http_response order by id desc limit 5;
+--   -- 200 with "mode":"full" means the CRON_TOKEN in the job matches the
+--   -- secret on the Edge Function. 401 with {"error":"unauthorized"} means it
+--   -- does not. Do NOT read cron.job_run_details instead: net.http_post only
+--   -- queues, so pg_cron reports success before the function has answered, and
+--   -- a job can look healthy for months while every call is refused. That is
+--   -- not a hypothetical — it is what happened here from 2026-10-11.
+--   -- net._http_response keeps only a few hours, so check it the same day.

@@ -189,6 +189,132 @@ Two things to check before you rely on this:
 
 ---
 
+### 6. The push cron — the schedule that actually drains the queue
+
+Nothing in `supabase/migrations/0004` sends a notification. The tables and the
+functions only *hold* the queue; `supabase/functions/push-send/index.ts` drains
+it, and something has to call that function on a schedule. On this project the
+caller is a **pg_cron job inside Supabase** — not a Vercel cron. `vercel.json`
+has exactly one cron, `/api/gallery-sync`, and it has nothing to do with push.
+
+This lives in the README rather than in the migration for one reason: **the job
+needs `CRON_TOKEN`, and a secret is never committed.** Section 9b of `0004`
+therefore does not create the job — it checks that one exists and refuses to
+apply over one that cannot possibly run.
+
+#### The two halves that must agree
+
+| Where | What | Set it at |
+| --- | --- | --- |
+| Edge Function secret `CRON_TOKEN` | the value the function compares against | Supabase → **Edge Functions** → **push-send** → **Secrets** |
+| `cron.job.command` | the same value, sent as `x-cron-token` | Supabase → **SQL Editor** |
+
+If those two differ, every call is refused with `401 {"error":"unauthorized"}` —
+which is `push-send`'s own refusal at `index.ts:202`, not Supabase's platform
+JWT check. **That exact mismatch is what silently killed push here from
+2026-10-11.**
+
+Make the token with a cryptographic generator, not `Get-Random` (which is not
+cryptographically secure). In PowerShell:
+
+```powershell
+$b = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+-join ($b | ForEach-Object { $_.ToString('x2') })
+```
+
+#### Creating the job
+
+1. Set `CRON_TOKEN` on the Edge Function first (Secrets tab, above), and save.
+2. Supabase → **SQL Editor** → **+ New query**.
+3. Paste this, **then replace `PUT_THE_TOKEN_HERE` with the same value** — keep
+   the single quotes on both sides:
+
+```sql
+select cron.schedule(
+  'push-send-10min',
+  '*/10 * * * *',
+  $cron$
+  select net.http_post(
+    url := 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/push-send',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-token', 'PUT_THE_TOKEN_HERE'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 60000
+  );
+  $cron$
+);
+```
+
+It returns the new job's id. To replace an existing job, run
+`select cron.unschedule(<jobid>);` first — running it when the job is already
+gone fails with `could not find valid entry for job N`, which is harmless.
+
+`net.http_post` needs the **pg_net** extension. Check it is installed with
+`select * from pg_available_extensions where name = 'pg_net';` — the
+`installed_version` column must be populated, not null.
+
+#### Verifying it — read this part, it is the whole lesson
+
+**`cron.job_run_details` will say `succeeded` even when every call is refused.**
+`net.http_post` only *queues* the request, so pg_cron is satisfied the instant
+the queue accepts it — before the function has answered. A job can look
+permanently healthy while returning 401 forever. That is not a hypothetical: it
+is how this project lost two months of notifications.
+
+The only honest check is the response table:
+
+```sql
+select id, status_code, left(content, 300) as body, created
+  from net._http_response order by id desc limit 5;
+```
+
+| You see | It means |
+| --- | --- |
+| `200` with `"mode":"full"` | Working. `"subscriptions":N` is how many devices it would ring. |
+| `401` with `{"error":"unauthorized"}` | The two halves disagree. Redo step 1 and step 3 with the same string. |
+| `500` | The function threw. Most likely a feed fetch failed *before* the send loop — see the caveat below. |
+| No new rows | The job is not active, or pg_net is not processing. Check `cron.job.active`. |
+
+`net._http_response` only retains a few hours, so check it the same day.
+
+You can force one run immediately instead of waiting for the tick: run the inner
+`select net.http_post(...)` on its own in the SQL Editor. It is safe — if
+`push_outbox` has no rows with `sent_at is null`, nothing is delivered to any
+phone.
+
+#### Three things that will surprise you
+
+- **`verify_jwt` must be OFF for `push-send`.** The cron call carries
+  `x-cron-token` and no `Authorization` header. If Supabase's platform JWT check
+  is on, the request is rejected before your function runs and you get a
+  different body — `Missing authorization header`, not `{"error":"unauthorized"}`.
+  With it off, the function's own three-way check (service-role bearer, cron
+  token, or a valid user JWT) is the only gate. That setting lives in the
+  dashboard per function; there is no `supabase/config.toml` in this repo, so it
+  is not reproducible from source and must be checked by hand.
+- **Feed polling happens *before* sending, and it can abort the run.** In
+  `mode="full"` the function polls Blogger and YouTube first. Both degrade
+  gracefully on missing config (`if (!BLOG) return []`) and on HTTP errors
+  (`if (!res.ok) return []`), but a network-level failure or a malformed JSON
+  body throws — and then the send loop is never reached. Announcement delivery
+  is coupled to two third-party feeds being reachable. Unfixed; reported.
+- **Video announcements need both YouTube secrets.** `pollVideos()` returns
+  nothing unless `YOUTUBE_API_KEY` is set *and* `YOUTUBE_CHANNEL_ID` matches
+  `^UC[\w-]{10,}$` — starting `UC`, at least 12 characters. `push_feed_state`
+  having a `blog` row and no `video` row means one of those is wrong.
+
+#### Rotating the token
+
+Change the Edge Function secret **and** the job in the same sitting, then verify
+with `net._http_response`. Changing one and not the other produces a job that
+looks active and returns 401 forever — the original failure. Rotate it any time
+the old value has been pasted somewhere it should not have been.
+
+---
+
 ## Adding these to the live site
 
 `config/.env.local` only affects the app **on this machine**. The live site on
