@@ -207,17 +207,6 @@ export function photoUrl(storagePath) {
 
 /* ------------------------------------------------------- push subscriptions */
 
-/**
- * Store (or refresh) one device's push subscription, round 29.
- *
- * Same insert-only posture as the forms: the anon key may add a row and
- * update its own endpoint's keys, and nothing else — the table's Row Level
- * Security (see TRANSFER-NOTES for the exact SQL) refuses reads and refuses
- * every other table. A re-subscribe from the same device is handled in two
- * plain statements — the insert answers 409 on the unique endpoint, and the
- * code then updates that row — because the old upsert-on-conflict Prefer
- * header tripped row-level security for anon on this project (round 34).
- */
 /** The refusal text PostgREST puts in an error body, for the panel's note. */
 async function detailOf(res) {
   try {
@@ -228,6 +217,54 @@ async function detailOf(res) {
   }
 }
 
+/**
+ * Call one of the database's push functions over plain `fetch`.
+ *
+ * The exact SQL — tables, row level security, and these three functions — is
+ * migration `supabase/migrations/0004_push_and_hardening.sql`, which is in this
+ * repository and applies idempotently to a fresh or a live database.
+ */
+async function callRpc(name, args) {
+  const res = await fetch(`${URL_BASE}/rest/v1/rpc/${name}`, {
+    method: "POST",
+    headers: {
+      apikey: KEY,
+      Authorization: `Bearer ${KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(args),
+  });
+  // A void function answers 204 with no body, so `res.ok` is the whole test.
+  if (res.ok) return { ok: true };
+  return {
+    ok: false,
+    reason: `http-${res.status}`,
+    detail: (await detailOf(res)) || undefined,
+  };
+}
+
+/**
+ * Store (or refresh) one device's push subscription, round 29.
+ *
+ * Goes through the SECURITY DEFINER function `push_subscribe`, not a direct
+ * write to the table. The anon key can no longer INSERT, UPDATE or DELETE a
+ * row in `push_subscriptions` at all — those grants are revoked in 0004 —
+ * because a key that is in every visitor's page source should not be able to
+ * rewrite or delete somebody else's device tokens.
+ *
+ * This also retires the round-34 workaround for good. That workaround sent a
+ * plain INSERT and, on a 409, a PATCH by endpoint, because PostgREST's
+ * upsert-on-conflict Prefer header ran ON CONFLICT DO UPDATE *as anon*, which
+ * row-level security refused (401/42501) while the plain insert sailed through
+ * — so every re-enable died at "storing the device failed". Inside a definer
+ * function the same ON CONFLICT runs as the table owner, RLS does not apply,
+ * and the conflict path simply works: one round trip, no status-code branch,
+ * and no window where a device is half-stored.
+ *
+ * `updated_at` is no longer sent: the function stamps it with the database's
+ * own clock, so a phone with a wrong date cannot make itself look newer than
+ * the row it is replacing.
+ */
 export async function savePushSubscription({ endpoint, p256dh, auth }) {
   if (!supabaseEnabled) return { ok: false, reason: "not-configured" };
   if (!endpoint || !p256dh || !auth) return { ok: false, reason: "bad-subscription" };
@@ -238,63 +275,27 @@ export async function savePushSubscription({ endpoint, p256dh, auth }) {
     .startsWith("kn")
     ? "kn"
     : "en";
-  const payload = { endpoint, p256dh, auth, lang, updated_at: new Date().toISOString() };
   try {
-    /* Round 34: a PLAIN insert, then an explicit update if this endpoint is
-       already stored. The old upsert-on-conflict Prefer header made
-       PostgREST run an ON CONFLICT DO UPDATE — and on this project that
-       path trips row-level security for anon (401/42501) while the plain
-       insert sails through, which is why every enable died at "storing
-       the device failed". Two simple statements, no upsert. */
-    const res = await fetch(`${URL_BASE}/rest/v1/push_subscriptions`, {
-      method: "POST",
-      headers: {
-        apikey: KEY,
-        Authorization: `Bearer ${KEY}`,
-        "Content-Type": "application/json",
-        Prefer: "return=minimal",
-      },
-      body: JSON.stringify(payload),
-    });
-    if (res.ok) return { ok: true };
-    if (res.status === 409) {
-      // This device re-enabled: same endpoint, fresh keys. Plain update,
-      // which the anon update policy allows.
-      const up = await fetch(
-        `${URL_BASE}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
-        {
-          method: "PATCH",
-          headers: {
-            apikey: KEY,
-            Authorization: `Bearer ${KEY}`,
-            "Content-Type": "application/json",
-            Prefer: "return=minimal",
-          },
-          body: JSON.stringify(payload),
-        }
-      );
-      if (up.ok) return { ok: true };
-      return { ok: false, reason: `http-${up.status}`, detail: (await detailOf(up)) || undefined };
-    }
-    return { ok: false, reason: `http-${res.status}`, detail: (await detailOf(res)) || undefined };
+    return await callRpc("push_subscribe", { endpoint, p256dh, auth, lang });
   } catch {
     return { ok: false, reason: "network" };
   }
 }
 
-/** Forget a device (the admin panel's "Disable"): delete by exact endpoint. */
+/**
+ * Forget a device (the admin panel's "Disable"): delete by exact endpoint.
+ *
+ * Also an RPC now, for the same reason as above. Knowing the endpoint is what
+ * authorises it, exactly as it was when the anon key could DELETE by endpoint
+ * directly: an endpoint URL carries a per-device token, is never returned to
+ * any caller, and cannot be enumerated — but it no longer needs a table-wide
+ * DELETE grant to work.
+ */
 export async function deletePushSubscription(endpoint) {
   if (!supabaseEnabled) return { ok: false, reason: "not-configured" };
   if (!endpoint) return { ok: false, reason: "bad-subscription" };
   try {
-    const res = await fetch(
-      `${URL_BASE}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
-      {
-        method: "DELETE",
-        headers: { apikey: KEY, Authorization: `Bearer ${KEY}` },
-      }
-    );
-    return res.ok ? { ok: true } : { ok: false, reason: `http-${res.status}` };
+    return await callRpc("push_unsubscribe", { endpoint });
   } catch {
     return { ok: false, reason: "network" };
   }

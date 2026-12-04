@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import {
   b64url,
@@ -143,13 +143,59 @@ describe("the pieces are wired where the browser looks for them", () => {
     expect(push).toContain("userVisibleOnly: true");
   });
 
-  it("stores subscriptions insert-only, updated by endpoint on re-enable", () => {
-    expect(supabase).toContain("push_subscriptions");
-    // Round 34: the upsert-on-conflict Prefer header is gone for good — on
-    // this project its ON CONFLICT DO UPDATE tripped RLS for anon.
-    expect(supabase).not.toContain("resolution=merge-duplicates");
-    expect(supabase).toContain('method: "PATCH"');
+  it("stores subscriptions through the database's own functions", () => {
+    /* Charter A phase 1: migration 0004 revokes the anon key's INSERT, UPDATE
+       and DELETE on push_subscriptions, because a key that ships in every
+       visitor's page source should not be able to rewrite or delete somebody
+       else's device tokens. The client therefore calls the SECURITY DEFINER
+       functions instead of the table.
+
+       This test used to pin the transport it replaced — a direct POST plus a
+       PATCH-by-endpoint on a 409 — with `toContain("push_subscriptions")` and
+       `toContain('method: "PATCH"')`. Those assertions described one
+       implementation of "store the device", not the requirement, and they
+       could not distinguish a correct call from a wrong one. The behaviour is
+       now covered properly, with a stubbed fetch against the real module, in
+       src/utils/supabase.test.js ("push subscriptions go through RPCs"). */
+    /* The URL is composed inside the module — `${URL_BASE}/rest/v1/rpc/${name}`
+       — so the string "/rest/v1/rpc/push_subscribe" never appears in the source
+       and cannot be grepped for. What a text check CAN see is the route and the
+       two function names handed to it. The authoritative check that the request
+       which results is correct — full URL, verb, headers, body, and that a
+       re-enable costs one round trip rather than two — is behavioural, in
+       src/utils/supabase.test.js. That split is the whole reason this test was
+       rewritten instead of re-pointed at new strings. */
+    expect(supabase).toContain("/rest/v1/rpc/");
+    expect(supabase).toContain('callRpc("push_subscribe"');
+    expect(supabase).toContain('callRpc("push_unsubscribe"');
     expect(supabase).toContain("deletePushSubscription");
+    expect(supabase).toContain("savePushSubscription");
+
+    // Round 34's lesson outlives the change of transport: the
+    // upsert-on-conflict Prefer header made PostgREST run ON CONFLICT DO UPDATE
+    // as anon, which RLS refused, and it must not come back.
+    expect(supabase).not.toContain("resolution=merge-duplicates");
+
+    // Nor may the direct table write that header was working around. The path
+    // is matched with its /rest/v1/ prefix because the module's comments still
+    // name the table when explaining why it is no longer written to.
+    expect(supabase).not.toContain("/rest/v1/push_subscriptions");
+    expect(supabase).not.toContain('method: "PATCH"');
+    expect(supabase).not.toContain('method: "DELETE"');
+    expect(supabase).not.toContain('method: "PUT"');
+  });
+
+  it("points at a migration that is actually in the repository", () => {
+    /* The strings below used to tell the owner to "run the SQL in
+       TRANSFER-NOTES" — a file that has never been committed, so the
+       instruction could not be followed at the exact moment it was needed:
+       with the table missing, in front of a failing dashboard. */
+    const migration = "supabase/migrations/0004_push_and_hardening.sql";
+    expect(existsSync(new URL(`../${migration}`, import.meta.url))).toBe(true);
+    expect(panel).toContain(migration);
+    expect(supabase).toContain(migration);
+    expect(panel).not.toContain("TRANSFER-NOTES");
+    expect(supabase).not.toContain("TRANSFER-NOTES");
   });
 
   it("gives the dashboard a Push tab", () => {

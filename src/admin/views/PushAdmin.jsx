@@ -91,7 +91,7 @@ export default function PushAdmin({ getSupabase }) {
     if (!saved.ok) {
       throw new Error(
         `Subscribed, but storing failed (${saved.reason}${saved.detail ? `: ${saved.detail}` : ""}). ` +
-        "Run the push_subscriptions SQL from TRANSFER-NOTES if the table is missing."
+        "Apply supabase/migrations/0004_push_and_hardening.sql if the table is missing."
       );
     }
     setNote("This device is subscribed and stored. The sender can reach it now.");
@@ -140,7 +140,7 @@ export default function PushAdmin({ getSupabase }) {
     });
     if (rpcErr) {
       throw new Error(
-        `Queueing failed: ${rpcErr.message}. Run the round-33 SQL in TRANSFER-NOTES if the outbox is missing.`
+        `Queueing failed: ${rpcErr.message}. Apply supabase/migrations/0004_push_and_hardening.sql if the outbox is missing.`
       );
     }
     /* Round 35: the sender's answer is the truth, not a courtesy. The old

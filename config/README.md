@@ -94,9 +94,19 @@ message starts landing in the database, ready for the admin dashboard to read.
 
 **First, create the database itself** — about 10 minutes, once. The full
 step-by-step is in [`supabase/README.md`](../supabase/README.md); the short
-version: create a Supabase project, run
-`supabase/migrations/0001_init.sql` in its SQL Editor, add your email to the
-`admins` table, and turn on Google sign-in.
+version: create a Supabase project, run every file in `supabase/migrations/`
+in the SQL Editor **in filename order** (`0001_init.sql`, then `0002`, `0003`,
+`0004`), add your email to the `admins` table, and turn on Google sign-in.
+
+All four are needed, and all four are safe to run again — every statement is
+idempotent. `0004` is the one that creates the push tables
+(`push_subscriptions`, `push_outbox`, `push_feed_state`), the three functions
+the browser and the dashboard call, the trigger that announces a program date,
+and the hardened `is_admin()`. Without it the Push tab cannot store a device.
+
+> ⚠ Before you run `0004`, read the warning at the top of section 6 inside it:
+> that section makes admin access require a Google sign-in, so check your own
+> account first with the query it gives you.
 
 Then [supabase.com](https://supabase.com) → your project → **Settings → API**:
 
@@ -129,6 +139,46 @@ dashboard would have nothing to show.
 These are **not** used by this app — Google sign-in is configured inside the
 Supabase dashboard. They're listed at the bottom of `.env.example`, commented
 out, only so every credential lives in one place.
+
+#### Turn the other sign-in methods OFF — this is a security setting, not a tidy-up
+
+**Supabase → your project → Authentication → Sign In / Providers**, and disable
+everything except Google:
+
+| Provider | Set it to |
+|---|---|
+| **Google** | ✅ Enabled (this is the only one the dashboard uses) |
+| **Email** | ❌ Disabled — turn off "Enable Email provider" entirely |
+| Phone | ❌ Disabled |
+| Anonymous Sign-Ins | ❌ Disabled |
+| Any other OAuth provider | ❌ Disabled |
+
+Also under **Authentication → URL Configuration / Email Templates**, leave
+"Confirm email" as it is — it does not matter once the Email provider is off,
+because nobody can create a password account to confirm.
+
+**Why this matters.** Since migration `0004`, the database's own `is_admin()`
+check requires two things on top of the address being in the `admins` table:
+that the token says the email is verified, and that
+`app_metadata.provider = 'google'`. So a person who signs in with a password or
+a magic link is refused by every admin-only rule — they cannot read messages,
+cannot edit events, and cannot queue a push notification.
+
+But the dashboard *shell* would still open for them, because the `admins` read
+policy also lets anyone see their own row. They would land on an empty
+dashboard with no explanation of why. Disabling the Email provider removes the
+whole category: nobody can obtain a non-Google session in the first place.
+
+Two things to check before you rely on this:
+
+1. **Every address in `admins` must belong to a Google account.** If you or a
+   committee member has been signing in with a password, they lose access the
+   moment `0004` runs. Section 6 of the migration gives the exact query to
+   check, and section 6b explains the optional extra step that closes the
+   empty-dashboard case properly.
+2. **A Supabase project created from the dashboard has Email enabled by
+   default**, so this is a change you have to make deliberately — it is not the
+   state a new project arrives in.
 
 ---
 

@@ -266,3 +266,239 @@ describe("supabase — schema drift guard", () => {
     expect(sql).toMatch(/insert into public\.admins/i);
   });
 });
+
+/**
+ * Charter A phase 1 — push subscriptions are written through SECURITY DEFINER
+ * RPCs, never by a direct table write.
+ *
+ * These are behavioural tests on purpose. The old guard for this area grepped
+ * the source for `method: "PATCH"` and the string "push_subscriptions", which
+ * pinned one implementation of the idea rather than the idea: it could not tell
+ * a correct RPC call from a wrong one, and it broke the moment the transport
+ * changed. What actually matters is observable in the request — the URL, the
+ * verb, the body, and how many round trips a re-enable costs — so that is what
+ * is asserted here, with a stubbed fetch, against the real module.
+ */
+describe("supabase — push subscriptions go through RPCs", () => {
+  const SUB = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/device-abc123",
+    p256dh: "BP2sKf7dGVqL4vX0yZ3nQ8mR1tU5wY9aB2cD6eF0gHiJkLmNoPqRsTuVwXyZ1aB3cD5eF7gHiJk",
+    auth: "x9K2mN4pQ6rS8tU0",
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  /** Re-import with credentials present, as if config/.env.local were filled. */
+  async function loadConfigured() {
+    vi.resetModules();
+    vi.stubEnv("VITE_SUPABASE_URL", "https://demo.supabase.co/");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-test-key");
+    return import("./supabase.js");
+  }
+
+  /** A stubbed fetch answering `response`, returned so calls can be inspected. */
+  function stubFetch(response) {
+    const fetchMock = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  const NO_CONTENT = Object.freeze({ ok: true, status: 204 });
+
+  it("reports not-configured without touching the network", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    // Deliberately NOT loadConfigured(): the module is imported with no
+    // credentials, which is how every public visitor loads it.
+    const mod = await import("./supabase.js");
+    expect(mod.supabaseEnabled).toBe(false);
+
+    await expect(mod.savePushSubscription(SUB)).resolves.toEqual({
+      ok: false,
+      reason: "not-configured",
+    });
+    await expect(mod.deletePushSubscription(SUB.endpoint)).resolves.toEqual({
+      ok: false,
+      reason: "not-configured",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an incomplete subscription before making a request", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    // A PushSubscription whose keys are missing is what an expired or revoked
+    // browser registration looks like; storing it would create a row the
+    // sender can never deliver to.
+    await expect(
+      mod.savePushSubscription({ endpoint: SUB.endpoint, p256dh: "", auth: SUB.auth })
+    ).resolves.toEqual({ ok: false, reason: "bad-subscription" });
+    await expect(mod.savePushSubscription({})).resolves.toEqual({
+      ok: false,
+      reason: "bad-subscription",
+    });
+    await expect(mod.deletePushSubscription("")).resolves.toEqual({
+      ok: false,
+      reason: "bad-subscription",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stores a device with one POST to push_subscribe and nothing else", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    await expect(mod.savePushSubscription(SUB)).resolves.toEqual({ ok: true });
+
+    // ONE round trip. The old path was POST-then-PATCH-on-409, two requests
+    // with a window in between where the device was half-stored.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://demo.supabase.co/rest/v1/rpc/push_subscribe");
+    expect(init.method).toBe("POST");
+    expect(init.headers.apikey).toBe("anon-test-key");
+    expect(init.headers.Authorization).toBe("Bearer anon-test-key");
+    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(init.body)).toMatchObject({
+      endpoint: SUB.endpoint,
+      p256dh: SUB.p256dh,
+      auth: SUB.auth,
+    });
+  });
+
+  it("never writes the table directly — no PATCH, no DELETE, no endpoint filter", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    await mod.savePushSubscription(SUB);
+    await mod.deletePushSubscription(SUB.endpoint);
+
+    for (const [url, init] of fetchMock.mock.calls) {
+      // The anon key can no longer INSERT/UPDATE/DELETE this table (the grants
+      // are revoked in 0004), so any direct write would be a 403 in production.
+      expect(url).not.toContain("/rest/v1/push_subscriptions");
+      expect(url).not.toContain("endpoint=eq.");
+      expect(init.method).toBe("POST");
+      expect(init.headers.Prefer).toBeUndefined();
+    }
+    // The upsert header that tripped RLS for anon in round 34 stays gone.
+    const raw = fetchMock.mock.calls.map((c) => JSON.stringify(c)).join("\n");
+    expect(raw).not.toContain("resolution=merge-duplicates");
+  });
+
+  it("sends the device language, and defaults to English", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    vi.stubGlobal("navigator", { language: "kn-IN" });
+    await mod.savePushSubscription(SUB);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).lang).toBe("kn");
+
+    vi.stubGlobal("navigator", { language: "en-US" });
+    await mod.savePushSubscription(SUB);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).lang).toBe("en");
+
+    // An unrecognised locale must still produce a usable value: the sender
+    // asks whether it starts with "kn" and otherwise sends English.
+    vi.stubGlobal("navigator", { language: "ta-IN" });
+    await mod.savePushSubscription(SUB);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).lang).toBe("en");
+  });
+
+  it("lets the database stamp updated_at rather than the device's clock", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    vi.stubGlobal("navigator", { language: "en-GB" });
+    await mod.savePushSubscription(SUB);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+
+    // A phone with the wrong date used to write a row that looked newer (or
+    // years older) than it was. push_subscribe() calls now() itself.
+    expect(Object.keys(body).sort()).toEqual(["auth", "endpoint", "lang", "p256dh"]);
+    expect(body).not.toHaveProperty("updated_at");
+  });
+
+  it("surfaces the database's own refusal text to the panel", async () => {
+    // push_subscribe raises 22023 with a readable message on an over-long
+    // value; PostgREST puts that message in the body, and PushAdmin shows it.
+    stubFetch({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        code: "22023",
+        message: "push_subscribe: endpoint must be 1-1000 characters",
+      }),
+    });
+    const mod = await loadConfigured();
+
+    await expect(
+      mod.savePushSubscription({ ...SUB, endpoint: "x".repeat(2000) })
+    ).resolves.toEqual({
+      ok: false,
+      reason: "http-400",
+      detail: "push_subscribe: endpoint must be 1-1000 characters",
+    });
+  });
+
+  it("does not retry on a conflict, because there is nothing to reconcile", async () => {
+    const fetchMock = stubFetch({ ok: false, status: 409, json: async () => ({}) });
+    const mod = await loadConfigured();
+
+    // The function's own ON CONFLICT DO UPDATE means a re-enable is a success,
+    // so a 409 can only come from somewhere unexpected: report it, do not
+    // paper over it with a second request the way the old code did.
+    await expect(mod.savePushSubscription(SUB)).resolves.toEqual({
+      ok: false,
+      reason: "http-409",
+      detail: undefined,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a network failure without throwing", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const mod = await loadConfigured();
+
+    await expect(mod.savePushSubscription(SUB)).resolves.toEqual({
+      ok: false,
+      reason: "network",
+    });
+    await expect(mod.deletePushSubscription(SUB.endpoint)).resolves.toEqual({
+      ok: false,
+      reason: "network",
+    });
+  });
+
+  it("forgets a device with one POST to push_unsubscribe", async () => {
+    const fetchMock = stubFetch(NO_CONTENT);
+    const mod = await loadConfigured();
+
+    await expect(mod.deletePushSubscription(SUB.endpoint)).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://demo.supabase.co/rest/v1/rpc/push_unsubscribe");
+    expect(init.method).toBe("POST");
+    expect(init.headers.apikey).toBe("anon-test-key");
+    expect(JSON.parse(init.body)).toEqual({ endpoint: SUB.endpoint });
+  });
+
+  it("reports a failed unsubscribe instead of implying the device is gone", async () => {
+    stubFetch({ ok: false, status: 403, json: async () => ({ message: "permission denied" }) });
+    const mod = await loadConfigured();
+
+    // PushAdmin's Disable button continues either way, so a silent failure here
+    // would leave a row the sender keeps trying to reach.
+    await expect(mod.deletePushSubscription(SUB.endpoint)).resolves.toEqual({
+      ok: false,
+      reason: "http-403",
+      detail: "permission denied",
+    });
+  });
+});
