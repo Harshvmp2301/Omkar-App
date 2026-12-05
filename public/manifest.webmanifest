@@ -30,7 +30,7 @@
     },
     {
       "src": "omkar-logo.png",
-      "sizes": "any",
+      "sizes": "220x220",
       "type": "image/png",
       "purpose": "any"
     }
