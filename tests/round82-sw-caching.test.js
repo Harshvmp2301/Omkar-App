@@ -157,13 +157,75 @@ describe("round 82 (S3) — a hashed build asset is answered from the cache", ()
     expect(w.puts).toHaveLength(0);
   });
 
-  it("still has a fallback when the network fails and nothing is cached", async () => {
+  it("returns a network error, NOT the HTML document, when the network fails and nothing is cached", async () => {
+    /* Charter B (B3) / decision D-2 REVERSES this test. Round 82 wrote it as
+       "still has a fallback when the network fails and nothing is cached" and
+       asserted the cached /index.html was handed back for a request to
+       /assets/index-*.js. That assertion was the defect, pinned: the browser
+       asked for application/javascript, received text/html, and
+       X-Content-Type-Options: nosniff (vercel.json) then refused it — so the
+       "fallback" could never function as one. It produced a MIME-type error in
+       the console at the exact moment there was no cached copy AND no network,
+       which is when HTML is most certainly the wrong answer.
+
+       Response.error() is the honest result: it tells the engine the request
+       failed. The document keeps its own fallback below, so nothing that a
+       visitor reads as "the site still opens offline" is lost. */
     const shell = res("shell");
     const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
     const w = loadWorker({ cached: { "/index.html": shell }, fetchImpl });
 
-    const event = w.fire(req(ASSET));
-    expect(await event.response).toBe(shell);
+    const response = await w.fire(req(ASSET)).response;
+    expect(response.type).toBe("error");
+    expect(response.ok).toBe(false);
+    expect(response).not.toBe(shell);
+    // The shell is still cached and still serves a NAVIGATION — B3 changed
+    // what an ASSET gets, not what the document gets.
+    expect(w.map.has(`${ORIGIN}/index.html`)).toBe(true);
+  });
+
+  it("LEAVES the precached-image path on the round-82 fallback — a recorded scope decision", async () => {
+    /* B3 is scoped to hashed JS/CSS, and this asserts that the sibling path
+       was NOT swept up in it. The stale-while-revalidate branch serves
+       PRECACHED IMAGES (omkar-logo-*.webp, icon-192.png), and for an <img> the
+       two outcomes are indistinguishable: text/html fails to decode exactly as
+       a network error does, so the visitor sees a broken image either way.
+       There is no nosniff refusal to mislead whoever reads the console, which
+       was the actual harm on the asset path — so there was nothing to fix here.
+
+       Pinned so the decision stays visible. If this is ever changed it should
+       be changed deliberately and with the reasoning above revisited, not by
+       an edit to the /assets/ branch that happens to match the same shape. */
+    const shell = res("shell");
+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+    const w = loadWorker({ cached: { "/index.html": shell }, fetchImpl });
+    expect(await w.fire(req("/omkar-logo-512.webp")).response).toBe(shell);
+  });
+
+  it("answers the same way for a hashed stylesheet", async () => {
+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+    const w = loadWorker({ cached: { "/index.html": res("shell") }, fetchImpl });
+    const response = await w.fire(req("/assets/index-B9HdToSV.css")).response;
+    expect(response.type).toBe("error");
+  });
+
+  it("still falls back to the cached document for a NAVIGATION that fails offline", async () => {
+    /* The other half of decision D-2, and the reason B3 is not a regression:
+       a visitor opening the site offline must still get the shell. Only the
+       asset path stopped borrowing it. */
+    const shell = res("shell");
+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+    const w = loadWorker({ cached: { "/index.html": shell }, fetchImpl });
+
+    expect(await w.fire(req("/")).response).toBe(shell);
+    expect(await w.fire(req("/index.html")).response).toBe(shell);
+  });
+
+  it("still falls back to a cached copy of the requested document itself", async () => {
+    const cachedRoot = res("cached-root");
+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+    const w = loadWorker({ cached: { "/": cachedRoot }, fetchImpl });
+    expect(await w.fire(req("/")).response).toBe(cachedRoot);
   });
 });
 

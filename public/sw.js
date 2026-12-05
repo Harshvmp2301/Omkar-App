@@ -114,9 +114,21 @@ self.addEventListener("fetch", (event) => {
               if (write) event.waitUntil(write);
               return response;
             })
-            .catch(() =>
-              caches.match("/index.html").then((c) => c || Response.error())
-            )
+            /* Charter B (B3) / decision D-2: an honest failure replaces the
+               HTML document here. Round 82 made this branch answer with the
+               cached /index.html, which was the defect C-3: the browser asked
+               for a script or a stylesheet and was handed text/html, and
+               vercel.json's X-Content-Type-Options: nosniff then refuses it —
+               so the visitor got a MIME-type error in the console instead of a
+               clean failure, in the one situation (no cached copy AND no
+               network) where HTML was certain to be the wrong answer.
+
+               Response.error() tells the engine the request failed, which is
+               the truth, and lets the page's own handling take over. The
+               document keeps its own fallback further down, and a NAVIGATION
+               still resolves to the cached shell — only the asset path stops
+               borrowing it. */
+            .catch(() => Response.error())
       )
     );
     return;
