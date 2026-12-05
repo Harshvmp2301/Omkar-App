@@ -142,6 +142,17 @@ export const translations = {
       "This iPhone's iOS is too old for web notifications — iOS 16.4 or newer is needed.",
     alertsBusy: "One moment…",
     alertsStoreFail: "The browser allowed it but storing the device failed — try once more.",
+    /* Charter B (B4): three failures the panel used to be unable to name.
+       Before this, a rejected subscription left the button disabled and the
+       line reading "One moment…" forever, and a failed database removal was
+       reported as success because nothing read the result. Each of these is a
+       distinct fact with a distinct remedy, so each gets its own sentence —
+       and the two disable cases are deliberately worded apart, because "off in
+       this browser" and "off for the sender" are not the same state. */
+    alertsEnableFail: "The browser would not start notifications — try once more.",
+    alertsDisableFail: "The browser would not switch notifications off — try once more.",
+    alertsRemoveFail:
+      "Notifications are off in this browser, but the device could not be removed from the list — try once more.",
     closeNotify: "Close",
     remindDismiss: "Dismiss",
     footerLocation: "Muscat, Oman",
@@ -296,6 +307,16 @@ export const translations = {
       "ಈ ಐಫೋನ್‌ನ iOS ವೆಬ್ ಸೂಚನೆಗಳಿಗೆ ತುಂಬಾ ಹಳೆಯದು — iOS 16.4 ಅಥವಾ ಹೊಸದು ಬೇಕು.",
     alertsBusy: "ಒಂದು ಕ್ಷಣ…",
     alertsStoreFail: "ಬ್ರೌಸರ್ ಒಪ್ಪಿದೆ ಆದರೆ ಸಾಧನ ದಾಖಲಾಗಲಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    /* Charter B (B4): the Kannada halves of the three new failures. They follow
+       the vocabulary already in this block — "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ" for "try once
+       more", "ನಿಲ್ಲಿಸು" for disable, "ಸಾಧನ" for device — and keep the two
+       disable cases worded apart exactly as the English does. NOTE FOR THE
+       OWNER: these three sentences are new prose and want a native reader's
+       eye before they ship; the rest of this block is yours. */
+    alertsEnableFail: "ಬ್ರೌಸರ್ ಸೂಚನೆಗಳನ್ನು ಪ್ರಾರಂಭಿಸಲಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    alertsDisableFail: "ಬ್ರೌಸರ್ ಸೂಚನೆಗಳನ್ನು ನಿಲ್ಲಿಸಲಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    alertsRemoveFail:
+      "ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಸೂಚನೆಗಳು ನಿಂತಿವೆ, ಆದರೆ ಸಾಧನವನ್ನು ಪಟ್ಟಿಯಿಂದ ತೆಗೆಯಲಾಗಲಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     closeNotify: "ಮುಚ್ಚಿ",
     remindDismiss: "ಮುಚ್ಚಿ",
     footerLocation: "ಮಸ್ಕತ್, ಓಮನ್",

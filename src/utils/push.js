@@ -82,6 +82,19 @@ export async function getPushSubscription() {
 }
 
 /**
+ * The browser's own words for a failure, for a note a visitor reads and for
+ * whoever has to diagnose it. Deliberately small: a DOMException's `name` is
+ * the stable part ("NotAllowedError"), and `message` is the part that varies by
+ * engine, so both are kept and neither is trusted to exist.
+ */
+export function failureDetail(err) {
+  if (!err) return "";
+  const name = typeof err.name === "string" ? err.name : "";
+  const message = typeof err.message === "string" ? err.message : "";
+  return [name, message].filter(Boolean).join(": ");
+}
+
+/**
  * Subscribe this device, or return why not. Never prompts: the caller must
  * have asked for permission first (the admin panel does, explicitly).
  */
@@ -91,24 +104,60 @@ export async function subscribePush() {
   if (typeof Notification !== "undefined" && Notification.permission !== "granted") {
     return { ok: false, error: "permission-denied" };
   }
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(pushPublicKey),
-    });
+  /* Charter B (B4): everything below this line talks to the browser, and the
+     browser refuses in ways this function used to let escape as a THROWN
+     error — `navigator.serviceWorker.ready` rejects when the worker never
+     registered, `pushManager.getSubscription()` can reject, and
+     `pushManager.subscribe()` rejects when permission is revoked between the
+     check above and the call, when the push service is unreachable, or on iOS
+     when the app is not installed.
+
+     The contract written above this function has always been "subscribe this
+     device, OR RETURN WHY NOT" — a rejection was a third answer no caller was
+     written for. In NotifyPanel it left the button permanently disabled with
+     the line stuck on "One moment…", which is the silent failure round 34
+     existed to end. So every failure now comes back as a reason. A
+     NotAllowedError is reported as "permission-denied" rather than a new code,
+     because that is exactly what it is and the panel already has an accurate
+     sentence for it. */
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pushPublicKey),
+      });
+    }
+    if (!sub) return { ok: false, error: "no-subscription" };
+    return { ok: true, subscription: sub };
+  } catch (err) {
+    const detail = failureDetail(err);
+    if (/^NotAllowedError/.test(detail)) {
+      return { ok: false, error: "permission-denied", detail };
+    }
+    return { ok: false, error: "subscribe-failed", detail };
   }
-  return { ok: true, subscription: sub };
 }
 
 export async function unsubscribePush() {
   if (!pushSupported()) return { ok: false, error: "unsupported" };
-  const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription();
-  if (!sub) return { ok: true, error: null };
-  await sub.unsubscribe();
-  return { ok: true, error: null, endpoint: sub.endpoint };
+  /* Charter B (B4): same contract, same reason. This one matters more, because
+     the caller uses the result to decide what to TELL the visitor — a thrown
+     error left NotifyPanel's disable path with the button stuck and, worse,
+     no way to distinguish "off in this browser" from "off for the sender".
+     The endpoint is returned so the caller can still delete the row when the
+     local unsubscribe succeeded. */
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return { ok: true, error: null };
+    const endpoint = sub.endpoint;
+    await sub.unsubscribe();
+    return { ok: true, error: null, endpoint };
+  } catch (err) {
+    return { ok: false, error: "unsubscribe-failed", detail: failureDetail(err) };
+  }
 }
 
 /** A local toast through the service worker: proves the channel, no server. */

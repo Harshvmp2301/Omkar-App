@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { Bell, BellOff, X } from "lucide-react";
 import useFocusTrap from "../hooks/useFocusTrap.js";
 import {
+  failureDetail,
   getPushSubscription,
   isInstalled,
   isIos,
@@ -59,50 +60,133 @@ export default function NotifyPanel({ t, open, onClose }) {
 
   const on = Boolean(device && device.endpoint);
 
+  /* Charter B (B4): one place that turns a reason into the visitor's sentence,
+     so the two branches of this panel cannot drift apart about what a code
+     means. "permission-denied" keeps its own accurate line, a browser that
+     cannot do push at all keeps the line that says so, and anything else — a
+     subscription the browser refused, a worker that never became ready — gets
+     the new sentence with the browser's own words appended. */
+  const noteFor = (res) => {
+    if (res.error === "permission-denied") return t.permissionDenied;
+    if (res.error === "unsupported" || res.error === "not-configured") return t.alertsUnsupported;
+    const why = res.detail || res.error || "";
+    return `${t.alertsEnableFail}${why ? ` (${why})` : ""}`;
+  };
+
   const enable = async () => {
     setBusy("on");
     setNote("");
-    // The permission ask is a user-visible prompt, so it happens here, inside
-    // the click — subscribePush itself never prompts.
-    if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
-    const res = await subscribePush();
-    if (!res.ok) {
+    try {
+      // The permission ask is a user-visible prompt, so it happens here, inside
+      // the click — subscribePush itself never prompts.
+      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+      const res = await subscribePush();
+      if (!res.ok) {
+        setNote(noteFor(res));
+        return;
+      }
+      const json = res.subscription.toJSON();
+      const saved = await savePushSubscription({
+        endpoint: json.endpoint,
+        p256dh: json.keys ? json.keys.p256dh : "",
+        auth: json.keys ? json.keys.auth : "",
+      });
+      const snap = await readDevice().catch(() => null);
+      // Only a real snapshot replaces the state: if re-reading the device
+      // fails, keeping what was there beats blanking the panel, because
+      // `device === null` renders nothing at all and the visitor would watch
+      // the button disappear mid-recovery.
+      if (snap) setDevice(snap);
+      // Round 35: tell the header's bell to re-read its state (ringing bell).
+      window.dispatchEvent(new Event("omkar:pushchange"));
+      // Round 37: success needs no sentence — the state line flipping to
+      // "Notifications are on for this device" is the done. Failures keep the
+      // database's own words (testing phase and forever after).
+      setNote(
+        saved.ok
+          ? ""
+          : `${t.alertsStoreFail} (${saved.reason}${saved.detail ? `: ${saved.detail}` : ""})`
+      );
+    } catch (err) {
+      /* Charter B (B4): the branch that did not exist. subscribePush now
+         returns a reason instead of throwing, so what lands here is genuinely
+         unexpected — a rejected Notification.requestPermission(), a failure
+         inside readDevice, or anything a future edit adds to this body.
+
+         It exists because the alternative was measured rather than imagined:
+         the promise rejected out of an async onClick, `busy` never cleared,
+         the button stayed disabled for the rest of the session, and the only
+         thing on screen was "One moment…" — a line that says "working"
+         forever, in the one panel whose founding promise (round 34, restated
+         at the foot of this file) is that a failure must never be silent
+         again. */
+      const why = failureDetail(err);
+      setNote(`${t.alertsEnableFail}${why ? ` (${why})` : ""}`);
+    } finally {
+      /* Every path releases the button — the ones that succeeded, the ones
+         that returned early with a reason, and the ones that threw. This one
+         line is why the panel can no longer lock itself, and it is why the
+         visitor can always try again. */
       setBusy("");
-      setNote(res.error === "permission-denied" ? t.permissionDenied : t.alertsUnsupported);
-      return;
     }
-    const json = res.subscription.toJSON();
-    const saved = await savePushSubscription({
-      endpoint: json.endpoint,
-      p256dh: json.keys ? json.keys.p256dh : "",
-      auth: json.keys ? json.keys.auth : "",
-    });
-    await readDevice().then(setDevice);
-    // Round 35: tell the header's bell to re-read its state (ringing bell).
-    window.dispatchEvent(new Event("omkar:pushchange"));
-    setBusy("");
-    // Round 37: success needs no sentence — the state line flipping to
-    // "Notifications are on for this device" is the done. Failures keep
-    // the database's own words (testing phase and forever after).
-    setNote(
-      saved.ok
-        ? ""
-        : `${t.alertsStoreFail} (${saved.reason}${saved.detail ? `: ${saved.detail}` : ""})`
-    );
   };
 
   const disable = async () => {
     setBusy("off");
     setNote("");
-    const endpoint = device ? device.endpoint : "";
-    await unsubscribePush();
-    if (endpoint) await deletePushSubscription(endpoint);
-    await readDevice().then(setDevice);
-    // Round 37: the button flipping back to Enable is the whole sentence.
-    setBusy("");
-    setNote("");
+    try {
+      const endpoint = device ? device.endpoint : "";
+      const local = await unsubscribePush();
+      /* Charter B (B4): "off" is TWO facts, and they are no longer collapsed
+         into one. Unsubscribing in the browser stops THIS DEVICE receiving;
+         deleting the row stops the SENDER trying. Only the second could fail
+         invisibly, because the button flips back to Enable either way — so its
+         result is read instead of discarded, and a failure says so rather than
+         implying the database agreed.
+
+         The first is reported too, and separately: a browser that would not
+         unsubscribe is not off, whatever the row says, and reporting that as
+         success would be the same lie from the other direction.
+
+         What is deliberately NOT changed: the row is left for the sender to
+         purge when it next gets a 404/410 back from a dead endpoint. That
+         self-healing path is why a failed delete is recoverable rather than
+         permanent, and it is what makes "try once more" in the note true. */
+      const removed = endpoint
+        ? await deletePushSubscription(endpoint).catch((err) => ({
+            /* deletePushSubscription is already fully guarded and returns a
+               reason rather than throwing, so this is belt to its braces — but
+               if it ever did throw, the honest sentence is the removal one,
+               not "the browser would not switch notifications off". The
+               browser's half already succeeded by this point, and saying
+               otherwise would misreport which of the two facts failed. */
+            ok: false,
+            reason: "threw",
+            detail: failureDetail(err),
+          }))
+        : { ok: true };
+      const snap = await readDevice().catch(() => null);
+      if (snap) setDevice(snap);
+      // Round 37: the button flipping back to Enable is the whole sentence —
+      // unless something failed, in which case silence would be a lie.
+      if (!local.ok) {
+        const why = local.detail || local.error || "";
+        setNote(`${t.alertsDisableFail}${why ? ` (${why})` : ""}`);
+      } else if (!removed.ok) {
+        setNote(
+          `${t.alertsRemoveFail} (${removed.reason}${removed.detail ? `: ${removed.detail}` : ""})`
+        );
+      } else {
+        setNote("");
+      }
+    } catch (err) {
+      const why = failureDetail(err);
+      setNote(`${t.alertsDisableFail}${why ? ` (${why})` : ""}`);
+    } finally {
+      setBusy("");
+    }
   };
 
   return (

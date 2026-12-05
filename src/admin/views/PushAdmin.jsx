@@ -79,7 +79,13 @@ export default function PushAdmin({ getSupabase }) {
       if (res.error === "not-configured") {
         throw new Error("No VAPID public key yet: set VITE_PUSH_VAPID_PUBLIC_KEY in Vercel and redeploy.");
       }
-      throw new Error(`Subscribe said ${res.error}.`);
+      /* Charter B (B4) knock-on: subscribePush now returns a reason instead of
+         throwing, which is what lets the bell panel recover — but this line
+         used to inherit the browser's own exception text for free. `detail`
+         carries that text back, so an admin still sees "NotAllowedError: …"
+         rather than the vaguer code alone. No behaviour change beyond the
+         message. */
+      throw new Error(`Subscribe said ${res.error}${res.detail ? ` (${res.detail})` : ""}.`);
     }
     const json = res.subscription.toJSON();
     const saved = await savePushSubscription({
@@ -118,7 +124,10 @@ export default function PushAdmin({ getSupabase }) {
   const disable = run("disable", async () => {
     const sub = await getPushSubscription();
     const res = await unsubscribePush();
-    if (!res.ok) throw new Error(`Unsubscribe said ${res.error}.`);
+    if (!res.ok)
+      throw new Error(
+        `Unsubscribe said ${res.error}${res.detail ? ` (${res.detail})` : ""}.`
+      );
     if (sub) await deletePushSubscription(sub.endpoint);
     setSubJson("");
     setNote("This device will no longer receive push.");
