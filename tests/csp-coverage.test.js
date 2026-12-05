@@ -124,11 +124,22 @@ describe("charter A phase 2 (CSP) — connect-src permits every host the client 
     expect(supabaseHost, "no Supabase host in connect-src").toBeTruthy();
     const ref = supabaseHost.replace("https://", "").split(".")[0];
     expect(ref).toMatch(/^[a-z]{20}$/);
-    // The invariant that matters: the policy names the SAME project the owner's
-    // delivery notes name. A stale ref here fails every gallery and message
-    // read closed, and it is invisible in a build because nothing type-checks a
-    // header string.
-    expect(read("TRANSFER-NOTES.md")).toContain(ref);
+    /* The invariant that matters: the policy names the SAME project the rest of
+       the repository names. A stale ref here fails every gallery and message
+       read closed, and it is invisible in a build because nothing type-checks a
+       header string.
+
+       This used to cross-check TRANSFER-NOTES.md. That file is NOT tracked in
+       the authoritative repository, so the assertion only ever passed in the
+       sandbox that happened to contain it — a fresh checkout of the delivered
+       patch failed the test for a reason that had nothing to do with the CSP.
+       A test that depends on an untracked file is not a test of the repository.
+       These two sources are tracked, and both pin the same host independently:
+       round45 pins the connect-src prefix verbatim, migration-0004 names the
+       project it was written against. */
+    for (const source of ["tests/round45-csp-ga.test.js", "tests/migration-0004.test.js"]) {
+      expect(read(source), `${source} no longer names the project ref`).toContain(ref);
+    }
   });
 
   it("permits the notification webhook providers submitForm documents", () => {

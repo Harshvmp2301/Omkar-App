@@ -57,3 +57,20 @@ supabase/.temp/
 
 # Visible staging folder for manual file transfer (Method B)
 transfer/
+
+# Deferred defect 11, owner-authorised in Charter A Phase 2.
+# Round scratch from past work. Both were untracked AND unignored, so a single
+# `git add -A` would have committed them permanently: superseded/ alone is 41
+# superseded patches, 6.2 MB. tests/repo-hygiene.test.js pins these two rules
+# and the three exclusions below.
+superseded/
+r70work/
+
+# Deliberately NOT ignored, and the reason is not tidiness:
+#   tools/, scripts/  real utilities (push-crypto.mjs, download-gallery.mjs)
+#   diagnostics/      a working reference page
+#   patches/archive/  the nineteen delivery patches moved out of public/ in
+#                     Phase 2 — history the owner may still need
+# An ignore rule on a path the repository already tracks does not untrack it; it
+# silently hides that path's future changes from `git status`. Ignoring a real
+# utility is therefore worse than the clutter it removes, so these stay visible.

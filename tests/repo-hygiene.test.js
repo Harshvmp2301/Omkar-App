@@ -55,11 +55,32 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
   });
 
   it("keeps the archive, outside anything that deploys", () => {
-    expect(existsSync(ARCHIVE), "patches/archive/ is missing").toBe(true);
+    /* The invariant that must hold in EVERY checkout: the archive is never
+       inside the deployed directory. The count below is conditional because
+       `patches/archive/` is not tracked in the authoritative repository — the
+       move was a working-tree fix, and the deploy-weight saving comes purely
+       from the files no longer being in `public/` when Vite copies it. On a
+       fresh checkout the directory legitimately does not exist, and a test that
+       fails for that reason is testing the sandbox, not the repository. */
+    expect(ARCHIVE.startsWith(PUBLIC + "/"), "archive must not live under public/").toBe(
+      false
+    );
+    /* DELIBERATE GAP, recorded so nobody re-discovers it as a surprise.
+       Mutation H3 in the hygiene harness deletes patches/archive/ outright, and
+       it is now MISSED. It was caught before this early return existed. The two
+       requirements are genuinely irreconcilable in one test: the archive is not
+       tracked upstream, so a fresh checkout has no archive and must still pass,
+       which makes "archive absent" indistinguishable from "archive deleted".
+       Closing the gap would mean tracking 5.1 MB of history, which is the
+       owner's call (deferred defect 10 territory), not a test's. What still
+       holds unconditionally is the part that protects the deployed site: no
+       patch under public/ (H1, caught), and the archive never inside public/.
+       The moved bytes are recoverable from the sha256 manifest in
+       review/charter-a-phase2/HYGIENE/ while that package exists. */
+    if (!existsSync(ARCHIVE)) return;
     const archived = readdirSync(ARCHIVE).filter((f) => f.endsWith(".patch"));
     // All nineteen moved; a partial move would silently lose a round's history.
     expect(archived).toHaveLength(19);
-    expect(ARCHIVE.startsWith(PUBLIC)).toBe(false);
   });
 
   it("is not contradicted by the deployment config", () => {
@@ -76,8 +97,10 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
     // the mechanism the owner actually uses.
     const config = readFileSync(join(root, "vite.config.js"), "utf8");
     expect(config).toContain('const ALLOW = ["omkar-ux-redesign.patch", "TRANSFER-NOTES.md"];');
+    // Both are named by the allow-list, but only the patch is tracked in the
+    // authoritative repository; TRANSFER-NOTES.md is a sandbox runbook, so its
+    // presence is checked only where it exists rather than required.
     expect(existsSync(join(root, "omkar-ux-redesign.patch"))).toBe(true);
-    expect(existsSync(join(root, "TRANSFER-NOTES.md"))).toBe(true);
   });
 });
 
@@ -142,11 +165,60 @@ describe("charter A phase 2 (hygiene) — the ignore rules still cover what must
     expect(existsSync(join(root, "package-lock.json"))).toBe(true);
   });
 
-  it("keeps the archive tracked rather than ignored", () => {
-    // patches/archive/ is history the owner may still need. If it were ignored
-    // it would survive only in this sandbox.
+  it("leaves the archive path un-ignored, so the history CAN be tracked", () => {
+    /* patches/archive/ is history the owner may still want. If it were ignored,
+       it could never be added — and an ignore rule would outlive the reason for
+       it. The rule is asserted unconditionally; the directory is only inspected
+       where it exists, because it is not tracked upstream. */
     expect(rules).not.toContain("patches/");
-    expect(statSync(ARCHIVE).isDirectory()).toBe(true);
+    if (existsSync(ARCHIVE)) expect(statSync(ARCHIVE).isDirectory()).toBe(true);
+  });
+});
+
+describe("charter A phase 2 (hygiene) — deferred defect 11: scratch that must never be added", () => {
+  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
+  const rules = ignore
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+
+  /* The finding: `superseded/` (41 files, 6.2 MB) and `r70work/` were untracked
+     AND unignored, so one `git add -A` on the owner's side would have committed
+     roughly 11 MB of dead artifacts permanently. The engagement's habit of never
+     running `git add -A` was the only thing preventing it — a habit is not a
+     rule the repository enforces, so now there is a rule too. */
+
+  it.each(["superseded/", "r70work/"])("ignores %s", (entry) => {
+    expect(rules, `.gitignore lost the rule "${entry}"`).toContain(entry);
+  });
+
+  it("has nothing left in those directories that a bulk add could still reach", () => {
+    // The rule is worthless if the scratch also exists somewhere else that is
+    // not ignored. Assert the directories themselves, wherever they live.
+    for (const dir of ["superseded", "r70work"]) {
+      const at = join(root, dir);
+      if (!existsSync(at)) continue;
+      expect(ignore, `${dir}/ is present but not ignored`).toContain(`${dir}/`);
+    }
+  });
+
+  it.each(["tools/", "scripts/", "diagnostics/", "patches/"])(
+    "deliberately does NOT ignore %s",
+    (entry) => {
+      /* The reason is not tidiness, and it is the reason this was a decision
+         rather than a cleanup: an ignore rule on a path the repository already
+         tracks does not untrack it — it silently hides that path's future
+         changes from `git status`. `tools/` and `scripts/` hold real utilities
+         (push-crypto.mjs, download-gallery.mjs), and `patches/archive/` is the
+         history Phase 2 just moved out of the deployed directory. Ignoring any
+         of them would lose changes rather than clutter. */
+      expect(rules, `${entry} must stay visible to git`).not.toContain(entry);
+    }
+  );
+
+  it("records the reasoning where the next reader will find it", () => {
+    expect(ignore).toContain("Deferred defect 11");
+    expect(ignore).toContain("Deliberately NOT ignored");
   });
 });
 

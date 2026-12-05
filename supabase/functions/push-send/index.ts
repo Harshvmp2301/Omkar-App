@@ -152,6 +152,16 @@ async function pollFeed(kind: "blog" | "video"): Promise<number> {
   return Math.min(fresh.length, 3);
 }
 
+/** The useful part of whatever a feed poll threw, capped for the JSON reply.
+ *  A Supabase error is an object carrying `.message`; a network failure is
+ *  usually a `TypeError` whose message is the whole story. `String(e)` alone
+ *  would print `[object Object]` for the first case, which is the one an
+ *  operator actually needs to read. */
+function feedErrorMessage(e: unknown): string {
+  const message = (e as { message?: unknown })?.message;
+  return String(message || e).slice(0, 120);
+}
+
 /* Charter B (B1) / decision D-1: a notification tap never leaves the site.
 
    The destination is derived from the row's KIND and from nothing else. That
@@ -245,9 +255,34 @@ Deno.serve(async (req: Request) => {
   }
 
   let enqueued = 0;
+  /* Deferred defect 2, owner-authorised in Charter A Phase 2.
+
+     These two calls used to be awaited bare, ahead of the drain — and
+     `pollFeed` throws: on a feed that will not answer at the network level or
+     returns malformed JSON, and on any insert error that is not the dedupe
+     duplicate. So one unreachable third-party endpoint aborted the handler
+     before a single queued row was read.
+
+     That is the worst available failure order, because the poll is the only
+     part that can be skipped safely. `push_feed_state.last_id` advances only
+     after the insert loop succeeds, so a failed poll leaves the cursor where it
+     was and the next run re-reads the same items — and the partial unique index
+     on `(kind, dedupe)` absorbs any row that did get inserted before the
+     failure. The drain has no such property: skipping it strands announcements
+     an admin typed by hand and pressed Send on, silently, for as long as the
+     feed is down.
+
+     So a feed failure is now captured and reported in the reply instead of
+     propagating, and the drain always runs. */
+  const feedErrors: string[] = [];
   if (mode === "full") {
-    enqueued += await pollFeed("blog");
-    enqueued += await pollFeed("video");
+    for (const kind of ["blog", "video"] as const) {
+      try {
+        enqueued += await pollFeed(kind);
+      } catch (e) {
+        feedErrors.push(`${kind}: ${feedErrorMessage(e)}`);
+      }
+    }
   }
 
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
@@ -325,6 +360,12 @@ Deno.serve(async (req: Request) => {
   return json({
     mode,
     enqueued,
+    /* Deferred defect 2: empty in the normal case, and in `mode="send"` where
+       no feed is polled at all. When it is not empty the run still drained the
+       queue — that is the whole point of the change — but an operator reading
+       the dashboard can now see WHICH feed failed and why, instead of inferring
+       it from announcements that never arrived. */
+    feedErrors,
     queued: (pending || []).length,
     subscriptions: list.length,
     delivered,

@@ -275,7 +275,7 @@ select id, status_code, left(content, 300) as body, created
 | --- | --- |
 | `200` with `"mode":"full"` | Working. `"subscriptions":N` is how many devices it would ring. |
 | `401` with `{"error":"unauthorized"}` | The two halves disagree. Redo step 1 and step 3 with the same string. |
-| `500` | The function threw. Most likely a feed fetch failed *before* the send loop — see the caveat below. |
+| `500` | The function threw. A feed failure no longer does this (see `feedErrors`, below), so suspect delivery or the database. |
 | No new rows | The job is not active, or pg_net is not processing. Check `cron.job.active`. |
 
 `net._http_response` only retains a few hours, so check it the same day.
@@ -295,16 +295,78 @@ phone.
   token, or a valid user JWT) is the only gate. That setting lives in the
   dashboard per function; there is no `supabase/config.toml` in this repo, so it
   is not reproducible from source and must be checked by hand.
-- **Feed polling happens *before* sending, and it can abort the run.** In
-  `mode="full"` the function polls Blogger and YouTube first. Both degrade
-  gracefully on missing config (`if (!BLOG) return []`) and on HTTP errors
-  (`if (!res.ok) return []`), but a network-level failure or a malformed JSON
-  body throws — and then the send loop is never reached. Announcement delivery
-  is coupled to two third-party feeds being reachable. Unfixed; reported.
+- **Feed polling happens *before* sending, and it used to be able to abort the
+  run.** In `mode="full"` the function polls Blogger and YouTube first. Both
+  degrade gracefully on missing config (`if (!BLOG) return []`) and on HTTP
+  errors (`if (!res.ok) return []`), but a network-level failure or a malformed
+  JSON body throws. Until Charter A Phase 2 that throw propagated straight out
+  of the handler, so the send loop was never reached and announcement delivery
+  was coupled to two third-party feeds being reachable — the defect reported
+  here as "Unfixed". Each poll is now wrapped: a failure is captured and
+  returned as **`feedErrors`** in the JSON reply, and the queue is drained
+  regardless. Skipping a poll is safe because `push_feed_state.last_id` advances
+  only after the insert loop succeeds, so the next run re-reads the same items
+  and the partial unique index on `(kind, dedupe)` absorbs any row that did get
+  inserted before the failure. A non-empty `feedErrors` alongside a normal
+  `delivered` count is the shape to expect during a Blogger outage.
 - **Video announcements need both YouTube secrets.** `pollVideos()` returns
   nothing unless `YOUTUBE_API_KEY` is set *and* `YOUTUBE_CHANNEL_ID` matches
   `^UC[\w-]{10,}$` — starting `UC`, at least 12 characters. `push_feed_state`
   having a `blog` row and no `video` row means one of those is wrong.
+
+#### Reading the token back — without printing it
+
+**Deferred defect 9, owner-authorised in Charter A Phase 2.** This subsection
+did not exist, and its absence is what makes a lost token unrecoverable in
+practice.
+
+The two halves are not equally readable. The Edge Function's `CRON_TOKEN` is
+**write-only**: the Secrets tab shows the name and when it was last set, never
+the value again. So if the string is lost — a password manager entry overwritten,
+a note deleted — the only surviving copy is inside `cron.job.command`, which
+stores the whole `net.http_post(...)` call, token included, **in plaintext**.
+
+That makes `select command from cron.job;` the obvious thing to run and the
+wrong thing to run. It prints a live production secret into the SQL Editor's
+result grid, into Supabase's query history, and into whatever you screenshot or
+paste afterwards. The rule this project already follows — never select
+`cron.job.command` — exists for exactly that reason, and it is a rule about
+*printing*, not about *knowing*.
+
+So compare fingerprints instead of reading values. This returns the length of
+the stored token and the first 8 hex characters of its digest, and nothing else:
+
+```sql
+select jobid, jobname, active,
+       length(t.token)       as token_chars,
+       left(md5(t.token), 8) as token_fingerprint
+  from cron.job,
+       lateral (select (regexp_match(
+                  command, '''x-cron-token'',\s*''([^'']+)'''))[1] as token) t;
+```
+
+The regexp is written for the command shape in **Creating the job** above —
+`'x-cron-token', 'PUT_THE_TOKEN_HERE'` — so adjust it if the job was scheduled
+differently. A null `token_fingerprint` means the pattern did not match, which
+is itself useful: the job is not sending the header this function expects.
+
+Then hash the value you *think* it is, and compare the two fingerprints:
+
+```sql
+select left(md5('THE_VALUE_YOU_THINK_IT_IS'), 8) as candidate_fingerprint;
+```
+
+| Result | Meaning |
+| --- | --- |
+| Fingerprints match | Both halves agree. A 401 is coming from somewhere else — check `verify_jwt`, and that the URL's project ref is this project. |
+| They differ | Rotate: set the Edge Function secret, then `cron.unschedule(<jobid>)` and `cron.schedule(...)` with the new value, then verify with `net._http_response`. |
+| `token_chars` is 0 or null | The stored command has no token in the expected place. Recreate the job. |
+
+Two honest caveats. `md5` is not a secure hash and is not being used as one
+here — it is a comparison tool for two values you already hold, where a short
+digest is enough to say same or different. And the fingerprint cannot tell you
+what the token *is*, only whether a candidate matches, so a genuinely lost token
+with no candidate still has to be rotated rather than recovered.
 
 #### Rotating the token
 
