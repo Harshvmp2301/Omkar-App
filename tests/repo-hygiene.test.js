@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /* Charter A Phase 2 (repository hygiene) — what ships, and what must not.
 
@@ -34,7 +35,23 @@ import { join } from "node:path";
    and variable NAMES such as `process.env.CRON_SECRET` appearing in prose and
    in test assertions. Nothing was redacted because nothing needed to be. */
 
-const root = join(new URL("..", import.meta.url).pathname);
+/* WINDOWS PORTABILITY FIX. Deriving this path from the URL object's pathname
+   property yields "/C:/Users/..." on Windows, and join() then produced
+   "C:\C:\Users\...", so every read below threw ENOENT and vitest reported this
+   whole suite as ZERO tests rather than as a failure. fileURLToPath is the
+   documented conversion, and it is what this repository already used
+   (tests/round39-webpush-vector.test.js:18) before this file deviated from it.
+   tests/portability-guards.test.js now fails the build if the variant returns.
+
+   Text read here also folds CRLF to LF, because a core.autocrlf=true checkout
+   puts CRLF in every file; binary reads are deliberately left untouched. */
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+/* Read as text with CRLF folded to LF, the pattern navigation-guards.test.js
+   and round80-behaviour.test.jsx already use. A `core.autocrlf=true`
+   checkout puts CRLF in every text file, and an assertion written against
+   LF then fails - or worse, matches nothing and passes vacuously. */
+const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const PUBLIC = join(root, "public");
 const ARCHIVE = join(root, "patches", "archive");
 
@@ -86,7 +103,7 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
   it("is not contradicted by the deployment config", () => {
     // vercel.json's output directory is what gets served. If it ever pointed at
     // the repository root or at patches/, the archive would be public again.
-    const vercel = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8"));
+    const vercel = JSON.parse(readText(join(root, "vercel.json")));
     expect(vercel.outputDirectory).toBe("dist");
     expect(vercelText(vercel)).not.toContain("patches/");
   });
@@ -95,7 +112,7 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
     // vite.config.js injects a dev-only download chip, and its allow-list is
     // pinned by tests/transfer-download.test.js. Hygiene work must not disturb
     // the mechanism the owner actually uses.
-    const config = readFileSync(join(root, "vite.config.js"), "utf8");
+    const config = readText(join(root, "vite.config.js"));
     expect(config).toContain('const ALLOW = ["omkar-ux-redesign.patch", "TRANSFER-NOTES.md"];');
     // Both are named by the allow-list, but only the patch is tracked in the
     // authoritative repository; TRANSFER-NOTES.md is a sandbox runbook, so its
@@ -131,7 +148,7 @@ describe("charter A phase 2 (hygiene) — no credential can ride along in public
 });
 
 describe("charter A phase 2 (hygiene) — the ignore rules still cover what must never be tracked", () => {
-  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
+  const ignore = readText(join(root, ".gitignore"));
 
   /** Actual ignore rules: comments and blanks stripped, whitespace trimmed. */
   const rules = ignore
@@ -176,7 +193,7 @@ describe("charter A phase 2 (hygiene) — the ignore rules still cover what must
 });
 
 describe("charter A phase 2 (hygiene) — deferred defect 11: scratch that must never be added", () => {
-  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
+  const ignore = readText(join(root, ".gitignore"));
   const rules = ignore
     .split("\n")
     .map((l) => l.trim())

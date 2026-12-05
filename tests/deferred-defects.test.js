@@ -20,7 +20,13 @@ import { translations } from "../src/data/content.js";
    because "the word try appears somewhere near pollFeed" is not the invariant.
    The invariant is that the call is INSIDE the try. */
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
+   Without it a `core.autocrlf=true` checkout breaks every assertion that
+   spans a line boundary - and a fence-delimited block regex then matches
+   nothing at all, which is how one test in this phase came to fail on the
+   owner's machine and in a CRLF tree here. */
+const read = (p) =>
+  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const sender = read("supabase/functions/push-send/index.ts");
 const readme = read("config/README.md");
 

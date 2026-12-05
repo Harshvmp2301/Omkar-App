@@ -24,7 +24,13 @@ import { readFileSync } from "node:fs";
    are string-and-set assertions about a header value. Whether Vercel serves
    the header, and whether a real engine accepts it, needs a deployed request. */
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
+   Without it a `core.autocrlf=true` checkout breaks every assertion that
+   spans a line boundary - and a fence-delimited block regex then matches
+   nothing at all, which is how one test in this phase came to fail on the
+   owner's machine and in a CRLF tree here. */
+const read = (p) =>
+  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const vercelText = read("vercel.json");
 const vercel = JSON.parse(vercelText);

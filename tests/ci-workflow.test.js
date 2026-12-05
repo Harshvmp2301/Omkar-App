@@ -22,7 +22,13 @@ import yaml from "js-yaml";
    repository's branch-protection settings are all outside reach. These tests
    assert that the configuration says what it is meant to say. */
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
+   Without it a `core.autocrlf=true` checkout breaks every assertion that
+   spans a line boundary - and a fence-delimited block regex then matches
+   nothing at all, which is how one test in this phase came to fail on the
+   owner's machine and in a CRLF tree here. */
+const read = (p) =>
+  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const ciText = read(".github/workflows/ci.yml");
 const deployText = read(".github/workflows/deploy-vercel.yml");

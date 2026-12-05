@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /* Charter B (B5) — the manifest must describe the artwork it actually ships.
 
@@ -18,10 +19,21 @@ import { join } from "node:path";
    suite fails the moment artwork is replaced without the manifest following —
    in either direction. */
 
-const root = join(new URL("..", import.meta.url).pathname);
+/* WINDOWS PORTABILITY FIX. Deriving this path from the URL object's pathname
+   property yields "/C:/Users/..." on Windows, and join() then produced
+   "C:\C:\Users\...", so every read below threw ENOENT and vitest reported this
+   whole suite as ZERO tests rather than as a failure. fileURLToPath is the
+   documented conversion, and it is what this repository already used
+   (tests/round39-webpush-vector.test.js:18) before this file deviated from it.
+   tests/portability-guards.test.js now fails the build if the variant returns.
+
+   Text read here also folds CRLF to LF, because a core.autocrlf=true checkout
+   puts CRLF in every file; binary reads are deliberately left untouched. */
+const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+const root = fileURLToPath(new URL("..", import.meta.url));
 const PUBLIC = join(root, "public");
 const manifestPath = join(PUBLIC, "manifest.webmanifest");
-const manifestText = readFileSync(manifestPath, "utf8");
+const manifestText = readText(manifestPath);
 
 /** The manifest must be JSON, and must be JSON without comments or trailing
     commas: browsers parse it strictly and a stray comma silently costs the
@@ -158,7 +170,7 @@ describe("charter B (B5) — the set still covers what an installer needs", () =
 });
 
 describe("charter B (B5) — the icons index.html points at exist too", () => {
-  const html = readFileSync(join(root, "index.html"), "utf8");
+  const html = readText(join(root, "index.html"));
 
   it("resolves every local icon reference in the document head", () => {
     const refs = [...html.matchAll(/(?:href|content)="\/([^"]+\.(?:png|ico|jpg|webp))"/g)].map(
