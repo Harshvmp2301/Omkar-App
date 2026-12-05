@@ -206,20 +206,144 @@ self.addEventListener("push", (event) => {
   );
 });
 
+/* ---- Charter B (B1): where a tapped notification is allowed to go --------
+   Decision D-1 is internal navigation only, and the reason is that a
+   notification is a high-trust tap target: it carries the Samithi's name and
+   its icon, so wherever it goes, the visitor has every reason to follow.
+
+   It used to go wherever a third-party feed said. The sender put the blog
+   feed's own <link rel="alternate"> href (pollBlog) and a YouTube watch URL
+   (pollVideos) straight into the payload, and this handler handed that string
+   to client.navigate() and clients.openWindow() with no check at all — no
+   scheme check, no origin check. A compromised blog, or simply a post linking
+   somewhere unexpected, became a tap that looked like it came from here.
+
+   The sender now derives the destination from the row's KIND, so no
+   feed-sourced value is ever put in a payload. This is the SECOND of those
+   two layers and the one that actually holds: it sits at the boundary where
+   the navigation happens, so it answers for whatever arrives — an outbox row
+   written before the change, a payload built by hand, or a future sender that
+   forgets. Validating only in the sender would make the worker trust data it
+   cannot see the provenance of.
+
+   What actually makes this safe is the LAST step, not the list: the value
+   returned is rebuilt from an allowlisted route and this worker's own origin,
+   so nothing the input contained is ever forwarded. `parsed.href` is never
+   returned. The checks below are early rejections — required by the decision
+   that a notification names an internal view or nothing, and worth keeping
+   because they state the intent and would become load-bearing the moment
+   anyone returned the parsed URL instead of a rebuilt one. Which of them are
+   redundant today was measured, not assumed, and is recorded here so nobody
+   has to re-derive it:
+
+     - not a string, or empty once trimmed. Load-bearing.
+     - any character outside printable ASCII. REDUNDANT for safety, and not for
+       the reason it looks like: the WHATWG parser removes every ASCII tab and
+       newline from a URL before parsing it, so "java\tscript:alert(1)" arrives
+       at `new URL` already reassembled as "javascript:alert(1)" and is caught
+       by the scheme check below. Other control characters survive parsing but
+       are percent-encoded into the fragment, where the route allowlist refuses
+       them. Kept because refusing the whole class early is cheaper to reason
+       about than any of that, and because a URL carrying a control character
+       is never one this site produced.
+     - a leading "//" or "\\" (and the mixed forms). REDUNDANT for safety:
+       `new URL("//evil.example/x", origin)` yields origin
+       "https://evil.example", which the origin check refuses, and a browser
+       normalises "\" to "/" in a special-scheme URL so the backslash forms
+       land in the same place. Kept because decision D-1 names
+       protocol-relative URLs explicitly, and because relying on the origin
+       check to catch them is relying on a normalisation step nobody can see.
+     - a scheme that is not http or https. NOT redundant: "blob:" inherits the
+       origin of the URL inside it, so `blob:https://omkarsamithi.com/1234`
+       passes the origin check and is only stopped by the pathname check after
+       it — one layer thinner than it looks. "javascript:", "data:" and
+       "file:" all report origin "null" and would be caught twice over.
+     - a URL that does not parse. Load-bearing ("http://" throws).
+     - a different origin. Load-bearing, and the widest of the checks.
+     - a path that is not the app shell. REDUNDANT today, because the pathname
+       is discarded when the answer is rebuilt — "/gallery/a.webp" produces
+       exactly the same string as the fallback. Kept as the layer that stops
+       "blob:" above, and as the one that matters if the rebuild ever changes.
+     - a query string, because nothing in the app reads one on a route a
+       notification can name (route.js reads location.hash and, separately,
+       ?admin=1 for the sign-in callback — neither is a notification target).
+       REDUNDANT today for the same reason: search is discarded by the rebuild.
+     - a fragment that is not one of the four public tabs. Load-bearing.
+
+   "#/admin" is a real same-origin route and is deliberately NOT accepted: a
+   notification should not deep-link a visitor into the dashboard. Everything
+   rejected falls back to the front page, which is always safe to open, so a
+   malformed payload costs the visitor the deep link and nothing else.
+
+   Every return value is absolute, the fallback included: navigate() resolves
+   a relative string against the client's document and openWindow() against
+   this script, so the same "/" could be read two ways. One origin, one
+   answer, whichever path refused it. */
+const HOME_DESTINATION = `${self.location.origin}/`;
+/* Mirrors TABS in src/utils/route.js. A guard test reads both files and fails
+   if the two lists drift, because a route this worker accepts but the app does
+   not implement would land the visitor on the hub while claiming otherwise. */
+const PUBLIC_ROUTES = ["hub", "events", "gallery", "about"];
+
+function safeDestination(raw) {
+  if (typeof raw !== "string") return HOME_DESTINATION;
+  const value = raw.trim();
+  if (!value) return HOME_DESTINATION;
+  if (/[^\x20-\x7e]/.test(value)) return HOME_DESTINATION;
+  if (/^[\\/][\\/]/.test(value)) return HOME_DESTINATION;
+
+  let parsed;
+  try {
+    parsed = new URL(value, self.location.origin);
+  } catch {
+    return HOME_DESTINATION;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return HOME_DESTINATION;
+  if (parsed.origin !== self.location.origin) return HOME_DESTINATION;
+  if (parsed.pathname !== "/" && parsed.pathname !== "/index.html") return HOME_DESTINATION;
+  if (parsed.search) return HOME_DESTINATION;
+
+  // "" is the front page; "#/<tab>" is a view. route.js strips an optional
+  // slash after the "#" the same way, so "#/hub" and "#hub" mean one thing.
+  const route = parsed.hash.replace(/^#\/?/, "");
+  if (route && !PUBLIC_ROUTES.includes(route)) return HOME_DESTINATION;
+
+  // Rebuilt from the parts that were just checked, rather than returned as
+  // `parsed.href`: a value reassembled from an allowlisted route cannot carry
+  // anything the checks above did not inspect, however the input was spelled.
+  return `${self.location.origin}/${route ? `#/${route}` : ""}`;
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/";
+  const url = safeDestination(event.notification.data && event.notification.data.url);
+
+  /* Both halves now run inside the ONE promise handed to waitUntil. The
+     previous version returned client.focus() alone, which left navigate()'s
+     promise orphaned in two ways that both mattered: the worker could be
+     terminated before the navigation started, so a tap focused the tab and
+     went nowhere; and a navigation the engine refused became an unhandled
+     rejection in the worker — a console error the visitor never caused.
+
+     Every rejection here is caught on purpose. Losing a navigation must still
+     leave the visitor with a focused window, which is the useful half of the
+     click, and losing the focus must still not escape as an unhandled
+     rejection. matchAll is guarded too: if it throws there is no window list
+     to walk, and opening one is still the right answer. */
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((list) => {
-        for (const client of list) {
-          if ("focus" in client) {
-            if ("navigate" in client) client.navigate(url);
-            return client.focus();
-          }
-        }
-        return self.clients.openWindow(url);
-      })
+    (async () => {
+      let list = [];
+      try {
+        list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      } catch {
+        list = [];
+      }
+      for (const client of list) {
+        if (!("focus" in client)) continue;
+        if ("navigate" in client) await client.navigate(url).catch(() => null);
+        return client.focus().catch(() => null);
+      }
+      return self.clients.openWindow(url).catch(() => null);
+    })()
   );
 });

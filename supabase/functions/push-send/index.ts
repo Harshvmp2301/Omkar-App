@@ -152,6 +152,46 @@ async function pollFeed(kind: "blog" | "video"): Promise<number> {
   return Math.min(fresh.length, 3);
 }
 
+/* Charter B (B1) / decision D-1: a notification tap never leaves the site.
+
+   The destination is derived from the row's KIND and from nothing else. That
+   is the point: `pollBlog` captures the feed's own <link rel="alternate">
+   href and `pollVideos` builds a YouTube watch URL, both absolute and both
+   external, and this line used to forward whichever was in `data.url` straight
+   into the encrypted payload — where public/sw.js handed it to
+   client.navigate() and clients.openWindow() unchecked. A value that entered
+   the database from a third party became a navigation target bearing the
+   Samithi's name and icon.
+
+   The routes below are the app's own: TABS in src/utils/route.js is
+   ["hub", "events", "gallery", "about"], the site routes on the fragment, and
+   an unknown fragment already falls through to the hub there. Nothing is
+   invented — there is no route that names one video or one photograph, so a
+   notification lands on the view that holds that kind of content:
+
+     program → the events tab, where the programme's own date is listed
+     blog    → the gallery, which is fed from the blog's photographs
+               (GalleryView loads gallery_blog_images and still links each
+               blog-fed photograph back to its post)
+     video   → the content hub, where the recordings shelves render
+               (ContentHub → WatchStacks)
+     custom  → the front page, unchanged from what push_custom has always
+               written into data.url
+
+   The identifier is not lost by dropping the external URL: pollFeed stores it
+   permanently as the row's `dedupe` (the Blogger post id, the videoId), and
+   `data.url` keeps recording the source link in the outbox row for whoever
+   reads it. What changed is that neither is a navigation target any more.
+
+   public/sw.js validates again at its own boundary and is the layer that
+   actually holds. This table is defence in depth, not the whole defence. */
+const INTERNAL_DESTINATION: Record<string, string> = {
+  program: "/#/events",
+  blog: "/#/gallery",
+  video: "/#/hub",
+  custom: "/",
+};
+
 async function deliver(
   sub: { endpoint: string; p256dh: string; auth: string },
   title: string,
@@ -236,7 +276,11 @@ Deno.serve(async (req: Request) => {
     const bodies = row.body_en
       ? { title_en: row.title_en, title_kn: row.title_kn, body_en: row.body_en, body_kn: row.body_kn }
       : programPush(row.data || {});
-    const url = row.kind === "program" ? "/#/events" : String(row.data?.url || "/");
+    /* `row.kind` comes out of the database, so it is treated as untrusted
+       here: an unknown or missing kind falls back to the front page rather
+       than forwarding `data.url`, which for a blog or video row is a link
+       that entered the database from a third-party feed. */
+    const url = INTERNAL_DESTINATION[String(row.kind)] || "/";
 
     if (list.length === 0) {
       await db
