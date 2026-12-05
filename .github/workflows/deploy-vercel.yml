@@ -80,6 +80,9 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    # Charter A Phase 2 (CI/CD), additive. This job only echoes, so the ceiling
+    # is short; its purpose is that no job anywhere waits the six-hour default.
+    timeout-minutes: 5
     steps:
       - name: Record the verified commit
         run: |
@@ -97,6 +100,10 @@ jobs:
     name: Dispatch verification (lint + tests + build)
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Charter A Phase 2 (CI/CD), additive. Same work as ci.yml's verify job, so
+    # the same ceiling. Timing out reports 'failure', which the deploy gate
+    # below already refuses — a hung verify can never become a deploy.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
 
@@ -116,6 +123,20 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      # Charter A Phase 2 (CI/CD), additive: the push-to-main path is gated on
+      # ci.yml, which now validates the service worker's syntax. This job is the
+      # ONLY gate on the manual-dispatch path — the documented escape hatch for
+      # re-deploying main — so without the same step that path could ship a
+      # public/sw.js that Vite copied verbatim and never parsed. A worker with a
+      # syntax error does not fail a build; it fails to register, quietly, and
+      # the site stops being installable-offline.
+      #
+      # The job's `name:` above is deliberately NOT updated to mention this,
+      # even though it now reads incompletely: that string is the check name,
+      # and round 78's contract is that check names do not move.
+      - name: Service worker syntax
+        run: node --check public/sw.js
 
   # ── Deploy ────────────────────────────────────────────────────────────
   # `always()` defeats the implicit success() that would skip this job when

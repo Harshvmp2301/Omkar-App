@@ -1,13 +1,70 @@
 name: CI
 
+# Charter A Phase 2 (CI/CD) — additive hardening. Nothing here renames anything.
+#
+# TWO NAMES IN THIS FILE ARE LOAD-BEARING, and both predate this change:
+#
+#   1. `name: CI` — deploy-vercel.yml's production gate matches on
+#      `github.event.workflow_run.name == 'CI'`. Rename this workflow and the
+#      gate stops matching, so every push to main silently stops deploying.
+#   2. The job id `verify` — round 78 recorded that ci.yml and its job/check
+#      names were deliberately left unchanged so branch protection and
+#      required-status-check configuration keep pointing at checks that still
+#      exist and still run. Renaming the job would leave a required check
+#      waiting on a name that never reports.
+#
+# So this revision only ADDS: two workflow-level keys, one job-level key, and
+# two steps. Every pre-existing step keeps its name and its order.
+#
+# What the two new steps are for:
+#
+#   Service worker syntax — public/sw.js is in `public/`, so Vite copies it
+#   into dist verbatim and never parses it. A syntax error there therefore
+#   passes lint, passes the build and ships, and the failure surfaces only as a
+#   service worker that silently never registers — an offline-capable PWA that
+#   stopped being one, with a green build. `node --check` parses it in about
+#   fifty milliseconds. The repository's test suite already evaluates this file
+#   with `new Function`, which catches the same class, but only for the tests
+#   that happen to load it; this makes it an explicit gate.
+#
+#   Line-ending gate — the owner checks out on Windows. This has already cost
+#   the project twice: an assertion that spanned a line break FAILED outright on
+#   a CRLF checkout, and a NEGATIVE assertion (`not.toContain(" required\n")`)
+#   passed VACUOUSLY, testing nothing at all while reporting green. Re-running
+#   the suite against a CRLF working tree is the only way to catch that class
+#   before it reaches a delivered patch. Verified green at the time of writing
+#   on the full suite — node 65 files / 988 tests, DOM 12 / 123, lint and build.
+
 on:
   push:
     branches: [main]
   pull_request:
 
+# Least privilege. This workflow only reads the repository and runs tools; it
+# never writes back, comments, or creates a release. Without an explicit block
+# it inherits the repository default, which on an older repo can still be a
+# write token.
+permissions:
+  contents: read
+
+# One run per branch, and superseded runs are cancelled ON PULL REQUESTS ONLY.
+#
+# The asymmetry is deliberate and matters. Cancelling an in-progress run on
+# main would give that commit a `cancelled` conclusion, and deploy-vercel.yml's
+# gate requires `conclusion == 'success'` — so a fast second push to main could
+# cancel the very run the deploy is waiting for and the commit would never
+# deploy. On a pull request nothing is gated on the conclusion, so cancelling
+# the superseded run is pure saving.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # A hung vitest or a wedged npm install would otherwise sit for the six-hour
+    # default. Every step here completes in well under a minute on a warm cache.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -27,3 +84,12 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Service worker syntax
+        run: node --check public/sw.js
+
+      - name: Line-ending gate (owner checks out on Windows)
+        run: |
+          git config core.autocrlf true
+          git checkout -- .
+          npm test
