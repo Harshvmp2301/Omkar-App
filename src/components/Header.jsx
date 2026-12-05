@@ -90,6 +90,53 @@ const Header = forwardRef(function Header(
     return () => document.removeEventListener("pointerdown", onDown);
   }, [menuOpen]);
 
+  /* Charter B (B7): hold the page still behind the open drawer WITHOUT taking
+     pinch-zoom away — which is exactly what the stylesheet's old
+     `html.drawer-open { touch-action: none }` did. That rule removed every
+     touch gesture on the document, zoom included, for as long as the menu was
+     open. The CSS half of this change is in styles.css, where the two
+     alternatives that were considered and rejected are written down.
+
+     Three rules, each with a reason that is easy to lose:
+
+     1. Two or more fingers down is a pinch, so it is let through untouched.
+        That is the whole point of the batch.
+     2. A touch that BEGAN inside the drawer is the drawer's own scroll, and the
+        drawer must stay scrollable on a viewport too short for five rows.
+        `event.target` is the element the touch started on, which keeps this
+        check stable for the whole gesture instead of flickering per frame as
+        the finger crosses child elements.
+     3. The bell panel stands the lock down. It is a second modal with its own
+        scrim and focus trap; the bell that opens it lives in this header and
+        stays visible above the drawer, so both can be open at once — and a lock
+        scoped to the drawer would make that panel unscrollable. Standing down
+        restores exactly the behaviour the bell panel has always had on its own,
+        so it is not a new hole.
+
+     `passive: false` is not a detail. Browsers install document-level touch
+     listeners as passive by default, and a passive listener's preventDefault is
+     ignored with a console warning — so omitting it would leave a lock that
+     looks implemented, passes every test that reads this file, and does nothing
+     at all on a phone.
+
+     WHAT CANNOT BE VERIFIED HERE: happy-dom dispatches events but has no
+     gesture pipeline, no viewport panning and no pinch. The tests prove this
+     listener is registered non-passively, that it prevents a single-finger move
+     outside the drawer, that it does not prevent a two-finger move or one that
+     began inside the drawer, and that it is removed on close. Whether iOS
+     Safari consequently holds the page still WHILE STILL ALLOWING ZOOM is a
+     physical-device question and is reported as outstanding, not claimed. */
+  useEffect(() => {
+    if (!menuOpen || bellOpen) return undefined;
+    const onTouchMove = (event) => {
+      if (event.touches && event.touches.length > 1) return;
+      if (drawerRef.current?.contains(event.target)) return;
+      event.preventDefault();
+    };
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => document.removeEventListener("touchmove", onTouchMove);
+  }, [menuOpen, bellOpen]);
+
   // Theme: OS preference decides the first visit (index.html sets
   // data-theme pre-paint); the toggle pins a choice in localStorage and
   // otherwise the app follows live system changes — no excuses mode.

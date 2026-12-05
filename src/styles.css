@@ -1948,34 +1948,58 @@ html.drawer-open .app-logo { opacity: 0; }
    (very obvious on iOS, where the body rubber-bands behind a fixed panel), and
    the menu itself scrolls if the viewport is too short for five rows. */
 html.drawer-open body { overflow: hidden; }
-/* Round 82 (S6): the rule above is not enough on iOS Safari. Touch scrolling
-   there is driven by the viewport, and a document made unscrollable by
-   `overflow` still pans under a finger — the page sliding around behind the
-   open menu. `touch-action` removes the GESTURE rather than the scrollbar, and
-   it goes on the root element because the root is the element that scrolls.
-   The declaration `button, a, ... { touch-action: manipulation }` further up
-   does not defeat it: the used value is the INTERSECTION of every touch-action
-   from the touched element up to the scrolling one, and `none` intersected with
-   anything is `none`.
+/* Round 82 (S6) found, correctly, that the rule above is not enough on iOS
+   Safari: touch scrolling there is driven by the viewport, so a document made
+   unscrollable by `overflow` still pans under a finger — the page sliding
+   around behind the open menu. Its remedy was `html.drawer-open { touch-action:
+   none }` on the root, and that remedy did work.
 
-   The drawer keeps its own vertical pan below, so a viewport too short for five
-   rows still scrolls the menu: the walk from inside the drawer stops at the
-   drawer's own scroll container and never reaches this rule.
+   Charter B (B7) takes it back out, because of what it cost. `touch-action:
+   none` removes EVERY touch gesture on the document — pinch-zoom included — so
+   for as long as the menu was open the visitor could not zoom the page at all.
+   That is an accessibility regression on a low-vision visitor's path, paid for
+   a cosmetic gain, and the menu is the element covering the screen anyway.
 
-   The cost, stated plainly: while the menu is open the page cannot be
-   pinch-zoomed either. `touch-action: pinch-zoom` would allow it, but Safari's
-   support for that value is unreliable, and a value an engine does not
-   understand is dropped whole — which would silently remove the lock in the one
-   browser this exists for. The menu is a transient modal that closes on Escape,
-   on a tap outside and on choosing a tab, and zoom returns the instant it does. */
-html.drawer-open { touch-action: none; }
+   The two obvious CSS replacements were both examined and rejected here, so the
+   next reader does not have to redo it:
+
+   `touch-action: pinch-zoom` would allow the zoom and refuse the pan, but
+   Safari's support for that value is unreliable and an engine drops a value it
+   does not understand WHOLE — which would silently remove the lock in the one
+   browser round 82 was written for.
+
+   `body { position: fixed; top: -<offset> }`, the standard iOS body lock, is
+   worse in THIS app specifically. `.header` is `position: sticky`, so fixing
+   the body slides the header out of the viewport along with the page it is
+   offset against. And it forces `window.scrollY` to 0, which resets App.jsx's
+   rAF scroll loop — the logo flight and the scroll-progress bar — on open and
+   again on close. Both are visible defects traded for the one being fixed.
+
+   So the lock moved into Header.jsx: a non-passive `touchmove` listener that
+   prevents the default single-finger pan while the drawer is open and does
+   nothing at all when two fingers are down, because two fingers is a pinch.
+   `overflow: hidden` above stays, and still covers the scrollbar, the wheel and
+   keyboard scrolling it has always covered.
+
+   STATED IN THE FILE THAT SHIPS, because it is easy to lose: no automated test
+   can observe an iOS gesture. That the listener is registered non-passively,
+   that it exempts multi-touch, that it stands down for the bell panel and that
+   it is removed on close are all tested. Whether iOS Safari then holds the page
+   still AND still zooms is a physical-device question, and it is recorded as
+   outstanding verification rather than claimed here. */
 .nav-drawer {
   max-height: calc(100dvh - var(--header-h, 80px) - 8px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* Round 82 (S6): the drawer's own gesture, declared so the root lock above
-     cannot be read as covering it. */
-  touch-action: pan-y;
+  /* Round 82 (S6) declared the drawer's own gesture so the root `none` could
+     not be read as covering it. Charter B (B7) keeps the declaration and adds
+     `pinch-zoom`: the drawer still pans vertically and never horizontally, and
+     a pinch inside it is now allowed rather than swallowed. An engine that does
+     not understand `pinch-zoom` drops the whole declaration and the drawer
+     falls back to `auto`, which permits both — so the failure mode here is
+     permissive. It can degrade to slightly looser panning; it cannot degrade to
+     a lock. */
+  touch-action: pan-y pinch-zoom;
 }
 .nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
 .nav-drawer .tab-btn {

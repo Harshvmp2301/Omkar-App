@@ -273,20 +273,82 @@ describe("round 82 (S6) — the open drawer holds the page still on iOS, and giv
      unscrollable is exactly the change that makes an engine clamp an offset it
      can no longer represent, so the page behind the menu could come back at the
      top. It is restored in the SAME effect that owns the class, so there is
-     still one mechanism, and only when it was actually lost. */
+     still one mechanism, and only when it was actually lost.
+
+     CHARTER B (B7) CHANGED THE MECHANISM, NOT THE FINDING. The finding above
+     stands: `overflow: hidden` alone does not hold an iOS page still. What
+     round 82 did about it — `html.drawer-open { touch-action: none }` — is
+     reversed below, because it removed every touch gesture on the document and
+     took pinch-zoom with it. The lock now lives in Header.jsx as a non-passive
+     touchmove listener that exempts multi-touch, and the tests that follow
+     assert both halves: the root lock is gone, and something real replaced it.
+     The scroll-offset behaviour was left exactly alone. */
   it("leaves the pinned body rule exactly as round 51 wrote it", () => {
     expect(css).toContain("html.drawer-open body { overflow: hidden; }");
     expect(css).toContain("html.drawer-open .app-logo { opacity: 0; }");
     expect(rules).not.toContain(":has(");
   });
 
-  it("locks the GESTURE on the root element, which is the element that scrolls", () => {
-    expect(rules).toContain("html.drawer-open { touch-action: none; }");
+  /* REVERSED BY CHARTER B (B7), and the reversal is the point of the batch.
+     This assertion pinned the defect: it required a rule that removes EVERY
+     touch gesture on the document, pinch-zoom included, for as long as the menu
+     is open. Round 82 wrote it knowingly and recorded the cost in the
+     stylesheet; B7 is the batch that pays the cost back. */
+  it("no longer locks the root gesture, so pinch-zoom survives the open menu", () => {
+    expect(rules).not.toContain("html.drawer-open { touch-action: none; }");
+    // And nothing else on the root may disable zooming by another name: a
+    // pan-only value forbids pinch just as `none` does.
+    const rootRules = rules
+      .split("}")
+      .filter((rule) => /(^|[\s,])html\.drawer-open(\s|$|,)/.test(rule));
+    expect(rootRules.length).toBeGreaterThan(0);
+    for (const rule of rootRules) {
+      expect(rule.trim(), rule.trim()).not.toMatch(/touch-action\s*:/);
+    }
+  });
+
+  it("keeps the viewport permissive, with no zoom restriction anywhere", () => {
+    // The brief for this batch forbids fixing a gesture problem with a viewport
+    // one. Both of these are how sites disable pinch-zoom in practice.
+    expect(html).toContain('name="viewport"');
+    expect(html).not.toMatch(/user-scalable\s*=\s*no/);
+    expect(html).not.toMatch(/maximum-scale\s*=/);
+  });
+
+  it("locks the background in JavaScript instead, and non-passively", () => {
+    // `passive: false` is the load-bearing part: browsers install
+    // document-level touch listeners as passive by default, and a passive
+    // listener's preventDefault is ignored, so without it the lock would read
+    // as implemented and do nothing on a phone.
+    expect(headerCode).toContain(
+      'document.addEventListener("touchmove", onTouchMove, { passive: false });'
+    );
+    expect(headerCode).toContain(
+      'return () => document.removeEventListener("touchmove", onTouchMove);'
+    );
+  });
+
+  it("lets a pinch through, and keeps the drawer's own scroll", () => {
+    // Two fingers down is a pinch, never a pan: this is the exemption the whole
+    // batch exists for.
+    expect(headerCode).toContain("if (event.touches && event.touches.length > 1) return;");
+    // A touch that began inside the drawer is the drawer scrolling itself.
+    expect(headerCode).toContain("if (drawerRef.current?.contains(event.target)) return;");
+    // The bell panel is a second modal that can be open at the same time; the
+    // lock stands down for it rather than making it unscrollable.
+    expect(headerCode).toContain("if (!menuOpen || bellOpen) return undefined;");
   });
 
   it("keeps the drawer itself scrollable on a short viewport", () => {
     const drawer = rules.slice(rules.indexOf(".nav-drawer {"), rules.indexOf(".nav-drawer-tabs {"));
-    expect(drawer).toContain("touch-action: pan-y;");
+    /* Charter B (B7): `pan-y` alone forbids a pinch inside the drawer, and once
+       the root lock is gone this is the only touch-action left that could. The
+       added `pinch-zoom` keeps the vertical-only pan and allows the zoom; an
+       engine that does not understand the value drops the whole declaration and
+       falls back to `auto`, which allows both — so it can degrade to looser
+       panning but never to a lock. */
+    expect(drawer).toContain("touch-action: pan-y pinch-zoom;");
+    expect(drawer).not.toContain("touch-action: pan-y;");
     expect(drawer).toContain("max-height: calc(100dvh");
     expect(drawer).toContain("overflow-y: auto;");
     expect(drawer).toContain("overscroll-behavior: contain;");
