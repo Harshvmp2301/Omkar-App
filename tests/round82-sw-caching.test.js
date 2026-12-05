@@ -31,8 +31,12 @@ function res(label, ok = true) {
   return { label, ok, clone() { return res(`${label}:copy`, ok); } };
 }
 
-/** A Cache Storage that records every put, keyed by URL. */
-function makeCaches(seed = {}) {
+/** A Cache Storage that records every put, keyed by URL.
+ *  Charter B (B2): `putRejects` makes the write itself fail, which is the only
+ *  way to test that a cache failure cannot break the response the visitor is
+ *  already reading — a quota refusal, an opaque response, a private-mode
+ *  engine. Until B2 there was no way to express that case at all. */
+function makeCaches(seed = {}, { putRejects = false, putDelay = false } = {}) {
   // Real Cache Storage keys entries by absolute URL, and the worker looks them
   // up two ways: by `request.url` (absolute) and by the literal "/index.html"
   // in its fallback. Normalising on both read and write is what makes those the
@@ -44,8 +48,21 @@ function makeCaches(seed = {}) {
     match: (r) => Promise.resolve(map.get(norm(typeof r === "string" ? r : r.url))),
     put: (r, v) => {
       const key = norm(typeof r === "string" ? r : r.url);
-      puts.push(key);
-      map.set(key, v);
+      if (putRejects) return Promise.reject(new Error("quota exceeded"));
+      const commit = () => {
+        puts.push(key);
+        map.set(key, v);
+      };
+      /* putDelay commits on a LATER macrotask, and this is what makes the B2
+         stale-while-revalidate test able to fail. An instantly-resolving fake
+         cannot distinguish "awaited the write" from "started the write and
+         moved on", because Promise.all(waitUntil) lands after the put either
+         way — which is exactly how that gap survived round 82 with its test
+         passing. A real Cache Storage write is never instantaneous. */
+      if (putDelay) {
+        return new Promise((resolve) => setTimeout(() => { commit(); resolve(); }, 0));
+      }
+      commit();
       return Promise.resolve();
     },
     addAll: vi.fn(() => Promise.resolve()),
@@ -63,9 +80,9 @@ function makeCaches(seed = {}) {
  * Load the worker with fakes and return the listeners it registered, plus a
  * `fire()` that dispatches a fetch event and collects what the worker did.
  */
-function loadWorker({ cached = {}, fetchImpl } = {}) {
+function loadWorker({ cached = {}, fetchImpl, putRejects = false, putDelay = false } = {}) {
   const listeners = new Map();
-  const { caches, cache, puts, map } = makeCaches(cached);
+  const { caches, cache, puts, map } = makeCaches(cached, { putRejects, putDelay });
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type, fn) => listeners.set(type, fn),
@@ -119,8 +136,15 @@ describe("round 82 (S3) — a hashed build asset is answered from the cache", ()
     const event = w.fire(req(ASSET));
     expect(await event.response).toBe(fresh);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    // cache.put runs on its own promise chain, off the response path
-    await new Promise((r) => setTimeout(r, 0));
+    /* Charter B (B2) CHANGED THIS, and the old comment here recorded the
+       defect: it said "cache.put runs on its own promise chain, off the
+       response path" and then waited a macrotask for it to land. That wait was
+       only ever a hope — nothing held the worker open, so in a real browser
+       the write could be dropped. It is now the promise handed to waitUntil,
+       which is a stronger thing to assert: awaiting THAT is what proves the
+       write is covered, and no arbitrary tick is involved. */
+    expect(event.waited).toHaveLength(1);
+    await Promise.all(event.waited);
     expect(w.puts).toContain(`${ORIGIN}${ASSET}`);
   });
 
@@ -299,5 +323,162 @@ describe("round 82 (S3) — what the change deliberately left alone", () => {
     // must not smuggle it back in under a new name.
     expect(src).not.toContain('"/omkar-logo.png"');
     expect(src).not.toContain('"/icon-512.png"');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Charter B (B2) — every cache write is kept alive, and none can hurt        */
+/* -------------------------------------------------------------------------- */
+
+describe("charter B (B2) — each fetch path hands its write to waitUntil", () => {
+  const ASSET = "/assets/index-BjE2Pn3J.js";
+  const LOGO = "/omkar-logo-512.webp";
+
+  /* The defect was not "there is no waitUntil" — the stale-while-revalidate
+     path had one, which is why it looked handled. It was that a promise merely
+     CONTAINING an unawaited put does not cover the put, and that two of the
+     three paths had no waitUntil at all. So each path is asserted the same
+     way: awaiting the promise the worker was kept alive for must be SUFFICIENT
+     to guarantee the entry landed, with no macrotask tick to paper over a gap. */
+
+  it("a hashed bundle fetched on a miss", async () => {
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("bundle"))) });
+    const event = w.fire(req(ASSET));
+    expect(await event.response).toBeDefined();
+    expect(event.waited).toHaveLength(1);
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}${ASSET}`]);
+  });
+
+  it("the document, on the network-first path", async () => {
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("shell"))) });
+    const event = w.fire(req("/index.html"));
+    expect(await event.response).toBeDefined();
+    expect(event.waited).toHaveLength(1);
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}/index.html`]);
+  });
+
+  it("a gallery photograph, on the same network-first path", async () => {
+    const photo = "/gallery/OJ2026_DSC06494.webp";
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("photo"))) });
+    const event = w.fire(req(photo));
+    await event.response;
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}${photo}`]);
+  });
+
+  it("a precached mark on a HIT — the case that already had a waitUntil", async () => {
+    const stale = res("cached-mark");
+    const w = loadWorker({
+      cached: { [LOGO]: stale },
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-mark"))),
+    });
+    const event = w.fire(req(LOGO));
+    expect(await event.response).toBe(stale); // served from cache, unchanged
+    expect(event.waited).toHaveLength(1);
+    await Promise.all(event.waited);
+    // Sufficient on its own: the refresh promise now awaits its own write, so
+    // there is no gap between "waitUntil resolved" and "the entry landed".
+    expect(w.puts).toEqual([`${ORIGIN}${LOGO}`]);
+    expect(w.map.get(`${ORIGIN}${LOGO}`).label).toBe("fresh-mark:copy");
+  });
+
+  it("a precached mark on a HIT whose write is SLOW to commit", async () => {
+    /* The test above passes even if `refresh` does not await its own put,
+       because an instantly-resolving fake commits before Promise.all over
+       waitUntil can settle. This one delays the commit by a macrotask, which
+       makes "the worker was kept alive for the write" and "the write merely
+       happened to finish in time" different outcomes — and only the first
+       passes. Without it, deleting `await write` from sw.js is invisible. That
+       is not a hypothetical: it is how this gap survived round 82 with a green
+       suite, and a mutation run is what exposed it. */
+    const stale = res("cached-mark");
+    const w = loadWorker({
+      cached: { [LOGO]: stale },
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-mark"))),
+      putDelay: true,
+    });
+    const event = w.fire(req(LOGO));
+    expect(await event.response).toBe(stale); // still served from cache at once
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}${LOGO}`]);
+    expect(w.map.get(`${ORIGIN}${LOGO}`).label).toBe("fresh-mark:copy");
+  });
+
+  it("a slow write on the network-first path is covered the same way", async () => {
+    const w = loadWorker({
+      fetchImpl: vi.fn(() => Promise.resolve(res("shell"))),
+      putDelay: true,
+    });
+    const event = w.fire(req("/index.html"));
+    await event.response;
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}/index.html`]);
+  });
+
+  it("a precached mark on a MISS — now covered too", async () => {
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("fresh-mark"))) });
+    const event = w.fire(req(LOGO));
+    expect(await event.response).toBeDefined();
+    expect(event.waited).toHaveLength(1);
+    await Promise.all(event.waited);
+    expect(w.puts).toEqual([`${ORIGIN}${LOGO}`]);
+  });
+
+  it("writes exactly once per request — the helper did not duplicate anything", async () => {
+    for (const path of [ASSET, LOGO, "/index.html"]) {
+      const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("r"))) });
+      const event = w.fire(req(path));
+      await event.response;
+      await Promise.all(event.waited);
+      expect(w.puts, path).toHaveLength(1);
+    }
+  });
+});
+
+describe("charter B (B2) — a cache that refuses the write cannot hurt the visitor", () => {
+  const ASSET = "/assets/index-BjE2Pn3J.js";
+  const LOGO = "/omkar-logo-512.webp";
+
+  it("still serves a freshly fetched bundle, and waitUntil does not reject", async () => {
+    const fresh = res("bundle");
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(fresh)), putRejects: true });
+    const event = w.fire(req(ASSET));
+    expect(await event.response).toBe(fresh);
+    // An unhandled rejection in a worker is a console error the visitor never
+    // caused; the catch lives inside store() so it cannot escape here.
+    await expect(Promise.all(event.waited)).resolves.toBeDefined();
+    expect(w.puts).toHaveLength(0);
+  });
+
+  it("still serves the cached mark when the revalidation cannot be stored", async () => {
+    const stale = res("cached-mark");
+    const w = loadWorker({
+      cached: { [LOGO]: stale },
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-mark"))),
+      putRejects: true,
+    });
+    const event = w.fire(req(LOGO));
+    expect(await event.response).toBe(stale);
+    await expect(Promise.all(event.waited)).resolves.toBeDefined();
+    expect(w.map.get(`${ORIGIN}${LOGO}`)).toBe(stale); // the old copy survives
+  });
+
+  it("still serves a document when the write fails", async () => {
+    const fresh = res("shell");
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(fresh)), putRejects: true });
+    const event = w.fire(req("/index.html"));
+    expect(await event.response).toBe(fresh);
+    await expect(Promise.all(event.waited)).resolves.toBeDefined();
+  });
+
+  it("stores nothing at all when the response was not ok", async () => {
+    const w = loadWorker({ fetchImpl: vi.fn(() => Promise.resolve(res("nope", false))) });
+    const event = w.fire(req("/index.html"));
+    await event.response;
+    expect(event.waited).toHaveLength(0); // no write was started, so none to keep alive
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.puts).toHaveLength(0);
   });
 });

@@ -42,6 +42,39 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+/* Charter B (B2): the one place a response is stored, so all three fetch paths
+   below keep the write alive the same way.
+
+   Two of the three writes were floating promises — `caches.open(...).then(c =>
+   c.put(...))` started and dropped, with nothing holding the worker open. Once
+   the respondWith chain settled the worker could be terminated mid-write and
+   the entry silently lost. The two entries that mattered most were exactly the
+   two affected: the content-hashed bundle and the document, which are what make
+   an offline visit work. The stale-while-revalidate path already knew the rule
+   and wrapped its refresh in event.waitUntil; this applies it everywhere.
+
+   The third gap was subtler and is why the write is now its own value rather
+   than a side effect inside a larger promise: waiting on a promise that merely
+   CONTAINS an unawaited put does not cover the put. The SWR path wrapped
+   `refresh`, but `refresh` resolved as soon as its .then returned the response,
+   which it did without waiting for the write it had just started. So even the
+   path that looked correct was not.
+
+   Returns null when there is nothing worth storing, so no caller has to
+   re-derive the ok/clone conditions. The catch is deliberately inside: a write
+   that fails — quota, an opaque response, a private-mode refusal — must never
+   reach the visitor as a broken response, and must never reject a promise
+   handed to waitUntil, because an unhandled rejection in a worker is a console
+   error the visitor never caused. */
+function store(request, response) {
+  if (!response || !response.ok) return null;
+  const copy = response.clone();
+  return caches
+    .open(CACHE)
+    .then((cache) => cache.put(request, copy))
+    .catch(() => {});
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -77,10 +110,8 @@ self.addEventListener("fetch", (event) => {
           cached ||
           fetch(request)
             .then((response) => {
-              if (response && response.ok) {
-                const copy = response.clone();
-                caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-              }
+              const write = store(request, response);
+              if (write) event.waitUntil(write);
               return response;
             })
             .catch(() =>
@@ -100,18 +131,23 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.match(request).then((cached) => {
         const refresh = fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-            }
+          .then(async (response) => {
+            const write = store(request, response);
+            // Awaited inside `refresh`, so the promise handed to waitUntil
+            // below covers the WRITE and not only the fetch. Waiting on a
+            // promise that merely contains an unawaited put is the gap B2
+            // closes: the old version resolved the moment this .then returned
+            // the response, which it did without waiting for its own write.
+            if (write) await write;
             return response;
           })
           .catch(() => null);
-        if (cached) {
-          event.waitUntil(refresh);
-          return cached;
-        }
+        // Kept alive on a MISS as well as on a hit. On a hit the response has
+        // already been delivered and nothing else holds the worker open; on a
+        // miss `refresh` is still the promise doing the write, and respondWith
+        // settling does not keep a worker alive for work outside its chain.
+        event.waitUntil(refresh);
+        if (cached) return cached;
         return refresh.then(
           (response) => response || caches.match("/index.html").then((c) => c || Response.error())
         );
@@ -123,10 +159,8 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-        }
+        const write = store(request, response);
+        if (write) event.waitUntil(write);
         return response;
       })
       .catch(() =>
