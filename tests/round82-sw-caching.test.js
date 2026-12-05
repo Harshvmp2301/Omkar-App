@@ -26,9 +26,21 @@ const src = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
 /** One request, as the worker sees it. */
 const req = (path, method = "GET") => ({ url: `${ORIGIN}${path}`, method });
 
+/** Every response body read during the current test, by label.
+ *  Charter B (B6): eviction must be METADATA-ONLY. Reading a cached body to
+ *  decide what to keep would mean decoding megabytes of JavaScript on every
+ *  write, so `text()` records instead of answering, and a test asserts nothing
+ *  was ever recorded. */
+const bodyReads = [];
+
 /** A response the worker can inspect and clone. */
 function res(label, ok = true) {
-  return { label, ok, clone() { return res(`${label}:copy`, ok); } };
+  return {
+    label,
+    ok,
+    clone() { return res(`${label}:copy`, ok); },
+    text() { bodyReads.push(label); return Promise.resolve(""); },
+  };
 }
 
 /** A Cache Storage that records every put, keyed by URL.
@@ -36,7 +48,10 @@ function res(label, ok = true) {
  *  way to test that a cache failure cannot break the response the visitor is
  *  already reading — a quota refusal, an opaque response, a private-mode
  *  engine. Until B2 there was no way to express that case at all. */
-function makeCaches(seed = {}, { putRejects = false, putDelay = false } = {}) {
+function makeCaches(
+  seed = {},
+  { putRejects = false, putDelay = false, keysRejects = false, deleteRejects = false } = {}
+) {
   // Real Cache Storage keys entries by absolute URL, and the worker looks them
   // up two ways: by `request.url` (absolute) and by the literal "/index.html"
   // in its fallback. Normalising on both read and write is what makes those the
@@ -51,6 +66,12 @@ function makeCaches(seed = {}, { putRejects = false, putDelay = false } = {}) {
       if (putRejects) return Promise.reject(new Error("quota exceeded"));
       const commit = () => {
         puts.push(key);
+        /* Delete-then-set, and the order is the point: the Cache API's entry
+           list appends on a replace, whereas a JS Map keeps the ORIGINAL
+           position of an existing key. Charter B (B6) evicts oldest-inserted
+           first, so a Map that silently preserved an old position would model
+           a browser that does not exist and could hide an eviction bug. */
+        map.delete(key);
         map.set(key, v);
       };
       /* putDelay commits on a LATER macrotask, and this is what makes the B2
@@ -66,6 +87,19 @@ function makeCaches(seed = {}, { putRejects = false, putDelay = false } = {}) {
       return Promise.resolve();
     },
     addAll: vi.fn(() => Promise.resolve()),
+    /* Charter B (B6): the two operations bounded eviction needs, absent until
+       now because nothing ever removed an entry. `keys()` yields the map's own
+       iteration order, which for a Map IS insertion order — the same contract
+       the Cache API gives, and the one the eviction policy relies on. */
+    keys: vi.fn(() =>
+      keysRejects
+        ? Promise.reject(new Error("cache enumeration failed"))
+        : Promise.resolve(Array.from(map.keys(), (url) => ({ url })))
+    ),
+    delete: vi.fn((r) => {
+      if (deleteRejects) return Promise.reject(new Error("delete refused"));
+      return Promise.resolve(map.delete(norm(typeof r === "string" ? r : r.url)));
+    }),
   };
   const caches = {
     open: vi.fn(() => Promise.resolve(cache)),
@@ -73,16 +107,29 @@ function makeCaches(seed = {}, { putRejects = false, putDelay = false } = {}) {
     keys: vi.fn(() => Promise.resolve([])),
     delete: vi.fn(() => Promise.resolve(true)),
   };
-  return { caches, cache, puts, map };
+  return { caches, cache, puts, map, bodyReads };
 }
 
 /**
  * Load the worker with fakes and return the listeners it registered, plus a
  * `fire()` that dispatches a fetch event and collects what the worker did.
  */
-function loadWorker({ cached = {}, fetchImpl, putRejects = false, putDelay = false } = {}) {
+function loadWorker({
+  cached = {},
+  fetchImpl,
+  putRejects = false,
+  putDelay = false,
+  keysRejects = false,
+  deleteRejects = false,
+} = {}) {
   const listeners = new Map();
-  const { caches, cache, puts, map } = makeCaches(cached, { putRejects, putDelay });
+  bodyReads.length = 0;
+  const { caches, cache, puts, map } = makeCaches(cached, {
+    putRejects,
+    putDelay,
+    keysRejects,
+    deleteRejects,
+  });
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type, fn) => listeners.set(type, fn),
@@ -109,7 +156,7 @@ function loadWorker({ cached = {}, fetchImpl, putRejects = false, putDelay = fal
     listeners.get("fetch")(event);
     return event;
   };
-  return { listeners, fire, caches, cache, puts, map, self };
+  return { listeners, fire, caches, cache, puts, map, self, bodyReads };
 }
 
 describe("round 82 (S3) — a hashed build asset is answered from the cache", () => {
@@ -542,5 +589,271 @@ describe("charter B (B2) — a cache that refuses the write cannot hurt the visi
     expect(event.waited).toHaveLength(0); // no write was started, so none to keep alive
     await new Promise((r) => setTimeout(r, 0));
     expect(w.puts).toHaveLength(0);
+  });
+});
+
+/* ---- Charter B (B6): bounded eviction -------------------------------------
+
+   The defect was that nothing ever removed an entry, so every content-hashed
+   bundle from every deploy accumulated in one cache until the browser's own
+   quota logic discarded the whole origin — taking the precached shell with it
+   and breaking the "first offline visit works" promise this file exists to
+   keep.
+
+   What these tests prove, and the one thing they cannot: the policy is
+   deterministic and the shell is not what pays for it. They run the worker
+   against a fake Cache Storage whose `keys()` yields insertion order, which is
+   the contract the real API gives. No browser is involved, so nothing here
+   demonstrates a real quota being avoided — only that the worker's own
+   bookkeeping stays inside the documented bound. */
+describe("charter B (B6) — eviction stays inside a documented bound", () => {
+  /* The bound is restated here rather than imported, on purpose: sw.js is a
+     classic script with no exports, so the test parses the numbers out of the
+     source and compares them to its own copy. Changing the policy therefore
+     fails a test until the documentation and the expectation are changed
+     together — a silent bound change is exactly the kind of thing that should
+     not be silent. */
+  const MAX_ASSET_ENTRIES = 12;
+  const MAX_TOTAL_ENTRIES = 48;
+  const PROTECTED = [
+    "/",
+    "/index.html",
+    "/omkar-logo-220.webp",
+    "/omkar-logo-512.webp",
+    "/icon-192.png",
+  ];
+  const NEW_ASSET = "/assets/index-NEWHASH.js";
+  const build = (n) => `/assets/index-build${String(n).padStart(2, "0")}.js`;
+
+  const bound = (name) => Number(new RegExp(`const ${name} = (\\d+);`).exec(src)[1]);
+  const has = (w, path) => w.map.has(`${ORIGIN}${path}`);
+  const paths = (w) => Array.from(w.map.keys(), (u) => u.slice(ORIGIN.length));
+
+  /** Fetch an uncached hashed asset, which is what makes /assets/ grow. */
+  async function storeNewAsset(w, path = NEW_ASSET) {
+    const event = w.fire(req(path));
+    await event.response;
+    await Promise.all(event.waited);
+    return event;
+  }
+
+  it("pins the two numbers the source documents", () => {
+    expect(bound("MAX_ASSET_ENTRIES")).toBe(MAX_ASSET_ENTRIES);
+    expect(bound("MAX_TOTAL_ENTRIES")).toBe(MAX_TOTAL_ENTRIES);
+    // The policy has to be written down where the next reader will find it.
+    expect(src).toContain("THE BOUND, STATED");
+    expect(src).toContain("WHAT IS NEVER EVICTED");
+  });
+
+  it("does not bump the cache version to get its answer", () => {
+    // The owner's instruction for this batch, restated as a guard: bumping the
+    // name would discard every visitor's warm cache, which is the opposite of
+    // the fix. Eviction happens INSIDE omkar-cache-v5.
+    expect(src).toContain('const CACHE = "omkar-cache-v5"');
+    // And there is still exactly one cache name in the file — no second cache
+    // introduced to rotate between, which would be a bump by another route.
+    expect(src.match(/const CACHE = /g)).toHaveLength(1);
+  });
+
+  it("evicts the superseded builds and keeps the newest ones", async () => {
+    const seeded = {};
+    for (let n = 1; n <= MAX_ASSET_ENTRIES + 3; n += 1) seeded[build(n)] = res(`build-${n}`);
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+    });
+
+    await storeNewAsset(w);
+
+    // Fifteen seeded builds plus the new one is sixteen; four oldest go.
+    for (let n = 1; n <= 4; n += 1) expect(has(w, build(n)), `build ${n}`).toBe(false);
+    for (let n = 5; n <= MAX_ASSET_ENTRIES + 3; n += 1) {
+      expect(has(w, build(n)), `build ${n}`).toBe(true);
+    }
+    expect(has(w, NEW_ASSET)).toBe(true);
+    expect(paths(w).filter((p) => p.startsWith("/assets/"))).toHaveLength(MAX_ASSET_ENTRIES);
+  });
+
+  it("never evicts the precached shell, even when it is the oldest thing there", async () => {
+    const seeded = {};
+    // Seeded FIRST, so the shell is the oldest content in the cache — the worst
+    // case for an oldest-first policy, and the one that would silently cost the
+    // offline guarantee.
+    for (const path of PROTECTED) seeded[path] = res("shell");
+    for (let n = 1; n <= MAX_ASSET_ENTRIES + 3; n += 1) seeded[build(n)] = res(`build-${n}`);
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+    });
+
+    await storeNewAsset(w);
+
+    for (const path of PROTECTED) expect(has(w, path), `protected ${path}`).toBe(true);
+    expect(w.map.size).toBe(PROTECTED.length + MAX_ASSET_ENTRIES);
+  });
+
+  it("keeps the whole cache inside the total bound, shell included", async () => {
+    const seeded = {};
+    for (const path of PROTECTED) seeded[path] = res("shell");
+    for (let n = 1; n <= 60; n += 1) seeded[`/gallery/photo-${n}.jpg`] = res(`photo-${n}`);
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("page"))),
+    });
+
+    // A document fetch goes down the default network-first path and is stored,
+    // which is where the whole-cache bound has to bite.
+    const event = w.fire(req("/some/deep/page"));
+    await event.response;
+    await Promise.all(event.waited);
+
+    expect(w.map.size).toBeLessThanOrEqual(MAX_TOTAL_ENTRIES);
+    for (const path of PROTECTED) expect(has(w, path), `protected ${path}`).toBe(true);
+    // The newest gallery photos are the ones a visitor is still looking at.
+    expect(has(w, "/gallery/photo-60.jpg")).toBe(true);
+    expect(has(w, "/gallery/photo-1.jpg")).toBe(false);
+  });
+
+  it("does no eviction work at all while the cache is under the bound", async () => {
+    const w = loadWorker({
+      cached: { [build(1)]: res("b1"), [build(2)]: res("b2") },
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+    });
+
+    await storeNewAsset(w);
+
+    expect(w.cache.delete).not.toHaveBeenCalled();
+    expect(w.map.size).toBe(3);
+  });
+
+  it("does not prune on a cache hit, because a hit adds nothing", async () => {
+    const seeded = {};
+    for (const path of PROTECTED) seeded[path] = res("shell");
+    seeded[build(1)] = res("b1");
+    const w = loadWorker({ cached: seeded, fetchImpl: vi.fn() });
+
+    const event = w.fire(req(build(1)));
+    await event.response;
+
+    // Nothing was written, so nothing grew, so there is nothing to trim — and
+    // enumerating the cache on every hit would be pure overhead.
+    expect(event.waited).toHaveLength(0);
+    expect(w.cache.keys).not.toHaveBeenCalled();
+    expect(w.cache.delete).not.toHaveBeenCalled();
+  });
+
+  it("evicts by metadata only and never reads a cached body", async () => {
+    const seeded = {};
+    for (let n = 1; n <= MAX_ASSET_ENTRIES + 5; n += 1) seeded[build(n)] = res(`build-${n}`);
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+    });
+
+    await storeNewAsset(w);
+
+    expect(w.cache.delete).toHaveBeenCalled();
+    // Deciding what to keep by parsing bundles would mean reading megabytes on
+    // every write. The policy is age, so no body is touched.
+    expect(w.bodyReads).toEqual([]);
+  });
+
+  it("keeps a dynamic chunk that the document never names — the rejected strategy", async () => {
+    /* The cleverer policy was measured and thrown away: read the cached
+       /index.html, keep only the /assets/ files it names, delete the rest as
+       provably superseded. The real build names index-*.css and index-*.js
+       ONLY — AdminApp-*.js and dist-*.js are dynamic imports that appear
+       nowhere in the HTML. That policy would have deleted the admin panel's
+       chunk and the shared vendor chunk out from under a working app.
+
+       This test exists so the rejection survives the next refactor: a prune
+       runs here, and both chunks are still there afterwards. */
+    const seeded = { "/index.html": res("document") };
+    seeded["/assets/index-CURRENT.js"] = res("entry");
+    seeded["/assets/AdminApp-CURRENT.js"] = res("admin-chunk");
+    seeded["/assets/dist-CURRENT.js"] = res("vendor-chunk");
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+    });
+
+    await storeNewAsset(w);
+
+    expect(w.cache.keys).toHaveBeenCalled(); // a prune really did run
+    expect(has(w, "/assets/AdminApp-CURRENT.js")).toBe(true);
+    expect(has(w, "/assets/dist-CURRENT.js")).toBe(true);
+    expect(has(w, "/assets/index-CURRENT.js")).toBe(true);
+  });
+
+  it("prunes on the stale-while-revalidate path too, under the same waitUntil", async () => {
+    const seeded = {};
+    for (let n = 1; n <= MAX_ASSET_ENTRIES + 4; n += 1) seeded[build(n)] = res(`build-${n}`);
+    seeded["/icon-192.png"] = res("mark");
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-mark"))),
+    });
+
+    // A precached image takes the SWR branch: served from cache, refreshed in
+    // the background, and the refresh is where the write — and the prune — live.
+    const event = w.fire(req("/icon-192.png"));
+    await event.response;
+    await Promise.all(event.waited);
+
+    expect(w.cache.delete).toHaveBeenCalled();
+    expect(has(w, "/icon-192.png")).toBe(true); // protected, and just refreshed
+    expect(has(w, build(1))).toBe(false);
+  });
+
+  it("survives a cache that cannot be enumerated", async () => {
+    const w = loadWorker({
+      cached: { [build(1)]: res("b1") },
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+      keysRejects: true,
+    });
+
+    const event = await storeNewAsset(w);
+
+    // The response the visitor is reading must not depend on housekeeping, and
+    // the rejection must not escape the promise handed to waitUntil — in a
+    // worker that is a console error the visitor never caused.
+    expect((await event.response).label).toBe("fresh-bundle");
+    expect(w.puts).toContain(`${ORIGIN}${NEW_ASSET}`);
+    await Promise.all(event.waited); // resolves rather than rejecting
+  });
+
+  it("survives a cache that refuses to delete", async () => {
+    const seeded = {};
+    for (let n = 1; n <= MAX_ASSET_ENTRIES + 3; n += 1) seeded[build(n)] = res(`build-${n}`);
+    const w = loadWorker({
+      cached: seeded,
+      fetchImpl: vi.fn(() => Promise.resolve(res("fresh-bundle"))),
+      deleteRejects: true,
+    });
+
+    const event = await storeNewAsset(w);
+
+    expect((await event.response).label).toBe("fresh-bundle");
+    await Promise.all(event.waited); // every delete caught, nothing escapes
+    // Nothing was removed, so the cache is still over the bound. That is the
+    // correct outcome: an unenforceable bound degrades to today's behaviour
+    // rather than to a broken page.
+    expect(w.map.size).toBe(MAX_ASSET_ENTRIES + 4);
+  });
+
+  it("does not discard the warm cache on activation", async () => {
+    const seeded = { "/index.html": res("shell"), [build(1)]: res("b1") };
+    const w = loadWorker({ cached: seeded, fetchImpl: vi.fn() });
+    const event = { waited: [], waitUntil(p) { this.waited.push(p); } };
+
+    w.listeners.get("activate")(event);
+    await Promise.all(event.waited);
+
+    // Activation still removes OTHER cache names, and still leaves this one
+    // completely alone — the brief for this batch forbids trading a bound for
+    // an indiscriminate wipe on every deploy.
+    expect(w.caches.delete).not.toHaveBeenCalled();
+    expect(has(w, "/index.html")).toBe(true);
+    expect(has(w, build(1))).toBe(true);
   });
 });

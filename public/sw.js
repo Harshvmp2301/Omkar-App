@@ -75,6 +75,131 @@ function store(request, response) {
     .catch(() => {});
 }
 
+/* ---- Charter B (B6): a bound on the cache, and the policy behind it --------
+
+   THE DEFECT. Nothing ever removed an entry. `activate` deletes other cache
+   NAMES, and the cache name has not changed, so every same-origin GET this
+   worker ever answered successfully is still in there — including every
+   content-hashed bundle from every deploy. Vite emits four files per build
+   (about 630 kB), so the cache grows by roughly that much per deploy, forever,
+   plus whatever gallery images and fonts were fetched along the way.
+
+   WHY THAT ACTUALLY BREAKS SOMETHING. Not slowly. Browsers enforce a storage
+   quota per origin, and when it is exceeded they do not evict the newest entry
+   — they can discard the WHOLE origin's storage. The line at the top of this
+   file promises "the FIRST offline visit works", and that promise is held by
+   the five PRECACHE entries. An unbounded cache is how a visitor ends up with
+   no cache at all: the app eats its own offline capability by hoarding builds
+   nobody can load any more.
+
+   THE BOUND, STATED. Two numbers, both counted in ENTRIES, because the Cache
+   API offers no size for an entry without reading its body:
+
+     MAX_ASSET_ENTRIES = 12  /assets/ files kept. A build emits four, so this
+                             holds the current deploy plus two before it —
+                             enough that a tab left open across one deploy
+                             still resolves its own bundle from cache.
+     MAX_TOTAL_ENTRIES = 48  every entry in the cache, protected ones included.
+                             At roughly 600 kB per deploy's assets this caps
+                             the worker's footprint in the low single-digit
+                             megabytes, well inside any browser's quota.
+
+   WHAT IS NEVER EVICTED. The five PRECACHE paths — "/", "/index.html" and the
+   three precached images. They are the offline guarantee itself; evicting one
+   to make room would defeat the purpose of having a bound.
+
+   WHAT IS EVICTED FIRST, AND WHY NOT SOMETHING CLEVERER. The obvious strategy
+   is to read the cached /index.html, collect the /assets/ filenames it names,
+   and delete every other asset as provably superseded. That was measured and
+   REJECTED: the built document names only index-*.css and index-*.js.
+   AdminApp-*.js and dist-*.js are dynamic imports, so they appear nowhere in
+   the HTML — that strategy would have deleted the admin panel's chunk and the
+   shared vendor chunk out from under a working app. "Referenced by the
+   document" is not the same as "needed by the app".
+
+   So the rule is age, not reference: oldest-inserted first. `Cache.keys()`
+   yields entries in insertion order, which for a cache-first path is also
+   first-use order, since a hit never re-inserts. That is a real assumption
+   about the engine and it is worth being precise about what rests on it: the
+   BOUND does not. If some engine returned an arbitrary order, eviction would
+   still stop at the same numbers and still never touch a protected path — only
+   the choice of WHICH superseded build to drop would be less accurate. The
+   safety property is order-independent; the precision is not.
+
+   An evicted asset is not lost the way an evicted document would be: /assets/
+   is cache-first with a network fallback, so a miss re-fetches. The one case
+   that cannot recover is a tab left open on a build old enough to have been
+   evicted AND undeployed — which is already broken by the deploy itself. */
+const MAX_ASSET_ENTRIES = 12;
+const MAX_TOTAL_ENTRIES = 48;
+const PROTECTED = new Set(PRECACHE);
+
+/**
+ * Trim one cache to the documented bound. Returns the results of the deletes,
+ * or an empty array when nothing needed removing.
+ *
+ * Every failure is contained here: `keys()` rejecting, a `delete()` rejecting,
+ * a request whose URL will not parse. Pruning is housekeeping that runs after
+ * the visitor's response has already been delivered, so the worst outcome
+ * allowed is "the cache stayed too big" — never a rejection escaping into a
+ * waitUntil, which in a worker is a console error the visitor did not cause.
+ */
+function prune(cache) {
+  return cache.keys().then((keys) => {
+    const pathname = (request) => {
+      // A key whose URL will not parse is treated as protected: guessing wrong
+      // in the other direction would delete something the app still needs.
+      try {
+        return new URL(request.url).pathname;
+      } catch {
+        return null;
+      }
+    };
+
+    const evictable = [];
+    const assets = [];
+    for (const request of keys) {
+      const path = pathname(request);
+      if (path === null || PROTECTED.has(path)) continue;
+      evictable.push(request);
+      if (path.startsWith("/assets/")) assets.push(request);
+    }
+
+    const doomed = new Set();
+
+    // (1) The per-deploy bound: drop the oldest builds first, keeping the most
+    //     recently inserted MAX_ASSET_ENTRIES of them.
+    if (assets.length > MAX_ASSET_ENTRIES) {
+      for (const request of assets.slice(0, assets.length - MAX_ASSET_ENTRIES)) {
+        doomed.add(request);
+      }
+    }
+
+    // (2) The whole-cache bound, counting protected entries toward the total
+    //     because they cannot be removed to make room.
+    let projected = keys.length - doomed.size;
+    for (const request of evictable) {
+      if (projected <= MAX_TOTAL_ENTRIES) break;
+      if (doomed.has(request)) continue;
+      doomed.add(request);
+      projected -= 1;
+    }
+
+    if (doomed.size === 0) return [];
+    return Promise.all(
+      Array.from(doomed).map((request) => cache.delete(request).catch(() => false))
+    );
+  });
+}
+
+/** Open the live cache and trim it. Never rejects, never throws. */
+function pruneCache() {
+  return caches
+    .open(CACHE)
+    .then(prune)
+    .catch(() => {});
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -111,7 +236,13 @@ self.addEventListener("fetch", (event) => {
           fetch(request)
             .then((response) => {
               const write = store(request, response);
-              if (write) event.waitUntil(write);
+              /* Charter B (B6): the prune rides the SAME promise that is
+                 already handed to waitUntil, so the worker stays alive for the
+                 housekeeping and the count of waitUntil calls is unchanged.
+                 Triggered here because a miss on a content-hashed path is
+                 precisely the moment a new build arrived — the only event that
+                 makes /assets/ grow. */
+              if (write) event.waitUntil(write.then(() => pruneCache()));
               return response;
             })
             /* Charter B (B3) / decision D-2: an honest failure replaces the
@@ -150,7 +281,13 @@ self.addEventListener("fetch", (event) => {
             // promise that merely contains an unawaited put is the gap B2
             // closes: the old version resolved the moment this .then returned
             // the response, which it did without waiting for its own write.
-            if (write) await write;
+            if (write) {
+              await write;
+              /* Charter B (B6): awaited inside `refresh`, which is the promise
+                 already handed to waitUntil below — so this prune is covered
+                 too, by the same reasoning B2 established for the write. */
+              await pruneCache();
+            }
             return response;
           })
           .catch(() => null);
@@ -172,7 +309,14 @@ self.addEventListener("fetch", (event) => {
     fetch(request)
       .then((response) => {
         const write = store(request, response);
-        if (write) event.waitUntil(write);
+        /* Charter B (B6): this path stores every same-origin GET it is not
+           told to skip — gallery images, fonts, anything the app fetches — so
+           it is where the whole-cache bound has to be enforced. Pruning on
+           every write rather than only on activate is deliberate: activate
+           runs only when THIS FILE changes, which a routine deploy does not
+           do, so an activate-only prune would almost never run and the bound
+           would be a claim rather than an invariant. */
+        if (write) event.waitUntil(write.then(() => pruneCache()));
         return response;
       })
       .catch(() =>
