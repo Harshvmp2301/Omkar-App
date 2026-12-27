@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#14090E" />
+    <title>Omkar Samithi — Redesign Prototype</title>
+    <meta name="description" content="Design prototype: the Oman Karnataka Aradhana Samithi, Muscat — devotion, music and the arts of Karnataka." />
+    <link rel="icon" href="/icon-192.png" />
+    <!-- PROTOTYPE. No service worker is registered here, deliberately, so this
+         preview can never touch the installed PWA or its omkar-cache-v5 cache. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Two Latin families, not four.
+         Cormorant Garamond : display. A Garamond revival — humanist, bookish,
+           high-contrast, with a real italic. It reads as an institution that has
+           existed for decades, which is the truth here, and its classical
+           proportion sits naturally beside a devotional subject.
+         Jost : body, navigation, labels. A geometric sans with even colour, so it
+           disappears at 16px and turns into clean tracked capitals at 11px.
+         The previous pairing (Fraunces + Manrope + IBM Plex Mono) was the weak
+         point: Fraunces' soft "wonk" serifs read as contemporary-editorial rather
+         than institutional, Manrope's rounded terminals leaned startup, and a
+         third mono family was one face too many. Dropping the mono and setting
+         the eyebrows in Jost capitals is what makes the system feel designed
+         rather than assembled.
+         Kannada gets its own serif/sans pair from the same Noto superfamily, so
+         the two scripts share proportion and colour. -->
+    <!-- The request below is trimmed to the weights the design actually uses.
+         Audited, not guessed: font-weight appears in the CSS as 300, 400, 450,
+         500 and 600 only.
+
+           Cormorant Garamond  300 (large numerals, pillar headings), 400 (the
+                               display default), 500 (headings under ~24px, the
+                               brand name), italic 400 (the single accent word).
+                               It is a STATIC family, so each weight is its own
+                               file and 600/700 would be dead downloads.
+           Jost                requested as a VARIABLE range 400..600, because
+                               .nav-link uses 450 — a weight that only exists on
+                               a variable axis. Asking for static 400 and 500
+                               would silently snap 450 to 400.
+           Noto * Kannada      variable 400..600, one file each. Kannada needs no
+                               italic: it has no italic convention, and slanting
+                               it would be a typesetting error rather than a style.
+
+         That is 4 static Cormorant faces plus 4 variable families, down from 23
+         static instances — roughly a third of the font payload for the same
+         rendered result. -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=Jost:ital,wght@0,400..600;1,400&family=Noto+Serif+Kannada:wght@400..600&family=Noto+Sans+Kannada:wght@400..600&display=swap"
+      rel="stylesheet"
+    />
+    <!-- First paint is never white. The app's own ground is near-black in the
+         default dark theme, so the document carries that colour before any
+         stylesheet or script arrives; a failed load shows dark, not white. -->
+    <style>html { background: #14090e; color-scheme: dark; }</style>
+    <script>
+      /* Runs before first paint. Two jobs, both fail-safe:
+         1. honour a stored light theme so the inline ground does not flash;
+         2. arm the reveal system ONLY if JS and IntersectionObserver are really
+            present and the visitor has not asked for reduced motion. Every
+            hidden start state in the CSS is gated on this class, so if this
+            script never runs, nothing is hidden. */
+      (function () {
+        try {
+          if (localStorage.getItem("omkar-proto-theme") === "light") {
+            document.documentElement.style.background = "#f7f4ec";
+            document.documentElement.style.colorScheme = "light";
+          }
+          var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          if (!reduce && "IntersectionObserver" in window) {
+            document.documentElement.classList.add("motion-ok");
+          }
+        } catch (e) { /* private mode: stay visible */ }
+      })();
+    </script>
+  </head>
+  <body>
+    <noscript>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px;background:#14090e;color:#f4ead8;font-family:Georgia,serif;text-align:center;line-height:1.7">
+        <p style="max-width:44ch;margin:0">
+          Omkar Samithi’s prototype needs JavaScript for its interactive pages.
+          <br /><span lang="kn">ಈ ಪ್ರೊಟೊಟೈಪ್‌ಗೆ JavaScript ಆವಶ್ಯಕವಿದೆ.</span>
+          <br />Please enable it, or visit the live site at omkarsamithi.com.
+        </p>
+      </div>
+    </noscript>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

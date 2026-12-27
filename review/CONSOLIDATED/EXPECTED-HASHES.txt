@@ -1,0 +1,44 @@
+# WORKING-FILE SHA256 — LF CHECKOUTS ONLY. READ THE WARNING BEFORE USING THIS.
+#
+# These are sha256 of each file ON DISK with Unix LF line endings, plus byte size.
+# They are NOT portable. On a Windows clone with core.autocrlf=true every text file
+# gains one byte per line, so Get-FileHash disagrees with every value here and the
+# sizes come out larger. Measured on the owner's machine, pre-fix:
+#   tests/manifest-icons.test.js   11807 B there vs 11582 B here
+#   tests/repo-hygiene.test.js      9548 B there vs  9343 B here
+#   tests/csp-coverage.test.js     11848 B there vs 11620 B here
+#   tests/deferred-defects.test.js 12995 B there vs 12728 B here
+# Each difference is exactly that file's line count. Nothing was wrong; the
+# manifest was. Do not use this file on Windows — use EXPECTED-BLOBS.txt.
+# Kept because it is the record of what was measured at seal time on Linux.
+#
+# Latest authorised state — 27 files
+# Tip tree hash: d4b0e577d54fc6afedaf24c15aec7aeddd2a3721
+# Format: <sha256>  <bytes>  <path>
+0baa58b0bda6ba5419c8dae35d1c2326f377ff70ff6cffed111a8f5aae8fd5ad  3861  .github/workflows/ci.yml
+53b11d36b102b321001c15ec387d39b04d06df1583c160913f6626caa8a24c24  13083  .github/workflows/deploy-vercel.yml
+b4e04bb897bedd9254bc487097299916130cafd1c26265f63e32677712064447  1879  .gitignore
+9b6c9abfc1a89fc0268fae515c62d437a46fe02e75cd449a9e2d7f8ea2326b32  19931  config/README.md
+02f587596d50c02934fcd66f60a498fdebb4830551a3d2a245c70e5ce03085a2  814  public/manifest.webmanifest
+bec30c325b10985bd220e8cf8813d1ea44bc3c1453a1989175cae2798a000671  26248  public/sw.js
+46bd3c7b11069128e9609e82201075278b9d6bdbe78e3e0421b4ecb2525eb8c3  12720  src/admin/views/PushAdmin.jsx
+8693bcd30f07d3851edf06afa799642f3e1647e4dc79bdbc6d6bee7330ad44ea  12330  src/components/Header.jsx
+7a3577e885ce7ea7d7c0b43b29fdee2d0cc372e6ee704850e3cf14d848ca8dd1  11641  src/components/NotifyPanel.jsx
+f65c3284c767c9cabe81f0a3982eb321643b3ce20b0e9584ce82341502cb65b6  41119  src/data/content.js
+ede559439927e4451a98e8ec871b5363aa2889ae81efa1f9f9cf71d6205a8934  108209  src/styles.css
+3fb5a7f332117a4249ead18d6cbd3f5c5f49127c8e7c18630c0cfd09d1d3536d  4494  src/utils/push-text.js
+92770c42740609f71ff102f5017280c9ea0e7189f972a1462f95a7e24a228484  7307  src/utils/push.js
+65682dbcda5c097db1f404d803f5ce7ba7cf667203b1bef5d28e875e42bac3fe  15904  supabase/functions/push-send/index.ts
+35375d96fd40dab6b866075aa3c008243487dfebbefd75ce10a46fe0ba5ef3dd  9718  tests/ci-workflow.test.js
+ab8b346cc75815008f4e464c731437549d91bf20b8448015d06ed326b89639a4  11957  tests/csp-coverage.test.js
+d46b251be16b6be12621ac50fc5faf2e7772471b4180f9b688991e2807d50797  13103  tests/deferred-defects.test.js
+b75959be23be5c6ac54f72c6b179b8d96b4518f76e213dc8fd7462af195779bd  9747  tests/dom/drawer-scroll-lock.test.jsx
+8771c57e7411ffd3dfbb23bad606d5a2b945f978962f495bcb07e5e8aa313571  19685  tests/dom/notify-panel-recovery.test.jsx
+c0d4a331d9810dced43f84518a64504f906eef052bd5b692dbebd86bc157bc7a  8661  tests/manifest-icons.test.js
+96538563f8d4be94bdc279986d43d6792bdeeb697cd5ce0215ed50c51411dd4c  24136  tests/notification-navigation.test.js
+6b26d73cc2b350f5aec7274fa90b57152f563c2e7a785aa1437a3ce6fe711213  6450  tests/portability-guards.test.js
+26e668f71a6743e23401e7bd7de09cca534cae96a782675e94a0018eba62a7cc  9747  tests/push-client-recovery.test.js
+7dd6763d08e14a5e81cb5587b6e023e0550b745015d656bf092ee904cc7981d0  12673  tests/repo-hygiene.test.js
+978be149bcd871a4a4ab87ba322b67b1c627ce0521ed4cb6a7a2bd7a31bc837b  25597  tests/round82-safari.test.js
+84492d73d3c6702e5605088508ebd3a3753eadfc6228b1a066c77002ce7ea912  38631  tests/round82-sw-caching.test.js
+ed9401cf3dc6add470f8eaf0128bd69dffaf6968be94d8e341f719474568e6c0  3169  vercel.json

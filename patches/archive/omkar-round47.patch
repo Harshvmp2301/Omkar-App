@@ -1,0 +1,46 @@
+From 31735e5d284bcc30a4709ad74da8a61fcf2523c5 Mon Sep 17 00:00:00 2001
+From: packager <a@b.c>
+Date: Tue, 13 Oct 2026 19:30:22 +0000
+Subject: [PATCH] Lock the PWA identity: manifest id '/', exactly as Chrome's
+ DevTools prescribed (round 47)
+
+With id fixed at '/', the installed app's identity no longer derives
+from start_url, so no future manifest edit can re-register the WebAPK
+and re-run Play Protect's scan on every installed phone. The guard in
+round46-pwa.test.js pins it.
+---
+ public/manifest.webmanifest | 1 +
+ tests/round46-pwa.test.js   | 7 +++++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+index 68d5eab..34ef83f 100644
+--- a/public/manifest.webmanifest
++++ b/public/manifest.webmanifest
+@@ -1,4 +1,5 @@
+ {
++  "id": "/",
+   "name": "Omkar Samithi",
+   "short_name": "Omkar",
+   "description": "Bilingual community platform for Oman Karnataka Aradhana Samithi, Muscat",
+diff --git a/tests/round46-pwa.test.js b/tests/round46-pwa.test.js
+index 19d55c4..7078f7b 100644
+--- a/tests/round46-pwa.test.js
++++ b/tests/round46-pwa.test.js
+@@ -7,6 +7,13 @@ const manifest = JSON.parse(
+ const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
+ 
+ describe("round 46 — the PWA installs from whichever host serves it", () => {
++  it("locks the app identity so manifest edits never churn WebAPKs", () => {
++    // Chrome derives the installed app's id from start_url unless the
++    // manifest says otherwise; every start_url edit then re-registers
++    // the WebAPK and re-runs Play Protect's scan on every phone.
++    expect(manifest.id).toBe("/");
++  });
++
+   it("keeps start_url and scope relative, so scope always contains the page", () => {
+     // A manifest's scope must contain the installing page's origin. Absolute
+     // apex URLs made www visits fail Chrome's installability check with
+-- 
+2.39.5
+

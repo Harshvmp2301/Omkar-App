@@ -1,0 +1,6 @@
+# Prototype build, dependency and validation-harness artefacts.
+# None of this may ever reach a patch.
+node_modules/
+dist/
+_harness/
+*.log

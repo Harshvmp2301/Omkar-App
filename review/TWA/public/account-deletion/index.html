@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#170B10" />
+    <meta name="robots" content="index, follow" />
+    <title>Account &amp; Data Deletion — Omkar Samithi</title>
+    <meta
+      name="description"
+      content="How to delete the data you have shared with Omkar Samithi, including contact-form messages, push subscriptions and administrator access."
+    />
+    <!--
+      Standalone legal page, sibling of /privacy. No inline <script>, so the
+      vercel.json CSP sha256 hashes for index.html are unaffected. Served from
+      public/account-deletion/index.html so the URL resolves to HTTP 200 from
+      the filesystem without any SPA rewrite.
+    -->
+    <style>
+      :root {
+        --bg: #170b10;
+        --panel: #231219;
+        --ink: #f4e9df;
+        --muted: #c9b3a4;
+        --line: #3a222c;
+        --gold: #c9972c;
+      }
+      * { box-sizing: border-box; }
+      html { background: var(--bg); }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.65;
+        padding: calc(24px + env(safe-area-inset-top, 0px)) 20px
+          calc(48px + env(safe-area-inset-bottom, 0px));
+      }
+      main { max-width: 760px; margin: 0 auto; }
+      h1 { font-size: 1.7rem; margin: 0 0 4px; color: var(--gold); }
+      h2 { font-size: 1.15rem; margin: 32px 0 8px; color: var(--gold); }
+      .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 24px; }
+      .back {
+        display: inline-block; margin-bottom: 20px; padding: 10px 18px;
+        border: 1px solid var(--gold); border-radius: 999px;
+        color: var(--gold); text-decoration: none; font-weight: 600;
+      }
+      ol li, ul li { margin-bottom: 10px; }
+      code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+      .note {
+        border-left: 3px solid var(--gold); background: var(--panel);
+        padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 20px 0;
+        color: var(--muted);
+      }
+      hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+      .kn { color: var(--muted); }
+      a { color: var(--gold); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="/">← Back to Omkar Samithi</a>
+      <h1>Account &amp; Data Deletion</h1>
+      <p class="meta">
+        Oman Karnataka Aradhana Samithi, Muscat · <code>omkarsamithi.com</code> ·
+        Last updated: <strong>REPLACE_WITH_DATE</strong>
+      </p>
+
+      <div class="note">
+        <strong>This app has no public user accounts.</strong> You never create a
+        username or password, and you never register to read programs, events,
+        the gallery or recordings. If you only ever browse, <strong>we hold no
+        account data about you at all</strong> and there is nothing to delete.
+      </div>
+
+      <h2>1. Data you may have given us, and how to remove it</h2>
+
+      <h2 style="font-size:1rem">a) You submitted the contact form</h2>
+      <p>
+        Your name, e-mail, phone number and message are stored so a committee
+        member can reply. To have them deleted:
+      </p>
+      <ol>
+        <li>E-mail <strong>REPLACE_WITH_CONTACT_EMAIL</strong>.</li>
+        <li>Use the subject line <code>Deletion request — contact form</code>.</li>
+        <li>Include the e-mail address you submitted the form with, so we can
+            identify the correct rows and not someone else's.</li>
+        <li>We delete the message rows and the associated IP-hash rate-limit rows
+            within <strong>30 days</strong> and confirm to you by e-mail.</li>
+      </ol>
+
+      <h2 style="font-size:1rem">b) You subscribed to push notifications</h2>
+      <p>You can remove this yourself, immediately, in two ways:</p>
+      <ul>
+        <li><strong>In the app:</strong> open the notification panel and choose
+            <em>Unsubscribe</em>. This deletes your push endpoint from our
+            database at once.</li>
+        <li><strong>In the browser:</strong> clear site data for
+            <code>omkarsamithi.com</code> (Chrome → Site settings → Clear data).
+            This removes the subscription, the service-worker cache and your
+            language and theme choices from your device.</li>
+      </ul>
+      <p>
+        If you would rather we deleted it server-side, e-mail
+        <strong>REPLACE_WITH_CONTACT_EMAIL</strong> with the subject
+        <code>Deletion request — push subscription</code>.
+      </p>
+
+      <h2 style="font-size:1rem">c) You are an administrator (committee member)</h2>
+      <p>
+        The editing dashboard is reached by signing in with Google, and only
+        e-mail addresses on an explicit allow-list are granted access. To delete
+        administrator access and its data:
+      </p>
+      <ol>
+        <li>E-mail <strong>REPLACE_WITH_CONTACT_EMAIL</strong> with the subject
+            <code>Deletion request — administrator access</code>, from the
+            e-mail address that has access.</li>
+        <li>We remove that address from the allow-list, which ends access
+            immediately on the next sign-in attempt.</li>
+        <li>We delete the stored administrator e-mail record.</li>
+        <li>To also revoke the app's access to your Google account, visit
+            <a href="https://myaccount.google.com/permissions">Google's
+            third-party app permissions page</a> and remove Omkar Samithi /
+            Supabase from the list. This step is on Google's side and only you
+            can perform it.</li>
+      </ol>
+
+      <h2>2. Data we cannot delete on request</h2>
+      <ul>
+        <li><strong>Aggregate analytics</strong> held by Google Analytics. This is
+            not personally identifying and cannot be attributed back to you by
+            us. You can opt out with the
+            <a href="https://tools.google.com/dlpage/gaoptout">Google Analytics
+            opt-out browser add-on</a>.</li>
+        <li><strong>Web server logs</strong> held by our host, Vercel, which are
+            retained for a fixed period under their standard policy and are used
+            only for security and reliability.</li>
+        <li><strong>Content you published yourself</strong> as an administrator
+            (an event, a gallery photo, a program note). This is public community
+            content. Tell us if you want your name removed from it and we will.</li>
+      </ul>
+
+      <h2>3. Deleting the Android app</h2>
+      <p>
+        Uninstalling the Google Play app removes the app and everything it stored
+        on your device. It does <strong>not</strong> by itself delete a
+        contact-form message or a push subscription you created earlier — for
+        those, use section 1 above.
+      </p>
+
+      <h2>4. Response time</h2>
+      <p>
+        We act on every verified deletion request within <strong>30 days</strong>
+        and confirm completion by e-mail. We will never ask you for a password,
+        a one-time code, or payment in connection with a deletion request.
+      </p>
+
+      <p style="margin-top:32px">
+        See also: <a href="/privacy">Privacy Policy</a>
+      </p>
+
+      <hr />
+
+      <h1 class="kn">ಖಾತೆ ಮತ್ತು ದತ್ತಾಂಶ ಅಳಿಸುವಿಕೆ</h1>
+      <p class="meta kn">ಕೊನೆಯ ನವೀಕರಣ: <strong>REPLACE_WITH_DATE</strong></p>
+
+      <div class="note kn">
+        <strong>ಈ ಅಪ್ಲಿಕೇಶನ್‌ನಲ್ಲಿ ಸಾರ್ವಜನಿಕ ಬಳಕೆದಾರ ಖಾತೆಗಳಿಲ್ಲ.</strong>
+        ನೀವು ಕಾರ್ಯಕ್ರಮಗಳು, ಘಟನೆಗಳು, ಗ್ಯಾಲರಿ ಅಥವಾ ಧ್ವನಿಮುದ್ರಿಕೆಗಳನ್ನು
+        ಓದಲು ಎಂದಿಗೂ ನೋಂದಾಯಿಸಬೇಕಾಗಿಲ್ಲ. ನೀವು ನೋಡುವಷ್ಟೇ ಮಾಡಿದ್ದರೆ,
+        ನಿಮ್ಮ ಬಗ್ಗೆ ನಮ್ಮ ಬಳಿ ಯಾವುದೇ ಖಾತೆ ದತ್ತಾಂಶ ಇಲ್ಲ.
+      </div>
+
+      <h2 class="kn">ನೀವು ನೀಡಿದ ದತ್ತಾಂಶವನ್ನು ಅಳಿಸುವುದು ಹೇಗೆ</h2>
+      <ul class="kn">
+        <li><strong>ಸಂಪರ್ಕ ಫಾರ್ಮ್:</strong> <code>Deletion request — contact
+            form</code> ವಿಷಯದೊಂದಿಗೆ
+            <strong>REPLACE_WITH_CONTACT_EMAIL</strong> ಗೆ ಇಮೇಲ್ ಮಾಡಿ. ೩೦
+            ದಿನಗಳಲ್ಲಿ ಅಳಿಸಿ ಖಚಿತಪಡಿಸುತ್ತೇವೆ.</li>
+        <li><strong>ಪುಶ್ ಅಧಿಸೂಚನೆ:</strong> ಅಪ್ಲಿಕೇಶನ್‌ನಲ್ಲಿ
+            <em>Unsubscribe</em> ಆಯ್ಕೆ ಮಾಡಿ, ಅಥವಾ
+            <code>omkarsamithi.com</code> ನ ಸೈಟ್ ಡೇಟಾವನ್ನು ತೆರವುಗೊಳಿಸಿ.</li>
+        <li><strong>ನಿರ್ವಾಹಕ ಪ್ರವೇಶ:</strong>
+            <code>Deletion request — administrator access</code> ವಿಷಯದೊಂದಿಗೆ
+            ಇಮೇಲ್ ಮಾಡಿ; ನಿಮ್ಮ ಇಮೇಲ್ ಅನ್ನು ಅನುಮತಿ ಪಟ್ಟಿಯಿಂದ ತೆಗೆದುಹಾಕಲಾಗುವುದು.
+            Google ಖಾತೆಯ ಅನುಮತಿಗಳನ್ನು ರದ್ದುಗೊಳಿಸಲು
+            <a href="https://myaccount.google.com/permissions">Google
+            ಅನುಮತಿಗಳ ಪುಟ</a>ಕ್ಕೆ ಭೇಟಿ ನೀಡಿ.</li>
+      </ul>
+
+      <p class="kn">
+        ಪ್ರತಿ ಪರಿಶೀಲಿತ ಅಳಿಸುವಿಕೆ ವಿನಂತಿಯನ್ನು <strong>೩೦ ದಿನಗಳಲ್ಲಿ</strong>
+        ಪೂರ್ಣಗೊಳಿಸಿ ಇಮೇಲ್ ಮೂಲಕ ಖಚಿತಪಡಿಸುತ್ತೇವೆ. ಅಳಿಸುವಿಕೆಗಾಗಿ ನಾವು
+        ಎಂದಿಗೂ ಪಾಸ್‌ವರ್ಡ್, ಒನ್-ಟೈಮ್ ಕೋಡ್ ಅಥವಾ ಹಣವನ್ನು
+        ಕೇಳುವುದಿಲ್ಲ.
+      </p>
+
+      <p class="meta kn">
+        ಇದನ್ನೂ ನೋಡಿ: <a href="/privacy">ಗೌಪ್ಯತಾ ನೀತಿ</a> · ಎರಡೂ ಆವೃತ್ತಿಗಳ
+        ನಡುವೆ ವ್ಯತ್ಯಾಸವಿದ್ದಲ್ಲಿ, ಇಂಗ್ಲಿಷ್ ಪಠ್ಯವೇ ಮಾನ್ಯ.
+      </p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,327 @@
+/* ==========================================================================
+   Reset, ground, and the typographic system
+   --------------------------------------------------------------------------
+   Typography is the load-bearing element of this design, so it gets the most
+   comment space in the stylesheet. The rules below are not decoration: each one
+   fixes a specific way a page otherwise looks unfinished.
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; padding: 0; }
+
+html {
+  scroll-behavior: smooth;
+  /* The nav is fixed, so an in-page anchor would otherwise hide its own target
+     underneath it. */
+  scroll-padding-top: calc(var(--nav-h) + var(--s-5));
+  -webkit-text-size-adjust: 100%;
+  /* Stop Chrome/Firefox inflating text in landscape on a short viewport. */
+  text-size-adjust: 100%;
+}
+
+body {
+  position: relative;
+  /* svh, not vh: on iOS the collapsed URL bar is part of vh, so a 100vh body is
+     taller than the visible viewport and produces a small dead overscroll at the
+     bottom of short pages. */
+  min-height: 100svh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  font-weight: 400;
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  /* Horizontal overflow on a phone is the fastest way a redesign reads as
+     broken. Clipped once, at the root, instead of patched per component. */
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  /* Ligatures and real small capitals where the face offers them; oldstyle
+     figures OFF, because tabular lining figures are what a date block needs. */
+  font-feature-settings: "liga" 1, "kern" 1, "calt" 1;
+  font-variant-numeric: lining-nums proportional-nums;
+  transition: background-color var(--t-med) var(--ease-out), color var(--t-med) var(--ease-out);
+}
+
+#root { position: relative; z-index: 2; }
+
+::selection { background: var(--accent); color: var(--bg-deep); }
+
+a { color: inherit; text-decoration: none; }
+img, svg, video { display: block; max-width: 100%; }
+button, input, textarea, select { font: inherit; color: inherit; }
+ul, ol { list-style: none; }
+
+/* ==========================================================================
+   Headings
+   --------------------------------------------------------------------------
+   Cormorant Garamond is a high-contrast revival. Two consequences drive every
+   rule here:
+
+   1. It runs SMALL for its point size, so the display steps are set larger than
+      the same optical size in a text face.
+   2. Its hairlines disappear when synthesised bold. Weight stays at 300-400 for
+      large sizes and only rises to 500-600 below about 24px, where the strokes
+      are thick enough to carry it. Emphasis at display size comes from SCALE and
+      from the single italic accent word — never from weight.
+
+   Tracking tightens as size grows. That is optical, not arbitrary: at 100px the
+   same absolute letter gap reads as a chasm, and at 12px it reads as cramped.
+   ========================================================================== */
+h1, h2, h3, h4, .display {
+  font-family: var(--font-display);
+  font-weight: 300;
+  color: var(--text);
+  /* Balance stops an orphaned last word on a wrapped headline, which is the most
+     common single tell of an unart-directed page. */
+  text-wrap: balance;
+  font-feature-settings: "liga" 1, "dlig" 1, "kern" 1;
+}
+
+:root[data-theme="light"] h1,
+:root[data-theme="light"] h2,
+:root[data-theme="light"] h3,
+:root[data-theme="light"] h4,
+:root[data-theme="light"] .display { color: var(--ink-display); }
+
+h1 { font-size: var(--fs-hero); line-height: var(--lh-hero); letter-spacing: var(--ls-hero); }
+h2 { font-size: var(--fs-h2);   line-height: var(--lh-h2);   letter-spacing: var(--ls-h2); }
+h3 { font-size: var(--fs-h3);   line-height: var(--lh-h3);   letter-spacing: var(--ls-h3); }
+/* h4 is the smallest heading in the scale, so it is the one place the display
+   face goes to 500 unconditionally: at this size Cormorant's hairlines are too
+   thin to hold their shape, and synthesised bold is what makes a display serif
+   look cheap. Larger headings stay at 300-400 and take their emphasis from scale
+   and from a single italic accent word instead. */
+h4 { font-size: var(--fs-h4); line-height: 1.24; letter-spacing: -0.004em; font-weight: 500; }
+
+b, strong { font-weight: 600; }
+
+/* A page-level title is the one place the display face goes to 400: it has to
+   carry the page alone, without a surrounding composition. */
+.page-title { font-weight: 400; }
+
+/* ==========================================================================
+   Kannada
+   --------------------------------------------------------------------------
+   Kannada is set as carefully as English, not fallen back to. Four rules, each
+   with a reason:
+
+   1. LINE HEIGHT 1.9 for body. Kannada carries tall vowel signs above and below
+      the baseline — ೃ ೂ ೄ — and a Latin 1.72 clips them. This is the single most
+      visible defect in a bilingual site that reuses its Latin leading.
+   2. TRACKING ALWAYS NORMAL. Letter-spacing pulls conjunct consonants apart from
+      their subjoined forms and separates a vowel sign from its syllable. So the
+      eyebrows, which get +0.24em in Latin, get none in Kannada.
+   3. NO CASE TRANSFORM. text-transform is a no-op on Kannada, but uppercase is
+      never applied, so a mixed EN/KN label cannot come out half-tracked.
+   4. ITS OWN SERIF. Noto Serif Kannada, not the Latin display face: Cormorant
+      has no Kannada glyphs at all, and a device-default fallback is how a phone
+      ends up showing boxes.
+   ========================================================================== */
+[lang="kn"] {
+  font-family: var(--font-kn-body);
+  line-height: 1.9;
+  letter-spacing: normal;
+  font-feature-settings: "kern" 1;
+}
+
+/* The block above states the rule but could not enforce it. `[lang="kn"]` is
+   (0,1,0) — the same specificity as a component class — and components.css is
+   imported AFTER base.css, so `.brand-name { letter-spacing: .03em }` and
+   `.fine-note--muted { font-style: italic }` won by source order. Measured in a
+   real browser at 390 and 1440 that left 29 Kannada nodes carrying Latin
+   tracking and 2 synthesised into an oblique that Kannada does not have.
+
+   One element selector raises this to (0,1,1), which beats every component class
+   that sets tracking or italics, without reaching for !important and without
+   touching the component rules themselves. */
+/* (0,1,1) beat the single-class component rules and took 29 offenders down to
+   10 — but `.pillar-block h3 { letter-spacing: -0.02em }` and
+   `.featured-body h3` in later stylesheets are (0,1,2) and still won, leaving
+   Kannada headings with Latin tracking tightened onto a script whose
+   consonant clusters need the space. Doubling the attribute selector reaches
+   (0,2,1), above every descendant rule in pages.css and components.css, and
+   `:lang(kn)` (unlike `[lang="kn"]`) also matches descendants that inherit the
+   language without carrying the attribute themselves. */
+html :lang(kn):lang(kn), html [lang="kn"][lang="kn"] {
+  letter-spacing: normal;
+  font-style: normal;
+}
+
+h1[lang="kn"], h2[lang="kn"], h3[lang="kn"], h4[lang="kn"],
+.display[lang="kn"], [lang="kn"] h1, [lang="kn"] h2, [lang="kn"] h3 {
+  font-family: var(--font-kn-display);
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+
+/* Kannada display needs a size bump too — Noto Serif Kannada sits visually
+   smaller than Cormorant at the same px, so equal sizes would make the Kannada
+   page look a step quieter than the English one. */
+h1[lang="kn"] { font-size: calc(var(--fs-hero) * 0.72); line-height: 1.28; }
+h2[lang="kn"] { font-size: calc(var(--fs-h2) * 0.78); line-height: 1.34; }
+h3[lang="kn"] { font-size: calc(var(--fs-h3) * 0.88); }
+
+/* ==========================================================================
+   Layout primitives
+   ========================================================================== */
+.shell {
+  width: 100%;
+  max-width: var(--maxw);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.shell-text { max-width: var(--maxw-text); }
+
+.section { padding-block: var(--section-y); position: relative; }
+.section-tight { padding-block: clamp(56px, 7vh, 96px); }
+
+/* ==========================================================================
+   The eyebrow
+   --------------------------------------------------------------------------
+   Set in Jost capitals at 11px with 0.24em tracking — not in a mono face. Using
+   the body family for the label keeps the system to two Latin faces, which is
+   what stops a page looking like it was assembled from five libraries.
+   ========================================================================== */
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-family: var(--font-body);
+  font-size: var(--fs-eyebrow);
+  font-weight: 500;
+  letter-spacing: var(--ls-eyebrow);
+  text-transform: uppercase;
+  color: var(--accent-text);
+  line-height: 1.4;
+}
+.eyebrow::before {
+  content: "";
+  width: 28px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.5;
+  flex: none;
+}
+/* Kannada eyebrows drop the tracking and the case, per rule 2 and 3 above. */
+.eyebrow[lang="kn"] {
+  font-family: var(--font-kn-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  line-height: 1.7;
+}
+
+/* ==========================================================================
+   The accent word
+   --------------------------------------------------------------------------
+   One per heading, never two. Cormorant's italic is a genuinely different
+   drawing, not a slanted roman, so this reads as emphasis rather than as a font
+   that failed to load.
+   ========================================================================== */
+.accent-word {
+  position: relative;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--accent-text);
+}
+.accent-word::after {
+  content: "";
+  position: absolute;
+  left: 0.02em; right: 0.02em;
+  bottom: 0.04em;
+  height: 0.055em;
+  min-height: 2px;
+  background: var(--accent);
+  opacity: 0.4;
+  border-radius: 1px;
+}
+
+/* ==========================================================================
+   Body copy
+   ========================================================================== */
+.lede {
+  font-size: var(--fs-lede);
+  font-weight: 300;
+  line-height: var(--lh-lede);
+  color: var(--text-2);
+  /* 60ch is the longest measure that still lets the eye find the next line
+     without a saccade miss. Every prose block in the app is capped at it. */
+  max-width: 60ch;
+}
+
+.prose { max-width: var(--maxw-text); font-size: var(--fs-body); line-height: 1.8; color: var(--text-2); }
+.prose p + p { margin-top: 1.15em; }
+.prose[lang="kn"] { line-height: 2; }
+
+/* The first paragraph of the About page takes a drop capital. It is set in the
+   display face with a float, so it never disturbs the measure of the text
+   beside it, and it is suppressed in Kannada, where an enlarged initial
+   consonant is not a convention and would look like a typesetting error. */
+.prose--dropcap > p:first-of-type::first-letter {
+  float: left;
+  font-family: var(--font-display);
+  font-size: 3.55em;
+  font-weight: 400;
+  line-height: 0.82;
+  padding-right: 0.09em;
+  margin-top: 0.06em;
+  color: var(--accent-text);
+}
+.prose--dropcap[lang="kn"] > p:first-of-type::first-letter {
+  float: none;
+  font-size: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+}
+
+
+.label {
+  font-family: var(--font-body);
+  font-size: var(--fs-eyebrow);
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.label[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: var(--fs-micro); }
+
+/* Tabular figures wherever numbers align in a column — dates, counts. */
+.tnum { font-variant-numeric: lining-nums tabular-nums; }
+
+/* ==========================================================================
+   Focus and skip link
+   ========================================================================== */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: var(--r-xs);
+}
+
+.skip-link {
+  position: fixed;
+  left: var(--s-4);
+  top: var(--s-4);
+  z-index: 400;
+  padding: 11px 20px;
+  background: var(--accent);
+  color: var(--bg-deep);
+  border-radius: var(--r-pill);
+  font-weight: 600;
+  font-size: var(--fs-small);
+  /* Off screen by transform, not by `top`: animating `top` is a layout
+     property and would reflow every frame of the reveal. */
+  transform: translate3d(0, -180%, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--t-fast) var(--ease-expo), opacity var(--t-fast) var(--ease-out);
+}
+.skip-link:focus { transform: none; opacity: 1; pointer-events: auto; }

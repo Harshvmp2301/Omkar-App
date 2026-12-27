@@ -1,0 +1,258 @@
+From a9f7c88ac145926aeefc047db9cec5f7e3adb776 Mon Sep 17 00:00:00 2001
+From: packager <a@b.c>
+Date: Tue, 13 Oct 2026 14:54:59 +0000
+Subject: [PATCH] The domain becomes canonical: omkarsamithi.com everywhere the
+ old host stood, one honest sitemap entry, and the old host answers 308 (round
+ 41)
+
+The owner bought omkarsamithi.com and both hosts now serve the same
+app, which Google reads as duplicate content. The canonical host
+becomes the domain, everywhere a URL is printed for machines:
+
+  - sitemap.xml shrinks to ONE entry, https://omkarsamithi.com/.
+    The four hash-fragment entries were protocol violations - the
+    sitemap spec forbids fragments, Google saw all five URLs as the
+    same page, and a hash router is one crawlable document anyway;
+  - robots.txt points its Sitemap: line at the domain;
+  - index.html: canonical, og:url, og:image, twitter:image and both
+    JSON-LD URLs move to the domain;
+  - manifest.webmanifest: start_url, scope and the four icon URLs
+    move to the domain - new installs are scoped to it;
+  - sw.js cache bumps omkar-cache-v1 -> v2 so installed devices pick
+    up the new shell and manifest;
+  - vercel.json gains one host-conditional 308: requests whose Host
+    is omkar-app.vercel.app answer from https://omkarsamithi.com with
+    the path preserved (browsers carry the fragment across);
+  - the sitemap guard test now pins the canonical domain, the absence
+    of fragments, and the absence of the old host.
+
+Gate for the owner before applying: open https://omkarsamithi.com and
+see the Omkar site - the redirect assumes the domain is wired to this
+Vercel project.
+---
+ index.html                      | 12 ++++-----
+ public/manifest.webmanifest     | 12 ++++-----
+ public/robots.txt               |  2 +-
+ public/sitemap.xml              |  6 +----
+ public/sw.js                    |  2 +-
+ tests/navigation-guards.test.js | 13 ++++++----
+ vercel.json                     | 43 ++++++++++++++++++++++++++++-----
+ 7 files changed, 60 insertions(+), 30 deletions(-)
+
+diff --git a/index.html b/index.html
+index f5f32e8..c391009 100644
+--- a/index.html
++++ b/index.html
+@@ -32,16 +32,16 @@
+     />
+ 
+     <!-- Social preview — absolute URLs required by scrapers -->
+-    <link rel="canonical" href="https://omkar-app.vercel.app/" />
++    <link rel="canonical" href="https://omkarsamithi.com/" />
+     <meta property="og:type" content="website" />
+-    <meta property="og:url" content="https://omkar-app.vercel.app/" />
++    <meta property="og:url" content="https://omkarsamithi.com/" />
+     <meta property="og:site_name" content="Omkar Samithi" />
+     <meta property="og:title" content="Omkar Samithi · Oman Karnataka Aradhana Samithi, Muscat" />
+     <meta
+       property="og:description"
+       content="Programs, upcoming events, festival calendar, recordings and seva opportunities — bilingual English & Kannada."
+     />
+-    <meta property="og:image" content="https://omkar-app.vercel.app/og-banner.jpg" />
++    <meta property="og:image" content="https://omkarsamithi.com/og-banner.jpg" />
+     <meta property="og:image:width" content="1200" />
+     <meta property="og:image:height" content="630" />
+     <meta
+@@ -54,7 +54,7 @@
+       name="twitter:description"
+       content="Programs, events, festival calendar and recordings — bilingual English & Kannada."
+     />
+-    <meta name="twitter:image" content="https://omkar-app.vercel.app/og-banner.jpg" />
++    <meta name="twitter:image" content="https://omkarsamithi.com/og-banner.jpg" />
+     <meta
+       name="twitter:image:alt"
+       content="Omkar Samithi emblem beside gold lettering — Omkar Samithi, Oman Karnataka Aradhana Samithi, Muscat, Oman — above a row of lit oil lamps."
+@@ -98,8 +98,8 @@
+         "@type": "Organization",
+         "name": "Omkar Samithi",
+         "alternateName": ["Oman Karnataka Aradhana Samithi", "ಓಂಕಾರ ಸಮಿತಿ"],
+-        "url": "https://omkar-app.vercel.app/",
+-        "logo": "https://omkar-app.vercel.app/icon-512.png",
++        "url": "https://omkarsamithi.com/",
++        "logo": "https://omkarsamithi.com/icon-512.png",
+         "description": "Karnataka cultural and devotional organisation in Muscat, Oman — programs, poojas, music and community.",
+         "address": {
+           "@type": "PostalAddress",
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+index 1b53d6a..6a4ff69 100644
+--- a/public/manifest.webmanifest
++++ b/public/manifest.webmanifest
+@@ -2,33 +2,33 @@
+   "name": "Omkar Samithi",
+   "short_name": "Omkar",
+   "description": "Bilingual community platform for Oman Karnataka Aradhana Samithi, Muscat",
+-  "start_url": "https://omkar-app.vercel.app/",
+-  "scope": "https://omkar-app.vercel.app/",
++  "start_url": "https://omkarsamithi.com/",
++  "scope": "https://omkarsamithi.com/",
+   "display": "standalone",
+   "background_color": "#170B10",
+   "theme_color": "#170B10",
+   "lang": "en",
+   "icons": [
+     {
+-      "src": "https://omkar-app.vercel.app/icon-192.png",
++      "src": "https://omkarsamithi.com/icon-192.png",
+       "sizes": "192x192",
+       "type": "image/png",
+       "purpose": "any"
+     },
+     {
+-      "src": "https://omkar-app.vercel.app/icon-512.png",
++      "src": "https://omkarsamithi.com/icon-512.png",
+       "sizes": "512x512",
+       "type": "image/png",
+       "purpose": "any"
+     },
+     {
+-      "src": "https://omkar-app.vercel.app/icon-maskable-512.png",
++      "src": "https://omkarsamithi.com/icon-maskable-512.png",
+       "sizes": "512x512",
+       "type": "image/png",
+       "purpose": "maskable"
+     },
+     {
+-      "src": "https://omkar-app.vercel.app/omkar-logo.png",
++      "src": "https://omkarsamithi.com/omkar-logo.png",
+       "sizes": "any",
+       "type": "image/png",
+       "purpose": "any"
+diff --git a/public/robots.txt b/public/robots.txt
+index ecd5585..6cd7bad 100644
+--- a/public/robots.txt
++++ b/public/robots.txt
+@@ -1,4 +1,4 @@
+ User-agent: *
+ Allow: /
+ 
+-Sitemap: https://omkar-app.vercel.app/sitemap.xml
++Sitemap: https://omkarsamithi.com/sitemap.xml
+diff --git a/public/sitemap.xml b/public/sitemap.xml
+index 987f9bf..b57dbd4 100644
+--- a/public/sitemap.xml
++++ b/public/sitemap.xml
+@@ -1,8 +1,4 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+-  <url><loc>https://omkar-app.vercel.app/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+-  <url><loc>https://omkar-app.vercel.app/#/events</loc><priority>0.8</priority></url>
+-  <url><loc>https://omkar-app.vercel.app/#/gallery</loc><priority>0.8</priority></url>
+-  <url><loc>https://omkar-app.vercel.app/#/seva</loc><priority>0.7</priority></url>
+-  <url><loc>https://omkar-app.vercel.app/#/about</loc><priority>0.6</priority></url>
++  <url><loc>https://omkarsamithi.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+ </urlset>
+diff --git a/public/sw.js b/public/sw.js
+index 947d8f2..eeac2ba 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,7 +1,7 @@
+ // Minimal offline-first service worker for Omkar Samithi.
+ // Strategy: network-first (always try the network), cache successful same-origin
+ // GET responses as a fallback so the app opens offline after the first visit.
+-const CACHE = "omkar-cache-v1";
++const CACHE = "omkar-cache-v2";
+ 
+ // Pre-cache the app shell so the FIRST offline visit works (audit E17),
+ // not only after a second visit.
+diff --git a/tests/navigation-guards.test.js b/tests/navigation-guards.test.js
+index b42da93..7f61d21 100644
+--- a/tests/navigation-guards.test.js
++++ b/tests/navigation-guards.test.js
+@@ -542,11 +542,14 @@ describe("the sitemap advertises only what exists", () => {
+     expect(xml).not.toContain("donate");
+   });
+ 
+-  it("lists the root and the four real tabs", () => {
+-    expect(xml).toContain("https://omkar-app.vercel.app/</loc>");
+-    for (const tab of ["events", "gallery", "seva", "about"]) {
+-      expect(xml, tab).toContain(`#/${tab}`);
+-    }
++  it("names the canonical domain once, with no fragments", () => {
++    // Round 41: omkarsamithi.com became the canonical host. Hash
++    // fragments are forbidden by the sitemap protocol, and the hash
++    // router's tabs are one crawlable document, so the honest sitemap
++    // is the single root URL on the canonical domain.
++    expect(xml).toContain("https://omkarsamithi.com/</loc>");
++    expect(xml).not.toContain("#/");
++    expect(xml).not.toContain("omkar-app.vercel.app");
+   });
+ });
+ 
+diff --git a/vercel.json b/vercel.json
+index e1392f0..821260f 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -10,23 +10,54 @@
+     {
+       "source": "/sw.js",
+       "headers": [
+-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
++        {
++          "key": "Cache-Control",
++          "value": "no-cache, no-store, must-revalidate"
++        }
+       ]
+     },
+     {
+       "source": "/manifest.webmanifest",
+       "headers": [
+-        { "key": "Content-Type", "value": "application/manifest+json" },
+-        { "key": "Cache-Control", "value": "public, max-age=3600" }
++        {
++          "key": "Content-Type",
++          "value": "application/manifest+json"
++        },
++        {
++          "key": "Cache-Control",
++          "value": "public, max-age=3600"
++        }
+       ]
+     },
+     {
+       "source": "/(.*)",
+       "headers": [
+-        { "key": "X-Content-Type-Options", "value": "nosniff" },
+-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
++        {
++          "key": "X-Content-Type-Options",
++          "value": "nosniff"
++        },
++        {
++          "key": "X-Frame-Options",
++          "value": "SAMEORIGIN"
++        },
++        {
++          "key": "Referrer-Policy",
++          "value": "strict-origin-when-cross-origin"
++        }
+       ]
+     }
++  ],
++  "redirects": [
++    {
++      "source": "/:path*",
++      "has": [
++        {
++          "type": "host",
++          "value": "omkar-app.vercel.app"
++        }
++      ],
++      "destination": "https://omkarsamithi.com/:path*",
++      "permanent": true
++    }
+   ]
+ }
+-- 
+2.39.5
+

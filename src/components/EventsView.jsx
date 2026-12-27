@@ -3,6 +3,7 @@ import { User, MapPin, Bell, BellRing, CalendarPlus, Clock } from "lucide-react"
 import { eventSchemaOrg, jsonLdText } from "../utils/events.js";
 import { dateParts, countdownLabel, formatFullDate, downloadIcs } from "../utils/calendar.js";
 import FestivalCalendar from "./FestivalCalendar.jsx";
+import { useMuscatToday } from "../utils/useMuscatToday.js";
 
 /**
  * The program list and the festival calendar below it.
@@ -21,7 +22,12 @@ import FestivalCalendar from "./FestivalCalendar.jsx";
  * says so, in both languages.
  */
 export default function EventsView({ t, lang, events, notify, onToggleNotify, flash }) {
-  const today = new Date().toISOString().slice(0, 10);
+  /* Section 12: "past" is judged against today IN MUSCAT, and it stays correct
+     on a page left open overnight — the hook re-reads the date at Muscat
+     midnight. `new Date().toISOString().slice(0, 10)` answered in UTC, so for
+     four hours every evening an Indian reader saw a program that had not yet
+     happened in Oman marked as already past. */
+  const today = useMuscatToday();
 
   const handleIcs = (e) => {
     const ok = downloadIcs({

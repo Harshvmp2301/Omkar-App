@@ -1,4 +1,5 @@
 import NextProgram from "./NextProgram.jsx";
+import ProgramSlot from "./ProgramSlot.jsx";
 import WhatWeDo from "./WhatWeDo.jsx";
 import GalleryStrip from "./GalleryStrip.jsx";
 import WatchStacks from "./WatchStacks.jsx";
@@ -28,6 +29,12 @@ export default function ContentHub({ t, lang, events = [], onTab, flash }) {
         onViewAll={() => onTab("events")}
         flash={flash}
       />
+
+      {/* The upcoming-programmes slot: always present on the homepage, so the
+          page always shows WHERE the next programme will appear. With real
+          upcoming programmes it lists them; with none announced it holds a
+          clearly-badged demo slot instead of collapsing to nothing. */}
+      <ProgramSlot t={t} lang={lang} events={events} onOpenCalendar={() => onTab("events")} />
 
       <WhatWeDo t={t} />
 

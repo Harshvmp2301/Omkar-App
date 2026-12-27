@@ -1,0 +1,102 @@
+From c196d8b9241258fc787f56a36ce40f592c76cede Mon Sep 17 00:00:00 2001
+From: packager <a@b.c>
+Date: Tue, 13 Oct 2026 17:38:54 +0000
+Subject: [PATCH] Analytics on the canonical host: the owner's GA property
+ loads only on omkarsamithi.com, and the cache bumps to v3 (round 42)
+
+The owner's last open checklist item: Google Analytics for the live
+site. The property is G-NKV9DZ5W9B, its stream registered against
+https://omkarsamithi.com.
+
+  - index.html gains the gtag.js loader, wrapped in a hostname gate:
+    the tag fires on omkarsamithi.com (and www.) and nowhere else, so
+    preview URLs and the retired omkar-app.vercel.app origin never
+    report into the property;
+  - sw.js bumps omkar-cache-v2 -> v3 so installed devices pick up the
+    new shell on their normal close/reopen cycle;
+  - tests/round42-analytics.test.js pins the measurement id (loader
+    and config), the hostname gate, and the cache bump.
+
+The Measurement ID is public by design - it ships with every page
+view - so it lives in the source like any site's.
+---
+ index.html                      | 17 +++++++++++++++++
+ public/sw.js                    |  2 +-
+ tests/round42-analytics.test.js | 24 ++++++++++++++++++++++++
+ 3 files changed, 42 insertions(+), 1 deletion(-)
+ create mode 100644 tests/round42-analytics.test.js
+
+diff --git a/index.html b/index.html
+index c391009..25c6271 100644
+--- a/index.html
++++ b/index.html
+@@ -26,6 +26,23 @@
+       })();
+     </script>
+     <meta name="color-scheme" content="light dark" />
++
++    <!-- Google Analytics (round 42) — the owner's property G-NKV9DZ5W9B.
++         Fires only on the canonical host, so preview URLs and the retired
++         omkar-app.vercel.app origin never report into the property. -->
++    <script>
++      (function () {
++        if (!/^(www\.)?omkarsamithi\.com$/.test(window.location.hostname)) return;
++        var s = document.createElement("script");
++        s.async = true;
++        s.src = "https://www.googletagmanager.com/gtag/js?id=G-NKV9DZ5W9B";
++        document.head.appendChild(s);
++        window.dataLayer = window.dataLayer || [];
++        window.gtag = function () { window.dataLayer.push(arguments); };
++        window.gtag("js", new Date());
++        window.gtag("config", "G-NKV9DZ5W9B");
++      })();
++    </script>
+     <meta
+       name="description"
+       content="Omkar Samithi — bilingual (English/Kannada) community platform for the Oman Karnataka Aradhana Samithi, Muscat. Programs, events, recordings and festival notes."
+diff --git a/public/sw.js b/public/sw.js
+index eeac2ba..85ae7e7 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,7 +1,7 @@
+ // Minimal offline-first service worker for Omkar Samithi.
+ // Strategy: network-first (always try the network), cache successful same-origin
+ // GET responses as a fallback so the app opens offline after the first visit.
+-const CACHE = "omkar-cache-v2";
++const CACHE = "omkar-cache-v3";
+ 
+ // Pre-cache the app shell so the FIRST offline visit works (audit E17),
+ // not only after a second visit.
+diff --git a/tests/round42-analytics.test.js b/tests/round42-analytics.test.js
+new file mode 100644
+index 0000000..0304119
+--- /dev/null
++++ b/tests/round42-analytics.test.js
+@@ -0,0 +1,24 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++
++const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
++const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
++
++describe("round 42 — analytics on the canonical host only", () => {
++  it("loads gtag with the owner's measurement id, twice (src + config)", () => {
++    expect(html).toContain("googletagmanager.com/gtag/js?id=G-NKV9DZ5W9B");
++    expect(html).toContain('window.gtag("config", "G-NKV9DZ5W9B")');
++  });
++
++  it("gates the tag to omkarsamithi.com (with optional www)", () => {
++    // preview URLs and the retired vercel.app host must never report
++    expect(html).toContain(
++      'if (!/^(www\\.)?omkarsamithi\\.com$/.test(window.location.hostname)) return;'
++    );
++  });
++
++  it("bumps the service-worker cache so devices pick up the new shell", () => {
++    expect(sw).toContain('"omkar-cache-v3"');
++    expect(sw).not.toContain('"omkar-cache-v2"');
++  });
++});
+-- 
+2.39.5
+

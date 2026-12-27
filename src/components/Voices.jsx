@@ -8,6 +8,9 @@
  */
 export default function Voices({ t, narrow = false }) {
   const voices = t.voices || [];
+  /* An empty Voices section hides rather than shipping an empty shell: no
+     heading over nothing while the next distinguished voices are identified. */
+  if (!voices.length) return null;
   const group = (key) => voices.filter((v) => v.group === key);
 
   const list = (key, label, program) => {
@@ -43,7 +46,6 @@ export default function Voices({ t, narrow = false }) {
         {list("scholars", t.voicesScholars, t.voicesProgramScholars)}
         {list("artists", t.voicesArtists, t.voicesProgramArtists)}
       </div>
-      <p className="voices-note">{t.aboutAward}</p>
     </section>
   );
 }

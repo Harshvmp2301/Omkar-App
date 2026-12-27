@@ -1,0 +1,417 @@
+From b4031330a19a2321b416230a0b29b3897aff3309 Mon Sep 17 00:00:00 2001
+From: P <p@l>
+Date: Sat, 17 Oct 2026 12:31:56 +0000
+Subject: [PATCH] The feeds come back to life; the homepage leads with the
+ newest event; the gallery survives its own success (round 56)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Three fixes from the 2026-10-16 audit, one patch:
+
+- CSP (audit A1, critical): production script-src/connect-src never allowed
+  the feeds the app itself dials — the blog's JSONP host and googleapis.com —
+  so every live-feed attempt was silently blocked and the curated fallbacks
+  masqueraded as current. Both hosts are now allowed, and a test pins every
+  host the feed modules use into the CSP string so the two can never drift
+  apart silently again.
+- Homepage strip (audit B2 + the owner's ruling): "From Our Gallery" shows
+  the NEWEST blog post's photographs, in the post's own order — the most
+  recent event is the highlight, never a random mix. The lead tile names the
+  event once; the rest stay quiet. Empty stream → the curated six, as before.
+- Gallery at scale (audit B1): with the blog sync now live the table holds
+  hundreds of photos — the grid pages in batches of 24 ("Load more"), and
+  past 12 photos the lightbox swaps its dot row for a "5 / 212" counter.
+  The curated set keeps arrows + dots, the round-21 device contract.
+
+No SQL, no env changes, no new dependencies. Vercel redeploys on push.
+---
+ src/components/GalleryStrip.jsx       |  27 +++++-
+ src/components/GalleryView.jsx        |  58 ++++++++++---
+ src/data/content.js                   |   4 +
+ src/styles.css                        |  18 ++++
+ src/utils/gallery.js                  |  37 ++++++++
+ tests/round56-strip-scale-csp.test.js | 116 ++++++++++++++++++++++++++
+ vercel.json                           |   2 +-
+ 7 files changed, 245 insertions(+), 17 deletions(-)
+ create mode 100644 tests/round56-strip-scale-csp.test.js
+
+diff --git a/src/components/GalleryStrip.jsx b/src/components/GalleryStrip.jsx
+index c3d9069..619829a 100644
+--- a/src/components/GalleryStrip.jsx
++++ b/src/components/GalleryStrip.jsx
+@@ -1,5 +1,6 @@
++import { useEffect, useState } from "react";
+ import { ArrowRight } from "lucide-react";
+-import { GALLERY_SIZES, gallerySrcSet } from "../utils/gallery.js";
++import { GALLERY_SIZES, gallerySrcSet, loadStripPhotos } from "../utils/gallery.js";
+ 
+ /**
+  * Photography, given room to be the point.
+@@ -9,9 +10,26 @@ import { GALLERY_SIZES, gallerySrcSet } from "../utils/gallery.js";
+  * composition rather than a grid of equals — with one way through to the whole
+  * gallery. Every tile opens that tab rather than duplicating the lightbox, so
+  * there is a single place where photos are viewed.
++ *
++ * Round 56, the owner's ruling: the tiles are the NEWEST blog post's
++ * photographs — the most recent event is the highlight, never a random mix.
++ * With an empty blog stream (before the first sync, no database) the strip
++ * stays the curated six, in the language being read.
+  */
+ export default function GalleryStrip({ t, onOpenGallery }) {
+-  const items = (t.galleryItems || []).slice(0, 6);
++  const [strip, setStrip] = useState(null);
++
++  useEffect(() => {
++    let alive = true;
++    loadStripPhotos().then((items) => {
++      if (alive) setStrip(items);
++    });
++    return () => {
++      alive = false;
++    };
++  }, []);
++
++  const items = (strip || t.galleryItems).slice(0, 6);
+   if (items.length === 0) return null;
+ 
+   const [lead, ...rest] = items;
+@@ -29,7 +47,10 @@ export default function GalleryStrip({ t, onOpenGallery }) {
+           each tile offers the width ladder it can actually use — see
+           GALLERY_SIZES in utils/gallery.js. `src` stays the original for
+           browsers without srcset; the box is sized by CSS (aspect-ratio), so
+-          the smaller candidates cannot shift the layout. */}
++          the smaller candidates cannot shift the layout. A blog photograph
++          has no generated ladder — gallerySrcSet returns undefined for it
++          and the tile paints its stored 480px thumbnail, which is exactly
++          the size these boxes need. */}
+       <img
+         src={item.src}
+         srcSet={gallerySrcSet(item.src)}
+diff --git a/src/components/GalleryView.jsx b/src/components/GalleryView.jsx
+index 5119ad4..9dcad03 100644
+--- a/src/components/GalleryView.jsx
++++ b/src/components/GalleryView.jsx
+@@ -34,6 +34,14 @@ export default function GalleryView({ t, lang }) {
+   // "image failed" text. A caption is the best one; where there is none, a
+   // plain label still beats an unlabelled button.
+   const labelFor = (item) => item.caption || t.photoLabel;
++  /* Round 56: a blog-fed gallery can hold hundreds of photographs. The grid
++     shows them a batch at a time (the DOM stays small whatever the table
++     grows to), and the lightbox swaps its row of dots for a plain counter
++     past DOTS_MAX photos — a dot row hundreds wide is not a control. The
++     curated eight keep arrows + dots, the round-21 device contract. */
++  const PAGE = 24;
++  const DOTS_MAX = 12;
++  const [limit, setLimit] = useState(PAGE);
+   const [openIndex, setOpenIndex] = useState(null);
+   const [retry, setRetry] = useState(0);
+   const [loaded, setLoaded] = useState({}); // src → decoded
+@@ -89,7 +97,7 @@ export default function GalleryView({ t, lang }) {
+       </div>
+ 
+       <div className="gallery-grid reveal">
+-        {items.map((item, i) => (
++        {items.slice(0, limit).map((item, i) => (
+           <button
+             key={item.id}
+             type="button"
+@@ -128,6 +136,18 @@ export default function GalleryView({ t, lang }) {
+         ))}
+       </div>
+ 
++      {items.length > limit ? (
++        <div className="gallery-more">
++          <button
++            type="button"
++            className="btn-quiet"
++            onClick={() => setLimit((l) => l + PAGE)}
++          >
++            {t.loadMore}
++          </button>
++        </div>
++      ) : null}
++
+       {/* Rendered into <body>, not into this view. The view is wrapped in an entrance
+           animation, and anything that leaves a transform behind on an ancestor makes
+           it the containing block for `position: fixed` — which is how this viewer
+@@ -231,18 +251,30 @@ export default function GalleryView({ t, lang }) {
+             <button type="button" className="lightbox-nav right" onClick={next} aria-label={t.nextPhoto}>
+               <ChevronRight size={28} aria-hidden="true" />
+             </button>
+-            <div className="lightbox-dots">
+-              {items.map((item, i) => (
+-                <button
+-                  key={item.id}
+-                  type="button"
+-                  className={`dot ${i === openIndex ? "on" : ""}`}
+-                  onClick={() => setOpenIndex(i)}
+-                  aria-label={`${i + 1} / ${items.length}`}
+-                  aria-current={i === openIndex}
+-                />
+-              ))}
+-            </div>
++            {items.length <= DOTS_MAX ? (
++              <div className="lightbox-dots">
++                {items.map((item, i) => (
++                  <button
++                    key={item.id}
++                    type="button"
++                    className={`dot ${i === openIndex ? "on" : ""}`}
++                    onClick={() => setOpenIndex(i)}
++                    aria-label={`${i + 1} / ${items.length}`}
++                    aria-current={i === openIndex}
++                  />
++                ))}
++              </div>
++            ) : (
++              <p
++                className="lightbox-count"
++                role="status"
++                aria-label={t.photoPosition
++                  .replaceAll("{index}", String(openIndex + 1))
++                  .replaceAll("{total}", String(items.length))}
++              >
++                {openIndex + 1} / {items.length}
++              </p>
++            )}
+           </div>,
+           document.body
+         )}
+diff --git a/src/data/content.js b/src/data/content.js
+index 200b803..39f1e87 100644
+--- a/src/data/content.js
++++ b/src/data/content.js
+@@ -151,6 +151,8 @@ export const translations = {
+     photoFailed: "Photo unavailable",
+     tryAgain: "Try again",
+     photoLabel: "Photo",
++    loadMore: "Load more photos",
++    photoPosition: "Photo {index} of {total}",
+     emailOpensNote:
+       "Your details go to the Samithi team and are kept private. No payment is taken on this site.",
+     formSent: "Thank you! Your details were sent — we'll be in touch soon.",
+@@ -393,6 +395,8 @@ export const translations = {
+     photoFailed: "ಛಾಯಾಚಿತ್ರ ಲಭ್ಯವಿಲ್ಲ",
+     tryAgain: "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
+     photoLabel: "ಛಾಯಾಚಿತ್ರ",
++    loadMore: "ಇನ್ನಷ್ಟು ಫೋಟೋಗಳು",
++    photoPosition: "ಚಿತ್ರ {index} / {total}",
+     emailOpensNote:
+       "ನಿಮ್ಮ ಮಾಹಿತಿ ಸಮಿತಿಯ ತಂಡಕ್ಕೆ ತಲುಪುತ್ತದೆ; ಅದನ್ನು ಗೌಪ್ಯವಾಗಿ ಇಡಲಾಗುತ್ತದೆ. ಈ ಸೈಟ್‌ನಲ್ಲಿ ಯಾವುದೇ ಪಾವತಿ ಸ್ವೀಕರಿಸುವುದಿಲ್ಲ.",
+     formSent: "ಧನ್ಯವಾದಗಳು! ನಿಮ್ಮ ಮಾಹಿತಿ ಕಳುಹಿಸಲಾಗಿದೆ — ಶೀಘ್ರದಲ್ಲಿ ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತೇವೆ.",
+diff --git a/src/styles.css b/src/styles.css
+index a4ae28d..027dca5 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -923,6 +923,24 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+ }
+ .lightbox-dots .dot.on { background: var(--gold-bright); }
+ 
++/* Round 56: the blog-fed gallery — the grid pages in batches, and past the
++   dot limit the lightbox wears a counter instead of a row of hundreds of
++   dots. The counter sits exactly where the dot row sat; it is not a
++   control, so it takes no pointer events. */
++.gallery-more { display: flex; justify-content: center; margin-top: 18px; }
++.lightbox-count {
++  position: absolute;
++  bottom: 18px;
++  left: 0;
++  right: 0;
++  margin: 0;
++  text-align: center;
++  color: var(--muted);
++  font-size: 0.8rem;
++  letter-spacing: 0.08em;
++  pointer-events: none;
++}
++
+ /* ----------------------------------------------------------------- about */
+ .about-prose { color: var(--muted); font-size: 0.9rem; line-height: 1.7; }
+ .about-prose p { margin: 0 0 14px; }
+diff --git a/src/utils/gallery.js b/src/utils/gallery.js
+index aae5aad..5e8d1ba 100644
+--- a/src/utils/gallery.js
++++ b/src/utils/gallery.js
+@@ -118,6 +118,43 @@ export function mergeGallery(
+   return [...blog, ...live, ...curated];
+ }
+ 
++/* ── the homepage strip: the newest post leads ──────────────────────────── */
++
++/** How many photographs the homepage composition shows (1 lead + 2 + a row of 3). */
++export const STRIP_SIZE = 6;
++
++/**
++ * The homepage strip's tiles — the owner's ruling (round 56): the NEWEST
++ * blog post is the most recent event, so the strip leads with THAT post's
++ * photographs, in the post's own order — never a random mix. Blog rows
++ * arrive newest-post-first (published_at desc, pos asc), so the first
++ * photographs are the newest post's; a very short post tops up from the
++ * next-newest one. The lead tile keeps the post's title as its caption;
++ * the rest stay quiet, so the strip names the event once, not six times.
++ *
++ * Returns `null` when the blog stream is empty (before the first sync, no
++ * database) — the strip then falls back to the curated set in the language
++ * being read, the same contract every other feed on the site uses.
++ */
++export function stripItems(blogRows = [], size = STRIP_SIZE) {
++  const photos = (Array.isArray(blogRows) ? blogRows : [])
++    .map((row) => mapBlogImageRow(row))
++    .filter((p) => p.src);
++  if (photos.length === 0) return null;
++  const out = [];
++  for (const photo of photos) {
++    if (out.length >= size) break;
++    out.push(out.length === 0 ? photo : { ...photo, caption: "" });
++  }
++  return out;
++}
++
++/** The strip's photographs from the database; `null` when the stream is empty. */
++export async function loadStripPhotos() {
++  const rows = await fetchBlogImageRows();
++  return stripItems(rows);
++}
++
+ /** The list the public Gallery page shows. */
+ export async function loadGalleryPhotos(curated = [], lang = "en") {
+   const [rows, blogRows] = await Promise.all([fetchPhotoRows(), fetchBlogImageRows()]);
+diff --git a/tests/round56-strip-scale-csp.test.js b/tests/round56-strip-scale-csp.test.js
+new file mode 100644
+index 0000000..cbb7bd0
+--- /dev/null
++++ b/tests/round56-strip-scale-csp.test.js
+@@ -0,0 +1,116 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++import { stripItems, STRIP_SIZE } from "../src/utils/gallery.js";
++import { translations } from "../src/data/content.js";
++
++const root = new URL("..", import.meta.url);
++const read = (p) => readFileSync(new URL(p, root), "utf8");
++
++const vercel = read("vercel.json");
++const blogger = read("src/utils/blogger.js");
++const youtube = read("src/utils/youtube.js");
++const supabase = read("src/utils/supabase.js");
++const strip = read("src/components/GalleryStrip.jsx");
++const view = read("src/components/GalleryView.jsx");
++const styles = read("src/styles.css");
++
++describe("round 56 — the CSP allows the feeds it must never silently kill", () => {
++  it("lets the blog's JSONP feed through script-src", () => {
++    // The host the feed module actually dials is the host the CSP must name.
++    expect(blogger).toContain('const DEFAULT_BLOG_HOST = "omkarsamithi.blogspot.com"');
++    const scriptSrc = vercel.match(/script-src [^;]+/)[0];
++    expect(scriptSrc).toContain("https://omkarsamithi.blogspot.com");
++    // The Blogger v3 fallback is JSONP to googleapis too.
++    expect(scriptSrc).toContain("https://www.googleapis.com");
++  });
++
++  it("lets the YouTube fetch through connect-src", () => {
++    expect(youtube).toContain("https://www.googleapis.com/youtube/v3/");
++    const connectSrc = vercel.match(/connect-src [^;]+/)[0];
++    expect(connectSrc).toContain("https://www.googleapis.com");
++  });
++});
++
++describe("round 56 — the homepage strip shows the NEWEST post, not a random mix", () => {
++  const row = (n, post, title) => ({
++    url: `https://blogger.googleusercontent.com/img/full-${n}.jpg`,
++    thumb_url: `https://blogger.googleusercontent.com/img/thumb-${n}.jpg`,
++    post_title: title,
++    post_url: `https://omkarsamithi.blogspot.com/2026/10/${post}.html`,
++    pos: n,
++  });
++
++  it("keeps the database's newest-post-first ordering contract", () => {
++    expect(supabase).toContain("order=published_at.desc,pos.asc");
++  });
++
++  it("leads with the newest post's own photographs, in post order", () => {
++    const rows = [
++      row(0, "newest", "ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೬"),
++      row(1, "newest", "ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೬"),
++      row(2, "newest", "ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೬"),
++      row(3, "older", "ಓಂಕಾರ ಜ್ಞಾನಾಮೃತ ೨೦೨೬"),
++      row(4, "older", "ಓಂಕಾರ ಜ್ಞಾನಾಮೃತ ೨೦೨೬"),
++      row(5, "older", "ಓಂಕಾರ ಜ್ಞಾನಾಮೃತ ೨೦೨೬"),
++      row(6, "older", "ಓಂಕಾರ ಜ್ಞಾನಾಮೃತ ೨೦೨೬"),
++      row(7, "oldest", "ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೪"),
++    ];
++    const items = stripItems(rows);
++    expect(items).toHaveLength(STRIP_SIZE);
++    // newest post first, in its own order; a short post tops up from the next
++    expect(items.map((p) => p.src)).toEqual([
++      "https://blogger.googleusercontent.com/img/thumb-0.jpg",
++      "https://blogger.googleusercontent.com/img/thumb-1.jpg",
++      "https://blogger.googleusercontent.com/img/thumb-2.jpg",
++      "https://blogger.googleusercontent.com/img/thumb-3.jpg",
++      "https://blogger.googleusercontent.com/img/thumb-4.jpg",
++      "https://blogger.googleusercontent.com/img/thumb-5.jpg",
++    ]);
++    // the event is named ONCE: the lead tile carries the post title, the
++    // rest stay quiet instead of repeating it six times
++    expect(items[0].caption).toBe("ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೬");
++    expect(items.slice(1).every((p) => p.caption === "")).toBe(true);
++    // every tile links home to its own post
++    expect(items[0].postUrl).toContain("/newest.html");
++    expect(items[3].postUrl).toContain("/older.html");
++  });
++
++  it("returns null on an empty stream, so the curated set stays", () => {
++    expect(stripItems([])).toBeNull();
++    expect(stripItems()).toBeNull();
++  });
++
++  it("is what the homepage strip actually renders", () => {
++    expect(strip).toContain("loadStripPhotos");
++    expect(strip).toContain("(strip || t.galleryItems).slice(0, 6)");
++  });
++});
++
++describe("round 56 — the gallery survives its own success", () => {
++  it("pages the grid in batches instead of rendering every photo", () => {
++    expect(view).toContain("const PAGE = 24");
++    expect(view).toContain("items.slice(0, limit).map");
++    expect(view).toContain("setLimit((l) => l + PAGE)");
++    expect(view).toContain("{t.loadMore}");
++  });
++
++  it("swaps the dot row for a counter past the dot limit", () => {
++    expect(view).toContain("const DOTS_MAX = 12");
++    expect(view).toContain("items.length <= DOTS_MAX");
++    expect(view).toContain("lightbox-count");
++    expect(view).toContain("t.photoPosition");
++  });
++
++  it("styles both new pieces", () => {
++    expect(styles).toContain(".gallery-more");
++    expect(styles).toContain(".lightbox-count");
++  });
++
++  it("says 'Load more' and the position in both languages", () => {
++    for (const loc of ["en", "kn"]) {
++      expect(translations[loc].loadMore.trim().length).toBeGreaterThan(0);
++      expect(translations[loc].photoPosition).toContain("{index}");
++      expect(translations[loc].photoPosition).toContain("{total}");
++    }
++  });
++});
+diff --git a/vercel.json b/vercel.json
+index f505b09..0cdafaf 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -52,7 +52,7 @@
+       "headers": [
+         {
+           "key": "Content-Security-Policy",
+-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://lh3.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
++          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://omkarsamithi.blogspot.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://lh3.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+         },
+         {
+           "key": "Strict-Transport-Security",
+-- 
+2.39.5
+

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { dueReminders, nextSeen, readSeen, writeSeen } from "../utils/reminders.js";
 import { fetchLatestVideos } from "../utils/youtube.js";
+import { useMuscatToday } from "../utils/useMuscatToday.js";
 
 /**
  * One quiet line under the header: the reminder that is due right now.
@@ -17,6 +18,10 @@ import { fetchLatestVideos } from "../utils/youtube.js";
  */
 export default function ReminderStrip({ t, lang, programs }) {
   const [due, setDue] = useState([]);
+  /* Section 12: the caller hands the engine today, and today is now the day it
+     is in Muscat — reactive, so a strip left open across midnight re-decides
+     which reminders are due instead of keeping yesterday's. */
+  const muscatToday = useMuscatToday();
 
   useEffect(() => {
     let alive = true;
@@ -24,7 +29,7 @@ export default function ReminderStrip({ t, lang, programs }) {
     // The engine never reads a clock of its own; the caller hands it today.
     // In DEV only, ?remindDay=YYYY-MM-DD stands in for today so every window
     // can be looked at in a browser. The production build ships none of it.
-    let todayISO = new Date().toISOString();
+    let todayISO = muscatToday;
     if (import.meta.env.DEV) {
       const probe = new URLSearchParams(window.location.search).get("remindDay");
       if (probe && /^\d{4}-\d{2}-\d{2}$/.test(probe)) todayISO = probe;
@@ -42,7 +47,7 @@ export default function ReminderStrip({ t, lang, programs }) {
     return () => {
       alive = false;
     };
-  }, [lang, programs]);
+  }, [lang, programs, muscatToday]);
 
   const top = due[0] || null;
   const text = useMemo(() => {

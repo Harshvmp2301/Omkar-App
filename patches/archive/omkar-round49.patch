@@ -1,0 +1,102 @@
+From e4f10aad397bc3f3aab359a2c4d74972251c5fc1 Mon Sep 17 00:00:00 2001
+From: Harshvmp2301 <305752884+Harshvmp2301@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 20:10:02 +0000
+Subject: [PATCH] Stop fighting the external www hop: drop the vercel.json 308
+ that looped the site (round 49)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Round 48 added a host-conditional 308 from www.omkarsamithi.com to the
+apex. An external hop (registrar forwarding / the Vercel domain setup)
+already sends the apex to www, so the return hop closed a redirect
+circle — apex -> www -> apex -> www — and every visit, on both hosts,
+died with ERR_TOO_MANY_REDIRECTS.
+
+The www/apex relationship belongs to that external layer alone. What
+actually makes installs work on whichever host ends up serving is the
+other half of round 48, already live: relative manifest start_url,
+scope and icon srcs, with the identity locked at "/".
+
+- vercel.json keeps only the round-41 omkar-app.vercel.app hop;
+- tests/round46-pwa.test.js now pins the loop shut instead of pinning
+  the rule: no redirect may carry the www or bare-apex host, and every
+  catch-all rule must carry a host condition so no host can ever be
+  forwarded to itself.
+
+Co-authored-by: arena-agent <297053741+arena-agent@users.noreply.github.com>
+---
+ tests/round46-pwa.test.js | 35 ++++++++++++++++++++++++++++++++---
+ vercel.json               | 11 -----------
+ 2 files changed, 32 insertions(+), 14 deletions(-)
+
+diff --git a/tests/round46-pwa.test.js b/tests/round46-pwa.test.js
+index 7078f7b..f2d59a9 100644
+--- a/tests/round46-pwa.test.js
++++ b/tests/round46-pwa.test.js
+@@ -31,8 +31,37 @@ describe("round 46 — the PWA installs from whichever host serves it", () => {
+     expect(manifest.icons.some((i) => i.purpose === "maskable")).toBe(true);
+   });
+ 
+-  it("308s www to the apex so one origin owns the install", () => {
+-    expect(vercel).toContain('"value": "www.omkarsamithi.com"');
+-    expect(vercel).toContain('"destination": "https://omkarsamithi.com/:path*"');
++  it("never adds a hop between www and the apex: an external one already exists", () => {
++    // Round 48 shipped a host-conditional 308 from www.omkarsamithi.com to
++    // the apex here. An external hop (registrar forwarding / the Vercel
++    // domain setup) already sends the apex to www, so the return hop closed
++    // a circle — apex -> www -> apex -> www — and every visit died with
++    // ERR_TOO_MANY_REDIRECTS. The www/apex relationship is owned by that
++    // external layer alone; vercel.json must never add a second, opposing
++    // hop. What makes installs work on whichever host ends up serving is
++    // the relative manifest above, not a redirect.
++    const config = JSON.parse(vercel);
++    const hosts = config.redirects.flatMap((rule) =>
++      (rule.has ?? [])
++        .filter((has) => has.type === "host")
++        .map((has) => has.value)
++    );
++    expect(hosts).not.toContain("www.omkarsamithi.com");
++    expect(hosts).not.toContain("omkarsamithi.com");
++  });
++
++  it("gives every catch-all redirect a host condition, so no host forwards to itself", () => {
++    // An unconditional catch-all redirect is how a self-loop is born: the
++    // destination's own host would be forwarded straight back to itself.
++    const config = JSON.parse(vercel);
++    for (const rule of config.redirects) {
++      if (rule.source === "/:path*") {
++        expect(rule.has, rule.destination).toEqual(
++          expect.arrayContaining([expect.objectContaining({ type: "host" })])
++        );
++      }
++    }
++    // the round-41 hop off the Vercel preview host stays
++    expect(vercel).toContain('"value": "omkar-app.vercel.app"');
+   });
+ });
+diff --git a/vercel.json b/vercel.json
+index 3e2a5de..c4b9c46 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -74,17 +74,6 @@
+     }
+   ],
+   "redirects": [
+-    {
+-      "source": "/:path*",
+-      "has": [
+-        {
+-          "type": "host",
+-          "value": "www.omkarsamithi.com"
+-        }
+-      ],
+-      "destination": "https://omkarsamithi.com/:path*",
+-      "permanent": true
+-    },
+     {
+       "source": "/:path*",
+       "has": [
+-- 
+2.39.5
+

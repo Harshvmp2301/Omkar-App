@@ -1,0 +1,389 @@
+/* ==========================================================================
+   Page-level compositions
+   ========================================================================== */
+
+.main { position: relative; }
+/* The page-transition animations themselves live in motion.css, next to the
+   keyframes they use. */
+
+/* ==========================================================================
+   Homepage hero — a full-viewport, layered composition
+   --------------------------------------------------------------------------
+   Two parallax planes at different rates: the photograph, and the plaque
+   carrying the real mark. Two planes moving apart is what reads as depth; one
+   plane moving reads as a mistake.
+   ========================================================================== */
+.hero {
+  position: relative;
+  min-height: 100svh;      /* svh, not vh: on iOS the URL bar is part of vh and
+                              would push the hero's bottom out of sight */
+  display: flex;
+  align-items: center;
+  padding-top: calc(var(--nav-h) + clamp(24px, 5vh, 64px));
+  padding-bottom: clamp(64px, 10vh, 120px);
+}
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: clamp(36px, 5.4vw, 88px);
+  align-items: center;
+}
+.hero-copy { max-width: 640px; }
+
+.hero-title { margin-block: var(--s-5) var(--s-6); }
+/* Kannada needs more air in the clip box, and less negative tracking — its
+   conjuncts are wider than Latin letters and tightening them collides. */
+.hero-title[lang="kn"] { letter-spacing: normal; line-height: 1.3; }
+
+.hero-sub { max-width: 52ch; }
+.hero-ctas { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-7); }
+
+.hero-meta {
+  display: flex; flex-wrap: wrap; gap: var(--s-6) clamp(32px, 5vw, 72px);
+  margin-top: clamp(40px, 7vh, 80px);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+}
+.hero-meta div { display: flex; flex-direction: column; gap: 5px; }
+.hero-meta dt {
+  font-size: 9.5px; font-weight: 500; letter-spacing: 0.19em;
+  text-transform: uppercase; color: var(--muted);
+}
+.hero-meta dt[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: 11.5px; }
+.hero-meta dd { font-family: var(--font-display); font-size: 21px; font-weight: 400; line-height: 1.24; color: var(--text); }
+:root[data-theme="light"] .hero-meta dd { color: var(--ink-display); }
+.hero-meta-sub { font-family: var(--font-body); font-size: 12px; font-weight: 400; color: var(--muted); letter-spacing: 0.02em; }
+
+.hero-visual { position: relative; }
+.hero-frame {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  max-height: 78svh;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-2), var(--inset-hi);
+  background: var(--surface);
+}
+.hero-frame-inner { position: absolute; inset: -8% 0; }
+.hero-frame-inner img { width: 100%; height: 100%; object-fit: cover; filter: var(--img-filter); }
+.hero-frame::after {
+  content: "";
+  position: absolute; inset: 0; z-index: 1;
+  background: linear-gradient(to top, rgba(14, 6, 9, 0.74) 0%, rgba(14, 6, 9, 0.1) 40%, transparent 66%);
+  pointer-events: none;
+}
+:root[data-theme="light"] .hero-frame::after {
+  background: linear-gradient(to top, rgba(47, 42, 39, 0.62) 0%, rgba(47, 42, 39, 0.06) 38%, transparent 64%);
+}
+.hero-caption {
+  position: absolute; left: var(--s-5); right: var(--s-5); bottom: var(--s-5); z-index: 2;
+  font-size: 10px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase;
+  color: rgba(244, 234, 216, 0.88);
+}
+.hero-caption[lang="kn"], .hero-caption span[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: 12px; }
+
+/* The mark on its plaque. The real logo file, never a text approximation. It
+   hangs off the frame's left edge, which is what ties the two columns together
+   instead of leaving them as separate objects. */
+.hero-plaque {
+  position: absolute; z-index: 3;
+  left: calc(-1 * clamp(18px, 3.2vw, 46px));
+  bottom: clamp(32px, 8vw, 92px);
+  display: flex; align-items: center; gap: var(--s-4);
+  padding: 15px 24px 15px 15px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  box-shadow: var(--shadow-2), var(--inset-hi);
+}
+.hero-plaque img { width: 56px; height: 56px; object-fit: contain; flex: none; }
+.hero-plaque span { display: flex; flex-direction: column; line-height: 1.3; }
+.hero-plaque b {
+  font-family: var(--font-display); font-size: 19px; font-weight: 500;
+  letter-spacing: 0.03em; color: var(--text);
+}
+:root[data-theme="light"] .hero-plaque b { color: var(--ink-display); }
+.hero-plaque small { font-size: 9px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+.hero-plaque small[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: 11px; }
+
+.hero-scroll {
+  position: absolute; left: 50%; bottom: var(--s-5);
+  transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  font-size: 9px; font-weight: 500; letter-spacing: 0.24em; text-transform: uppercase;
+  color: var(--muted);
+}
+.hero-scroll-line {
+  width: 1px; height: 44px;
+  background: linear-gradient(to bottom, transparent, var(--accent));
+  transform-origin: top center;
+  animation: scroll-hint 2.6s var(--ease-in-out) infinite;
+}
+@keyframes scroll-hint {
+  0%   { transform: scaleY(0); opacity: 0; }
+  35%  { transform: scaleY(1); opacity: 0.9; }
+  70%  { transform: scaleY(1); opacity: 0.35; }
+  100% { transform: scaleY(0); opacity: 0; }
+}
+
+/* ==========================================================================
+   Inner-page header
+   --------------------------------------------------------------------------
+   About half a viewport, not a full one. A visitor who clicked "Gallery" came
+   for photographs; a full-height header on every inner page is exactly the
+   padding that makes a site feel like it is stalling.
+   ========================================================================== */
+.page-head {
+  position: relative;
+  padding-top: calc(var(--nav-h) + clamp(48px, 9vh, 104px));
+  padding-bottom: clamp(40px, 6vh, 72px);
+  border-bottom: 1px solid var(--line);
+}
+.page-head-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s-6);
+  align-items: end;
+}
+.page-head h1 { font-size: clamp(40px, 6.4vw, 92px); margin-block: var(--s-5) var(--s-5); }
+.page-head-index {
+  font-family: var(--font-display);
+  font-size: clamp(48px, 7vw, 104px);
+  font-weight: 300;
+  line-height: 0.8;
+  color: var(--accent);
+  opacity: 0.22;
+}
+
+/* ==========================================================================
+   The sticky split — one layered composition, used once
+   ========================================================================== */
+.sticky-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  /* The same token the thread's strands use to reach the spine, so the strand's
+     outer end and the spine are the same x by construction rather than by luck. */
+  gap: var(--split-gap, clamp(32px, 5vw, 80px));
+  align-items: start;
+}
+.sticky-plane {
+  position: sticky;
+  top: calc(var(--nav-h) + var(--s-6));
+  /* One viewport of travel, no more: a sticky element that outstays the section
+     it belongs to is what makes sticky feel broken. */
+  align-self: start;
+}
+.sticky-stack { position: relative; aspect-ratio: 4 / 5; }
+.sticky-frame {
+  position: absolute; inset: 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1), var(--inset-hi);
+  background: var(--surface);
+  /* The swap between planes is opacity plus a small scale — never display, so
+     there is no layout jump and no reflow as you scroll. */
+  opacity: 0;
+  transform: scale(1.05);
+  transition: opacity 0.85s var(--ease-out), transform 1.1s var(--ease-expo);
+  pointer-events: none;
+}
+.sticky-frame.is-active { opacity: 1; transform: scale(1); pointer-events: auto; }
+.sticky-frame img { width: 100%; height: 100%; object-fit: cover; filter: var(--img-filter); }
+.sticky-frame::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(14, 6, 9, 0.78), transparent 52%);
+}
+.sticky-frame figcaption {
+  position: absolute; left: var(--s-5); right: var(--s-5); bottom: var(--s-5); z-index: 2;
+  font-size: 10px; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase;
+  color: rgba(244, 234, 216, 0.88);
+}
+.sticky-frame figcaption[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: 12px; }
+
+.sticky-scroll { display: flex; flex-direction: column; gap: clamp(56px, 12vh, 148px); padding-block: clamp(24px, 5vh, 64px); }
+.pillar-block {
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+  max-width: 46ch;
+  transition: border-color 0.6s var(--ease-out), opacity 0.6s var(--ease-out);
+  opacity: 0.46;
+}
+/* React owns `className` and overwrites the whole string on every re-render,
+   while the reveal observer adds `.is-in` straight to the DOM. Put a conditional
+   `is-*` state class on the same element as `data-reveal` and the two fight: the
+   element reveals, the component re-renders, `.is-in` is gone, and the element is
+   invisible again. A real browser walking the page measured three `.pillar-block`
+   articles and every `.event-row` stuck at opacity 0 for exactly this reason.
+   State therefore lives in a data attribute here, and CSS reaches it with
+   `:has()` — React re-renders the attribute, the observer keeps the class. */
+.pillar-block:has(.sticky-frame[data-active="true"]) { border-top-color: var(--accent); opacity: 1; }
+.pillar-index { display: block; font-size: 10px; font-weight: 500; letter-spacing: 0.2em; color: var(--muted); margin-bottom: var(--s-4); }
+/* The inline figure is a narrow-screen device only; on desktop the sticky plane
+   carries the photograph and this is hidden outright. */
+.pillar-figure { display: none; }
+.pillar-block h3 { font-size: clamp(30px, 3.6vw, 46px); font-weight: 300; letter-spacing: -0.02em; margin-bottom: var(--s-4); }
+.pillar-block p { font-size: var(--fs-body); line-height: 1.78; color: var(--text-2); }
+
+/* ==========================================================================
+   Watch — the three real playlists
+   ========================================================================== */
+.stacks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-4); }
+.stack {
+  display: flex; flex-direction: column; gap: var(--s-4);
+  padding: clamp(24px, 3vw, 38px);
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
+}
+.stack-kicker { color: var(--accent-text); }
+.stack-name {
+  font-size: clamp(24px, 2.4vw, 32px); font-weight: 400;
+  letter-spacing: -0.014em; line-height: 1.16;
+  color: var(--text);
+  margin-top: auto;
+}
+:root[data-theme="light"] .stack-name { color: var(--ink-display); }
+.stack-go { display: inline-flex; align-items: center; gap: 9px; color: var(--accent-text); }
+.stack-go .label { color: inherit; }
+.stack-go svg { transition: transform 0.45s var(--ease-expo); }
+
+/* ==========================================================================
+   Homepage gallery strip — a 2fr/1fr teaser
+   ========================================================================== */
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.strip-lead { grid-column: span 2; grid-row: span 2; }
+.strip-tile {
+  position: relative; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface);
+  aspect-ratio: 4 / 3;
+  padding: 0; cursor: pointer; text-align: left; font: inherit;
+}
+.strip-lead { aspect-ratio: auto; }
+.strip-tile img {
+  width: 100%; height: 100%; object-fit: cover; filter: var(--img-filter);
+  transition: transform 1.2s var(--ease-expo);
+}
+.strip-tile::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(14, 6, 9, 0.8), transparent 52%);
+  opacity: 0; transition: opacity var(--t-med) var(--ease-out);
+}
+.strip-cap {
+  position: absolute; left: var(--s-4); right: var(--s-4); bottom: var(--s-4); z-index: 2;
+  font-size: 12px; line-height: 1.5; color: rgba(244, 234, 216, 0.94);
+  opacity: 0; transform: translate3d(0, 8px, 0);
+  transition: opacity var(--t-med) var(--ease-out), transform 0.5s var(--ease-expo);
+}
+@media (hover: none) {
+  .strip-tile::after { opacity: 1; }
+  .strip-cap { opacity: 1; transform: none; }
+}
+
+/* ==========================================================================
+   About
+   ========================================================================== */
+.about-block { margin-bottom: clamp(40px, 6vh, 72px); }
+.about-block h2 { font-size: var(--fs-h3); font-weight: 400; margin-bottom: var(--s-4); }
+.about-figure {
+  margin-block: clamp(40px, 6vh, 72px);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1), var(--inset-hi);
+  aspect-ratio: 21 / 9;
+}
+.about-figure img { width: 100%; height: 100%; object-fit: cover; filter: var(--img-filter); }
+
+.award {
+  position: relative;
+  margin-top: clamp(40px, 6vh, 64px);
+  padding: var(--s-6) var(--s-6) var(--s-6) clamp(28px, 4vw, 44px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: linear-gradient(140deg, var(--accent-soft), transparent 62%);
+}
+.award p { font-family: var(--font-display); font-size: clamp(19px, 2vw, 25px); font-weight: 400; line-height: 1.5; color: var(--text); }
+:root[data-theme="light"] .award p { color: var(--ink-display); }
+.award-mark {
+  position: absolute; left: 0; top: var(--s-5); bottom: var(--s-5);
+  width: 2px; background: var(--accent); border-radius: 2px;
+}
+
+.names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(32px, 5vw, 72px); }
+.name-group h3 { color: var(--accent-text); margin-bottom: var(--s-4); }
+.name-group li {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-display);
+  font-size: 20px; font-weight: 400; letter-spacing: -0.006em;
+  color: var(--text);
+  transition: color var(--t-fast) var(--ease-out), transform 0.5s var(--ease-expo);
+}
+:root[data-theme="light"] .name-group li { color: var(--ink-display); }
+
+.support {
+  display: flex; flex-wrap: wrap; gap: var(--s-6);
+  align-items: center; justify-content: space-between;
+  margin-top: clamp(56px, 8vh, 96px);
+  padding: clamp(28px, 4vw, 48px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+}
+.support h3 { font-size: var(--fs-h3); font-weight: 400; margin-bottom: var(--s-3); }
+.support p { font-size: var(--fs-small); line-height: 1.8; color: var(--text-2); max-width: 58ch; }
+.support > div { min-width: min(100%, 320px); }
+
+.contact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(36px, 5.4vw, 84px);
+  align-items: start;
+}
+.contact-title { margin-block: var(--s-4) var(--s-5); }
+.contact-methods { margin-top: clamp(40px, 6vh, 64px); padding-top: var(--s-5); border-top: 1px solid var(--line); }
+.contact-methods h3 { color: var(--accent-text); margin-bottom: var(--s-4); }
+.contact-mail {
+  display: block;
+  font-family: var(--font-display);
+  font-size: clamp(20px, 2.2vw, 28px);
+  font-weight: 400;
+  color: var(--text);
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+  transition: color var(--t-fast) var(--ease-out);
+}
+:root[data-theme="light"] .contact-mail { color: var(--ink-display); }
+.contact-mail--alt { font-size: clamp(16px, 1.6vw, 20px); color: var(--text-2); }
+.contact-where { margin-top: var(--s-4); font-size: var(--fs-small); color: var(--muted); }
+
+/* ---- hover, gated ---------------------------------------------------------
+   §5B/§7: hover-only effects live under `@media (hover: hover)`. On a phone a
+   hover rule fires on tap and then STICKS — the element stays lifted after the
+   finger leaves, which reads as a bug. None of these 29 rules were gated. The
+   declarations are unchanged; only the condition around them is new. */
+@media (hover: hover) {
+  .stack:hover { border-color: var(--line-strong); }
+  .stack:hover .stack-go svg { transform: scale(1.22); }
+  .strip-tile:hover img { transform: scale(1.05); }
+  .strip-tile:hover::after { opacity: 1; }
+  .strip-tile:hover .strip-cap { opacity: 1; transform: none; }
+  .name-group li:hover { color: var(--accent-text); transform: translate3d(7px, 0, 0); }
+  .contact-mail:hover { color: var(--accent-text); }
+}
+
+/* ---- the keyboard and touch equivalents ------------------------------------
+   §7 requires every hover effect to have a touch equivalent, and a gated hover
+   leaves a keyboard user with nothing. These sit OUTSIDE the media query: focus
+   is not a pointer capability. Same declarations, so the two paths agree. */
+.stack:focus-visible { border-color: var(--line-strong); }
+.stack:focus-visible .stack-go svg { transform: scale(1.22); }
+.strip-tile:focus-visible img { transform: scale(1.05); }
+.strip-tile:focus-visible::after { opacity: 1; }
+.strip-tile:focus-visible .strip-cap { opacity: 1; transform: none; }
+.name-group li:focus-visible { color: var(--accent-text); transform: translate3d(7px, 0, 0); }
+.contact-mail:focus-visible { color: var(--accent-text); }

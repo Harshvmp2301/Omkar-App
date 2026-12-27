@@ -166,18 +166,88 @@ async function selectRows(table, { accessToken, query = "", limit = 200 } = {}) 
   }
 }
 
+/**
+ * Every row of a table, fetched a page at a time (section 11).
+ *
+ * `selectRows` asks for at most `limit` rows and PostgREST simply stops there,
+ * so a single capped request SILENTLY DROPS everything past the cap: no error,
+ * no short list the visitor can see, just the oldest photographs never arriving.
+ * A cap of 200 on a table that the fortnightly blog sync keeps filling is a
+ * countdown to that happening.
+ *
+ * This walks the table instead. It stops on the first short page — the only
+ * reliable end-of-table signal PostgREST gives without a count query — and it
+ * caps the WALK (not the table) so a server that ignored `offset` and returned
+ * the same page forever could not spin here. Rows are de-duplicated by id, so
+ * if a row is inserted or re-sorted mid-walk and shifts a page boundary, no
+ * photograph is rendered twice.
+ *
+ * Pages are fetched in sequence, not in parallel: the number of pages is not
+ * known until a short one arrives, and a burst of concurrent requests against
+ * the project's rate limit would trade a silent cap for a visible failure.
+ */
+export async function selectRowsPaged(
+  table,
+  { accessToken, query = "", pageSize = 200, maxPages = 25 } = {},
+) {
+  if (!supabaseEnabled) return { ok: false, reason: "not-configured", rows: [] };
+
+  const rows = [];
+  const seen = new Set();
+  let ok = true;
+  let reason = "";
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const offset = page * pageSize;
+    const result = await selectRows(table, {
+      accessToken,
+      // `offset` rides on the same query string as the caller's ordering, so
+      // page 2 is the next slice of the SAME order and not a re-shuffle.
+      query: query ? `${query}&offset=${offset}` : `select=*&offset=${offset}`,
+      limit: pageSize,
+    });
+    if (!result.ok) {
+      // A failure on the FIRST page is the old behaviour exactly: nothing, with
+      // the reason. A failure part-way keeps what already arrived — a gallery
+      // with the newest photographs is better than an empty one, and the
+      // truncated flag says so.
+      ok = rows.length > 0;
+      reason = result.reason;
+      truncated = rows.length > 0;
+      break;
+    }
+    for (const row of result.rows) {
+      const key = row && row.id !== undefined && row.id !== null ? String(row.id) : null;
+      if (key !== null) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      rows.push(row);
+    }
+    if (result.rows.length < pageSize) break; // short page = end of the table
+    if (page === maxPages - 1) truncated = true; // hit the walk cap, not the end
+  }
+
+  return { ok, reason, rows, truncated };
+}
+
 export const listMessages = (opts) =>
   selectRows("messages", { query: "select=*&order=created_at.desc", ...opts });
 
-/** Public content — readable with the anon key alone. */
+/** Public content — readable with the anon key alone.
+ *
+ * Both of these readers walk the table rather than taking one capped slice: the
+ * brief's point 11 is that no old photograph may ever silently drop off the
+ * gallery, and a fixed `limit` is exactly how that happens. */
 export const listPublishedPhotos = (opts) =>
-  selectRows("photos", {
+  selectRowsPaged("photos", {
     query: "select=*&published=eq.true&order=sort_order.asc,created_at.desc",
     ...opts,
   });
 
 export const listPublishedEvents = (opts) =>
-  selectRows("events", {
+  selectRowsPaged("events", {
     query: "select=*&published=eq.true&order=sort_order.asc,starts_at.asc",
     ...opts,
   });
@@ -190,9 +260,12 @@ export const listPublishedEvents = (opts) =>
  * The limit rides high on purpose — the whole point is ALL of them.
  */
 export const listBlogImages = (opts) =>
-  selectRows("gallery_blog_images", {
+  selectRowsPaged("gallery_blog_images", {
     query: "select=*&order=published_at.desc,pos.asc",
-    limit: 2000,
+    // A wide first page keeps the common case — a table under the cap — at ONE
+    // request, exactly as before, and only a table that has outgrown it walks on.
+    pageSize: 500,
+    maxPages: 40,
     ...opts,
   });
 

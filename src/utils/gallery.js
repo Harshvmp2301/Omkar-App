@@ -149,10 +149,19 @@ export function stripItems(blogRows = [], size = STRIP_SIZE) {
   return out;
 }
 
+/**
+ * How many photographs the homepage strip asks for when the bottom row is a
+ * row of three 2x2 mosaics: one lead + two supporting + three tiles of four.
+ * A newest event with fewer photos degrades gracefully in the component —
+ * thinner mosaics, then single tiles — so asking for the full fifteen costs
+ * nothing when the event is small and buys the quilts when it is not.
+ */
+export const STRIP_COLLAGE_SIZE = 15;
+
 /** The strip's photographs from the database; `null` when the stream is empty. */
-export async function loadStripPhotos() {
+export async function loadStripPhotos(size = STRIP_SIZE) {
   const rows = await fetchBlogImageRows();
-  return stripItems(rows);
+  return stripItems(rows, size);
 }
 
 /** The list the public Gallery page shows. */
@@ -237,4 +246,6 @@ export const GALLERY_SIZES = {
   stripLead: "(min-width: 940px) 552px, (min-width: 700px) 61vw, calc(100vw - 40px)",
   /** Homepage strip: the two beside it, and the row underneath. */
   stripSmall: "(min-width: 940px) 276px, (min-width: 700px) 30vw, calc(50vw - 26px)",
+  /** One quadrant of a strip mosaic: half a strip-small tile, minus the seam. */
+  stripQuad: "(min-width: 940px) 138px, (min-width: 700px) 15vw, calc(25vw - 14px)",
 };

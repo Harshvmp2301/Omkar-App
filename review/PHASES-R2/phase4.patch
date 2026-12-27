@@ -1,0 +1,1675 @@
+From 5549d867e28011eb764f0b76853dcf2f144aba0f Mon Sep 17 00:00:00 2001
+From: Omkar App Delivery <delivery@omkar.local>
+Date: Sun, 6 Dec 2026 11:55:01 +0000
+Subject: [PATCH] =?UTF-8?q?phase=204:=20repository=20hygiene=20=E2=80=94?=
+ =?UTF-8?q?=20dead=20artifact=20out,=20live=20record=20kept,=20endings=20s?=
+ =?UTF-8?q?tated?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. ONE ROOT PATCH ARTIFACT IS GONE, AND ONE IS DELIBERATELY KEPT
+
+   `omkar-round78-gate-rev4.patch` (24,749 bytes) is removed. It is a single
+   Round 78 `git format-patch` output, its three files are long since merged, and
+   one of them - `diagnostics/feeds.html` - no longer exists in the tree at all.
+   Its blob was verified byte-identical to the owner's, so this judgement rests on
+   the actual file rather than on its name. It stays recoverable from history.
+
+   `omkar-ux-redesign.patch` IS RETAINED, and this is a correction to an earlier
+   revision of this same phase, which deleted it. The earlier reasoning was that a
+   root-level `*.patch` is dead delivery residue - sound as a rule, wrong here,
+   because THE FILENAME LIES. The owner verified independently that this path
+   holds blob 9661c461, 42,212 bytes, whose mbox marker is commit 82f608ff and
+   whose subject is "Round 83 - four code fixes (admin gate, JSON-LD escaping,
+   footer directions, auth subscription cleanup)". The Round 82 UX-redesign patch
+   that originally owned this filename was overwritten by it and never renamed.
+
+   Round 83's four fixes were confirmed integrated rather than assumed:
+   tests/round83-admin-gate.test.js and tests/round83-jsonld.test.jsx exist at the
+   base and pass (24 tests), tests/dom/footer-directions-interactions.test.jsx and
+   tests/dom/admin-session-interactions.test.jsx cover the other two, and the auth
+   subscription cleanup is live at src/admin/useAdminSession.js:53. So the file is
+   a RECORD of merged work, not a pending change - but it is the only in-repo copy
+   of that record, and vite.config.js:87 reads it to serve the dev-only /transfer/
+   chip that tests/transfer-download.test.js pins. Deleting it would have broken
+   both.
+
+   A useful contrast, and the reason the mistake was possible: for
+   omkar-round78-gate-rev4.patch the owner's blob hash MATCHED mine, so inspecting
+   my copy told me the truth about his. For omkar-ux-redesign.patch it did not
+   match, and I analysed the contents of a file he does not have. A blob-hash
+   match is what licenses a content claim; its absence forbids one.
+
+   `.gitignore` gains `*.patch` with TWO negations after it - the existing
+   `!patches/archive/*.patch`, and a new `!omkar-ux-redesign.patch`. The new one
+   is not what keeps the file tracked (an ignore rule never untracks a tracked
+   path); it keeps the file ADDABLE, so that anyone who removes it and later
+   restores it is not met with a silent refusal from `git add`. The comment block
+   above the rule now names the Round 83 contents explicitly, so the next reader
+   does not repeat the mistake of trusting the filename.
+
+2. .gitattributes — LF IS NOW THE STATED CANONICAL ENDING
+
+   `* text=auto eol=lf`, plus explicit `binary` for every extension the
+   repository actually tracks as binary and a short list of the ones a site like
+   this adds next. `eol=lf` is the half that matters: `text=auto` alone
+   normalises what is STORED but still checks out CRLF on Windows under
+   `core.autocrlf=true`, which is precisely the combination that produced the two
+   failures ci.yml's header records (an assertion spanning a line break failing
+   outright, and a NEGATIVE assertion passing vacuously).
+
+   THE PATCH RENORMALISES NOTHING, deliberately. Adding .gitattributes rewrites no
+   tracked file: existing index entries keep the endings they were committed
+   with. Verified here rather than assumed — after `git add .gitattributes`,
+   `git status` shows only the intended changes and `git rev-parse HEAD:<path>`
+   equals `git rev-parse :<path>` for README.md, src/styles.css and package.json.
+   A single commit that both introduced the rule and rewrote every text file
+   would be unreviewable and would conflict with any branch in flight.
+
+   So the exact commands live in .gitattributes as a copyable block, to be run as
+   their own commit:
+       git add --renormalize .
+       git status
+       git commit -m "chore: renormalise line endings to LF per .gitattributes"
+   with the proof that nothing but endings moved:
+       git diff --cached --stat
+       git diff --cached --ignore-cr-at-eol --stat    <- must be EMPTY
+   three separate lines, because `&&` is not a statement separator in PowerShell
+   5.1, and a warning not to run it while a branch is unmerged. The tests assert
+   the command block by SHAPE (a line starting with `git `), not by substring:
+   `git add --renormalize .` also appears in the sentence "Do NOT run it inside a
+   delivered patch", and a substring check was satisfied by that sentence alone —
+   deleting the commands left the test green until the assertion was fixed.
+
+   SVG is explicitly `text eol=lf` and NOT binary: it is XML and marking it
+   binary would make an icon change undiffable.
+
+2b. THE CI LINE-ENDING GATE HAD TO BE FIXED, BECAUSE 2 SILENTLY DISABLED IT
+
+   This was not expected and it is the most consequential finding in the phase.
+   ci.yml's last step runs `git config core.autocrlf true` + `git checkout -- .`
+   + `npm test`, and it exists because a CRLF checkout has already cost this
+   project twice — once an assertion spanning a line break failed outright, and
+   once a NEGATIVE assertion (`not.toContain(" required\n")`) passed VACUOUSLY,
+   testing nothing while reporting green.
+
+   An explicit `eol` attribute OVERRIDES core.autocrlf. So the moment
+   .gitattributes landed, that step stopped producing a CRLF tree. Measured on a
+   fresh clone of the phase-4 commit: 0 of 148 tracked text files carried a CR
+   after the step ran. The gate would have kept passing forever while testing
+   nothing — the exact failure mode it was written to catch, introduced by the
+   fix for a different one, and invisible in the run summary because a passing
+   gate looks the same either way.
+
+   The original step is KEPT (CI changes here are additive, and it still proves
+   git's own normalisation round-trips cleanly) and a second step is added that
+   converts the tracked text files directly, since git will no longer do it:
+   `git ls-files -z` filtered to text extensions, piped to `sed -i 's/$/\r/'`,
+   then lint, tests and build again. Images are excluded by extension — appending
+   a CR inside a PNG corrupts it and public/ holds 29 of them.
+
+   The step contains `test "$converted" -gt 100` before running anything, and
+   that line is the point of it: without an assertion that the conversion
+   actually happened, a broken conversion would leave an LF tree, npm test would
+   pass, and the gate would be vacuous again — quietly, and in the one gate whose
+   whole job is to notice that.
+
+   VERIFIED BY RUNNING THE STEP VERBATIM, not by reading it: the `run:` block was
+   extracted from the parsed YAML and executed in a fresh clone. 155 files
+   converted, non-vacuity assertion passed, `eslint .` silent, node 72 files /
+   1174 tests, DOM 12 files / 128 tests, `vite build` producing the same four
+   asset names as the LF tree, exit 0. The owner's Windows checkout is therefore
+   covered by evidence rather than by reasoning.
+
+   tests/ci-workflow.test.js gains 6 tests: the original step survives, the new
+   one comes after it, the non-vacuity assertion is present with a threshold at
+   or below 100, no image extension appears in the conversion list while every
+   text extension does, and the file states why the second step exists (so the
+   next reader does not "simplify" two similar steps back into one). Mutations
+   checked: step deleted (4 tests), non-vacuity line deleted (1), original step
+   deleted (2, one of them pre-existing), `*.png` added to the list (1).
+
+3. DOC DRIFT
+
+   · api/gallery-sync.js's header claimed it reads "the Samithi's Blogger blogs".
+     The default is ONE host (omkarsamithi.blogspot.com), with GALLERY_BLOG_HOSTS
+     available for more — now stated as such. The same header also carried a
+     sentence duplicated by my own phase-1 edit: the old "A person may also call
+     it once, manually, with the same secret, which is how the very first fill
+     happens:" was left in place above the rewritten Bearer-only version, so the
+     header said the same thing twice and the first copy ended in a colon leading
+     nowhere. Introduced in phase 1, caught here, both merged into one.
+   · Seva was retired in round 66 but four surfaces still described it as live:
+     config/README.md's section 4 heading ("where seva signups and messages are
+     stored") and its "every seva signup and message starts landing in the
+     database"; config/.env.example's "Forms → email (Seva / Contact)";
+     config/apps-script.gs's header and its "second copy of every seva signup and
+     message". All corrected, with a note that pre-round-66 Sheet rows may still
+     be labelled "Seva signup". The `seva` entry in apps-script.gs's label map is
+     KEPT and now says why: an already-created Sheet has rows labelled that way
+     and an old cached bundle could still post one, so dropping the entry would
+     relabel them via the fallback rather than keep the wording in use.
+   · src/styles.css: `.seva-grid`, `.seva-card`, `.seva-card-title`,
+     `.seva-card-sub`, `.seva-radio`, `.seva-programs`, `.seva-programs-label`,
+     `.seva-chips`, `.seva-chip`, `.seva-invite` and `.invite-card` are DEAD —
+     zero references in any .jsx or .js file, verified by grep rather than
+     assumed. Roughly 120 unused lines. They are NOT deleted here, and the reason
+     is measured rather than argued: the build strips CSS comments, so a
+     comment-only edit produces a byte-identical bundle, confirmed by
+     `assets/index-D0z-mgbS.css` being unchanged before and after. Deleting the
+     rules would change that filename, and it is the one build artifact the owner
+     compares between local and production for parity because it is the only
+     environment-independent one. That is a fine change to make, as its own
+     decision with its own verification. One orphaned comment was removed: it
+     described "the Om mark beside the Seva function" and was followed by no rule
+     at all.
+   · Four stale test counts in prose: ci.yml's "node 65 files / 988 tests, DOM 12
+     / 123", vitest.config.js's "55-file/720-test collection",
+     tests/dom/vitest.config.js's "720 tests" and two in
+     tests/round81-dom-tier-guards.test.js. Updated to the phase-4 numbers, with
+     the two that were historical statements about what round 81 did NOT change
+     reworded so they stay true as history, and a note that the counts are a
+     snapshot — the gate is the re-run, not the number.
+
+TESTS. tests/repo-hygiene.test.js gains 13 tests in two new describes. The
+.gitattributes binary sweep is DERIVED: it walks the tree, detects binaries by
+NUL byte in the first 8 kB, collects their extensions and requires an explicit
+rule for each, so an asset type added later without one fails. It asserts the
+sweep found exactly jpg/png/webp, because a sweep that found nothing would pass
+vacuously. The other assertions cover the negation's ORDER, the absence of any
+parent-directory exclusion that would defeat it, no `.patch` or `.diff` anywhere
+in the working tree, `* text=auto eol=lf` present as a rule (not as prose), SVG
+not binary, and the renormalisation commands present as commands.
+
+Mutations checked, each caught: negation removed (2), negation moved above its
+rule (1), `patches/` added to .gitignore (4), `eol=lf` dropped (1), `*.webp
+binary` dropped (1), SVG marked binary (1), command block deleted (1), the
+proof command deleted (1), a removed patch restored (2), forced-CRLF step
+deleted (4), its non-vacuity line deleted (1), the original gate deleted (2),
+`*.png` added to its conversion list (1).
+
+For the retained-artifact revision, six further mutations, each caught: the
+retained file deleted (2 tests), a second stray patch added at the root (1), the
+round78 artifact restored (1), the new negation removed (1), the new negation
+moved above `*.patch` where it is a silent no-op (1), and the off-by-one slice
+restored (1).
+
+THAT LAST ONE IS A PRE-EXISTING DEFECT THIS REVISION EXPOSED. The tree-wide
+sweep computed its relative paths with `.slice(root.length + 1)`. `root` comes
+from `new URL("..", import.meta.url)` and therefore ENDS IN a separator, so the
+slice ate the first character of every root-level filename: the retained file was
+reported as `mkar-ux-redesign.patch`. It had never been caught because the
+assertion compared against an EMPTY array, where there is no string to mangle.
+Making the expected value non-empty - which is exactly what retaining a file
+requires - turned a dormant bug into a failing test. Fixed with
+`relative(root, ...)` plus a `sep` re-join so nested hits read identically on
+Windows and POSIX.
+
+GATES after this phase: `eslint .` silent; node tier 72 files / 1174 tests; DOM
+tier 12 files / 128 tests; `node --check` silent on api/gallery-sync.js,
+public/sw.js, vite.config.js and vitest.config.js; `vite build` producing the
+same four asset names and sizes as the last verified production build —
+index-D0z-mgbS.css 60.48 kB, AdminApp-CQbLNRVY.js 24.12 kB, dist-BksVCYse.js
+214.03 kB, index-DUmwB2aN.js 334.12 kB. All four phases together leave the
+browser-facing bundle byte-identical: everything that changed is server-side
+(api/, workflows, vercel.json headers, migrations), tests or docs.
+---
+ .gitattributes                        | 133 ++++++
+ .github/workflows/ci.yml              |  48 ++-
+ .gitignore                            |  38 +-
+ api/gallery-sync.js                   |  14 +-
+ config/.env.example                   |   2 +-
+ config/README.md                      |   9 +-
+ config/apps-script.gs                 |  13 +-
+ omkar-round78-gate-rev4.patch         | 590 --------------------------
+ src/styles.css                        |  31 +-
+ tests/ci-workflow.test.js             |  73 ++++
+ tests/dom/vitest.config.js            |   5 +-
+ tests/repo-hygiene.test.js            | 260 +++++++++++-
+ tests/round81-dom-tier-guards.test.js |   5 +-
+ vitest.config.js                      |   3 +-
+ 14 files changed, 601 insertions(+), 623 deletions(-)
+ create mode 100644 .gitattributes
+ delete mode 100644 omkar-round78-gate-rev4.patch
+
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000..35835da
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1,133 @@
++# ══════════════════════════════════════════════════════════════════════════
++# Line endings and binary detection
++# ══════════════════════════════════════════════════════════════════════════
++#
++# WHY THIS FILE EXISTS. The repository is edited on Windows and verified on
++# Linux, and that combination has already cost this project twice: an assertion
++# spanning a line break failed outright on a CRLF checkout, and a NEGATIVE
++# assertion — `not.toContain(" required\n")` — passed VACUOUSLY on the same
++# checkout, testing nothing while reporting green. Both are recorded in
++# ci.yml's header comment, and every text read in the test suite now folds CRLF
++# on the way in as a result.
++#
++# That folding is the defence for code that is already written. This file is the
++# defence for everything after it: it makes the repository's canonical line
++# ending explicit, so a checkout on any platform produces the same bytes and the
++# question stops recurring.
++#
++# ──────────────────────────────────────────────────────────────────────────
++# ⚠ THIS FILE CHANGES NOTHING ON ITS OWN — READ BEFORE COMMITTING IT
++# ──────────────────────────────────────────────────────────────────────────
++# Adding .gitattributes does NOT rewrite a single tracked file. It changes how
++# git normalises on the way IN (add) and OUT (checkout), and existing index
++# entries keep whatever line endings they were committed with. So after this file
++# lands:
++#
++#   · `git status` stays clean — a CRLF working file still compares equal to its
++#     LF blob, because the clean filter normalises before the comparison.
++#   · the mixed state persists: files committed as CRLF stay CRLF in the
++#     repository until they are renormalised.
++#
++# Renormalising is a separate, deliberate act, and it is deliberately NOT part of
++# the patch that adds this file. A single commit that both introduced the rule
++# and rewrote every text file in the tree would be unreviewable — the diff would
++# be every line of every file — and it would conflict with any branch in flight.
++# The commands are below; run them as their own commit when no other branch is
++# open.
++#
++# ──────────────────────────────────────────────────────────────────────────
++# THE RENORMALISATION, as its own commit (run once, by hand)
++# ──────────────────────────────────────────────────────────────────────────
++#   git add --renormalize .
++#   git status                      # read what it is about to change
++#   git commit -m "chore: renormalise line endings to LF per .gitattributes"
++#
++# PowerShell 5.1 note: those are three separate lines. `&&` is not a valid
++# statement separator in PowerShell 5.1, so do not join them.
++#
++# `git add --renormalize .` re-stages every tracked file with the clean filter
++# applied, which is what converts CRLF blobs to LF. It touches content only —
++# no file is added, removed or renamed — so the diff is line endings and nothing
++# else. Expect it to be large and expect `git diff --stat` to be the way to check
++# that no file changed in any other respect:
++#
++#   git diff --cached --stat        # how many files
++#   git diff --cached --ignore-cr-at-eol --stat   # should be EMPTY
++#
++# That second command is the proof: with CR-at-EOL differences ignored, a pure
++# renormalisation shows no changes at all. If it lists a file, something other
++# than line endings moved and the commit should not be made until you know why.
++#
++# After it, verify the working tree matches and re-run the gates:
++#
++#   git status                      # clean
++#   npm run lint
++#   npm test
++#   npm run build
++#
++# Do NOT run `git add --renormalize .` inside a delivered patch, and do not run
++# it while a branch you care about is unmerged: the rewritten blobs will conflict
++# with every open diff against them.
++
++# ── THE RULE ──────────────────────────────────────────────────────────────
++# `text=auto` lets git detect text by content and normalise it to LF in the
++# repository; `eol=lf` makes the working tree LF too, on every platform
++# including Windows. That second half is the point — `text=auto` alone would
++# still check out CRLF on Windows under a `core.autocrlf=true` config, which is
++# the exact situation that produced the two failures above.
++* text=auto eol=lf
++
++# ── BINARIES ──────────────────────────────────────────────────────────────
++# `text=auto` already detects these by content, so the rules below are
++# belt-and-braces rather than the only thing standing between an image and a
++# CRLF conversion. They are written out anyway for two reasons: detection is a
++# heuristic and a file that happens to contain no NUL byte in its first 8000
++# bytes can be misread as text, and an explicit rule tells the next reader the
++# decision was made rather than inherited. A CRLF "conversion" applied to an
++# image corrupts it silently — git will happily rewrite bytes inside a PNG.
++#
++# Everything the repository tracks today is covered by the first three: 22
++# .webp (public/gallery and the two logos), 6 .png (favicon and the icon set)
++# and 1 .jpg (public/og-banner.jpg). The rest are listed because they are what a
++# site like this adds next, and an asset added without a rule is the kind of
++# thing nobody notices until a checkout corrupts it.
++*.png  binary
++*.jpg  binary
++*.jpeg binary
++*.webp binary
++*.gif  binary
++*.ico  binary
++*.icns binary
++*.avif binary
++*.svg  text eol=lf
++*.woff binary
++*.woff2 binary
++*.ttf  binary
++*.otf  binary
++*.eot  binary
++*.mp3  binary
++*.mp4  binary
++*.webm binary
++*.ogg  binary
++*.pdf  binary
++
++# SVG is deliberately NOT binary: it is XML, it is diffable, and treating it as
++# binary would make a review of an icon change impossible. It is named above the
++# binary list's reach with an explicit `text eol=lf` so the `*` rule's
++# auto-detection is not the thing deciding it.
++
++# ── FILES WHERE THE ENDING IS PART OF THE CONTENT ─────────────────────────
++# None today. If a shell script is ever added it must stay LF — a CRLF shebang
++# makes the script unexecutable on Linux with an error that names no file — and
++# the rule above already guarantees that. Recorded here so the absence reads as
++# a decision: nothing in this repository needs an exception to LF.
++*.sh   text eol=lf
++
++# ── DIFF BEHAVIOUR ────────────────────────────────────────────────────────
++# Not required for correctness, and it does not change any stored byte: it makes
++# `git diff` and `git log -p` on the two binary-heavy directories say "Binary
++# files differ" instead of attempting a textual diff of an image.
++public/gallery/*.webp -diff
++public/*.png          -diff
++public/*.jpg          -diff
++public/*.webp         -diff
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index b17d7e2..638df58 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -32,8 +32,16 @@ name: CI
+ #   a CRLF checkout, and a NEGATIVE assertion (`not.toContain(" required\n")`)
+ #   passed VACUOUSLY, testing nothing at all while reporting green. Re-running
+ #   the suite against a CRLF working tree is the only way to catch that class
+-#   before it reaches a delivered patch. Verified green at the time of writing
+-#   on the full suite — node 65 files / 988 tests, DOM 12 / 123, lint and build.
++#   before it reaches a delivered patch.
++#
++#   Verified green again in phase 4 on the full suite — node 72 files / 1181
++#   tests, DOM 12 files / 128 tests, `eslint .` silent, `node --check` on
++#   api/gallery-sync.js and public/sw.js silent, and `vite build` producing the
++#   same four asset names as the last verified production build
++#   (index-D0z-mgbS.css, AdminApp-CQbLNRVY.js, dist-BksVCYse.js,
++#   index-DUmwB2aN.js). Those two counts were 65 files / 988 tests when this
++#   comment was first written; treat them as a snapshot and not as a target, and
++#   treat the RE-RUN as the gate rather than the number it reports.
+ 
+ on:
+   push:
+@@ -93,3 +101,39 @@ jobs:
+           git config core.autocrlf true
+           git checkout -- .
+           npm test
++
++      # Phase 4 added .gitattributes with `* text=auto eol=lf`, and an explicit
++      # `eol` attribute OVERRIDES core.autocrlf — so the step above can no longer
++      # produce a CRLF working tree. Measured on the phase-4 commit: 0 of 148
++      # tracked text files carried a CR after `git config core.autocrlf true` plus
++      # `git checkout -- .` had run. Left as it was, this gate would keep
++      # reporting green while testing nothing at all — the exact failure mode it
++      # exists to catch, arriving through the fix for a different one.
++      #
++      # The step above is KEPT rather than replaced: it still proves that git's
++      # own normalisation round-trips cleanly, and CI changes in this repository
++      # are additive. This one is added after it, and the conversion is done to
++      # the files directly because git will no longer do it. Binaries are excluded
++      # by extension — appending a CR inside a PNG corrupts it, and public/ holds
++      # 29 image files.
++      #
++      # The `test "$converted" -gt 100` line is the point of the step. Without it
++      # a broken conversion would leave an LF tree, npm test would pass, and the
++      # gate would be vacuous again: silently, and in the one gate whose whole job
++      # is to notice that.
++      #
++      # Verified at the phase-4 commit: 155 files converted to CRLF, then
++      # `eslint .` silent, node 72 files / 1181 tests, DOM 12 files / 128 tests,
++      # and `vite build` producing the same four asset names as an LF tree.
++      - name: Line-ending gate, forced CRLF (an eol attribute now defeats git's own)
++        run: |
++          git ls-files -z -- '*.js' '*.jsx' '*.ts' '*.mjs' '*.cjs' '*.json' \
++            '*.md' '*.css' '*.html' '*.sql' '*.yml' '*.yaml' '*.webmanifest' \
++            '*.txt' '*.gs' | xargs -0 -r sed -i 's/$/\r/'
++          converted=$(git ls-files -z -- '*.js' '*.jsx' '*.json' '*.md' '*.css' \
++            '*.html' '*.sql' '*.yml' | xargs -0 -r grep -l $'\r' | wc -l)
++          echo "tracked text files now carrying CR: $converted"
++          test "$converted" -gt 100
++          npm run lint
++          npm test
++          npm run build
+diff --git a/.gitignore b/.gitignore
+index e5fd10c..796dd6a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -66,11 +66,47 @@ transfer/
+ superseded/
+ r70work/
+ 
++# Phase 4: delivery artifacts. `omkar-round78-gate-rev4.patch` (24 KB, one Round
++# 78 `git format-patch` output whose three files are long since merged -
++# `diagnostics/feeds.html` no longer even exists in the tree) was committed at the
++# repository root and is removed there; this rule is what stops the next such
++# artifact being committed by a `git add -A`. Files like it are build outputs of a
++# conversation, not source: regenerable, stale the moment HEAD moves, and
++# reviewable only in the chat that produced them.
++#
++# `omkar-ux-redesign.patch` IS DELIBERATELY RETAINED, and it is not what its name
++# says. Despite the filename it holds the ROUND 83 delivery (42,212 bytes: admin
++# gate, JSON-LD escaping, footer directions, auth subscription cleanup); the Round
++# 82 patch that originally owned this filename was overwritten by it. An earlier
++# revision of this hygiene work deleted the file on the strength of its NAME,
++# which is exactly the mistake the owner caught - so the name is documented here
++# instead of being trusted. All four Round 83 fixes are integrated and pinned by
++# tests/round83-admin-gate.test.js, tests/round83-jsonld.test.jsx,
++# tests/dom/footer-directions-interactions.test.jsx and
++# tests/dom/admin-session-interactions.test.jsx, which makes this file a record
++# rather than a pending change. It also stays because vite.config.js serves it
++# through the dev-only /transfer/ chip and tests/transfer-download.test.js pins
++# that mechanism. The negation below keeps it re-addable if it is ever removed.
++#
++# The negation below is load-bearing, not decoration. A bare `*.patch` also
++# matches `patches/archive/*.patch`, which is the nineteen delivery patches Phase
++# 2 moved out of `public/` and which the block after this one deliberately keeps
++# visible to git. Without the negation the archive would become un-addable while
++# the rule that says "patches/ is deliberately NOT ignored" still passed its own
++# test — because that test looks for the literal rule `patches/`, and `*.patch`
++# is a different string doing the same damage. Order matters: in .gitignore the
++# LAST matching rule wins, so the negation has to come after.
++*.patch
++!patches/archive/*.patch
++!omkar-ux-redesign.patch
++
+ # Deliberately NOT ignored, and the reason is not tidiness:
+ #   tools/, scripts/  real utilities (push-crypto.mjs, download-gallery.mjs)
+ #   diagnostics/      a working reference page
+ #   patches/archive/  the nineteen delivery patches moved out of public/ in
+-#                     Phase 2 — history the owner may still need
++#                     Phase 2 — history the owner may still need, and still
++#                     addable because of the `!patches/archive/*.patch`
++#                     negation above the `*.patch` rule
+ # An ignore rule on a path the repository already tracks does not untrack it; it
+ # silently hides that path's future changes from `git status`. Ignoring a real
+ # utility is therefore worse than the clutter it removes, so these stay visible.
+diff --git a/api/gallery-sync.js b/api/gallery-sync.js
+index fd08a41..46dd5de 100644
+--- a/api/gallery-sync.js
++++ b/api/gallery-sync.js
+@@ -1,18 +1,18 @@
+ /**
+  * The fortnightly blog photograph pull (round 54).
+  *
+- * WHAT: reads EVERY post of the Samithi's Blogger blogs through the public
+- * keyless feed, extracts EVERY image in every post, and stores them in
++ * WHAT: reads EVERY post of the Samithi's Blogger blog through the public
++ * keyless feed — ONE host by default, omkarsamithi.blogspot.com, with
++ * GALLERY_BLOG_HOSTS available as a comma-separated list if a second blog is
++ * ever added — extracts EVERY image in every post, and stores them in
+  * public.gallery_blog_images so the gallery can show the whole photographic
+  * life of the community without anyone uploading a file again.
+  *
+  * WHEN: Vercel Cron calls this on the 1st and 15th of each month (see the
+  * `crons` block in vercel.json — "almost once every two weeks", as asked).
+- * A person may also call it once, manually, with the same secret, which is
+- * how the very first fill happens:
+- *
+- * A person may also call it once, manually, with the same secret — but ONLY
+- * as an Authorization header, never as a query string:
++ * A person may also call it once, manually, with the same secret — but ONLY as
++ * an Authorization header, never as a query string — which is how the very
++ * first fill happens:
+  *
+  *   curl -H "Authorization: Bearer $CRON_SECRET" https://omkarsamithi.com/api/gallery-sync
+  *
+diff --git a/config/.env.example b/config/.env.example
+index 09496b4..41cd14e 100644
+--- a/config/.env.example
++++ b/config/.env.example
+@@ -62,7 +62,7 @@ VITE_BLOGGER_MAX=3
+ VITE_BLOGGER_API_KEY=
+ 
+ 
+-# ── 3. Forms → email (Seva / Contact) ─────────────────────────────────────
++# ── 3. Form → email (Contact) ─────────────────────────────────────────────
+ # Already built. Every submission is POSTed to this address, and if it is
+ # empty the forms fall back to opening the visitor's mail app instead.
+ # Paste the web-app URL from config/apps-script.gs — the instructions are in
+diff --git a/config/README.md b/config/README.md
+index a8e51d0..541bf64 100644
+--- a/config/README.md
++++ b/config/README.md
+@@ -87,10 +87,13 @@ A spreadsheet is created automatically the first time someone submits the
+ form; its link arrives in the first notification email. Until the Supabase
+ admin dashboard is built, that spreadsheet *is* your dashboard for messages.
+ 
+-### 4. Supabase — where seva signups and messages are stored
++### 4. Supabase — where contact messages are stored
+ 
+-**The forms already save here.** Fill these in and every seva signup and
+-message starts landing in the database, ready for the admin dashboard to read.
++**The form already saves here.** Fill these in and every contact message starts
++landing in the database, ready for the admin dashboard to read. (Seva was retired
++from the site and the dashboard in round 66, so messages are the only submission
++the form makes; the historical `seva_signups` table is still in `0001` and nothing
++reads or writes it.)
+ 
+ **First, create the database itself** — about 10 minutes, once. The full
+ step-by-step is in [`supabase/README.md`](../supabase/README.md); the short
+diff --git a/config/apps-script.gs b/config/apps-script.gs
+index c9b7365..ca072a6 100644
+--- a/config/apps-script.gs
++++ b/config/apps-script.gs
+@@ -1,5 +1,5 @@
+ /**
+- * OMKAR APP — form notifications (Seva / Contact)
++ * OMKAR APP — form notifications (Contact)
+  * ================================================
+  *
+  * What this does, every time someone submits a form on the website:
+@@ -24,9 +24,10 @@
+  *      dev server, and submit a test form
+  *
+  * The first email contains a link to the auto-created Sheet. Bookmark it —
+- * that Sheet is a second copy of every seva signup and message, alongside the
+- * admin dashboard. (There is no donation form: the Samithi does not accept
+- * donations.)
++ * that Sheet is a second copy of every message, alongside the admin dashboard.
++ * Rows from before round 66 may say "Seva signup"; that form was retired then,
++ * so only the historical rows in an already-created Sheet carry it.
++ * (There is no donation form: the Samithi does not accept donations.)
+  */
+ 
+ // The Samithi's own address (round 53): form notifications land here.
+@@ -42,6 +43,10 @@ function doPost(e) {
+   try {
+     var data = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+     var form = data.form || 'Form';
++    // 'seva' is kept on purpose: the form was retired in round 66, but a Sheet
++    // created before then has rows labelled this way, and an old cached bundle
++    // could still post one. Dropping the entry would relabel those as "Seva" via
++    // the fallback below rather than keeping the wording the Sheet already uses.
+     var label = { contact: 'Message', seva: 'Seva signup' }[form] ||
+       form.charAt(0).toUpperCase() + form.slice(1);
+ 
+diff --git a/omkar-round78-gate-rev4.patch b/omkar-round78-gate-rev4.patch
+deleted file mode 100644
+index be1cca4..0000000
+--- a/omkar-round78-gate-rev4.patch
++++ /dev/null
+@@ -1,590 +0,0 @@
+-From 4d285c691086031e4089428dfed5c2512a965825 Mon Sep 17 00:00:00 2001
+-From: Arena Agent <agent@arena.local>
+-Date: Thu, 3 Dec 2026 14:34:35 +0000
+-Subject: [PATCH] Round 78: production deploys wait for CI; dead residue leaves
+- the tree
+-
+----
+- .github/workflows/deploy-vercel.yml | 151 ++++++++++++-
+- .gitignore                          |   2 +
+- diagnostics/feeds.html              | 337 ----------------------------
+- 3 files changed, 145 insertions(+), 345 deletions(-)
+- delete mode 100644 diagnostics/feeds.html
+-
+-diff --git a/.github/workflows/deploy-vercel.yml b/.github/workflows/deploy-vercel.yml
+-index ede6ddf..1501ad0 100644
+---- a/.github/workflows/deploy-vercel.yml
+-+++ b/.github/workflows/deploy-vercel.yml
+-@@ -1,8 +1,49 @@
+- name: Deploy to Vercel
+- 
+--# Auto-deploys every push:
+--#   - main        → production  (https://omkar-app.vercel.app)
+--#   - other branches (arena/**) → preview deployments
+-+# Round 78 production gate (revision 4 — final).
+-+#
+-+#   push to main        → NOT a trigger here any more. ci.yml (lint → tests
+-+#                         → production build) runs for the pushed commit;
+-+#                         this workflow listens for its completion via
+-+#                         workflow_run and deploys ONLY the exact commit CI
+-+#                         verified (github.event.workflow_run.head_sha), and
+-+#                         only when every gate condition below holds.
+-+#                         Failed, cancelled or timed-out CI ⇒ gate skipped
+-+#                         ⇒ deploy refuses to run.
+-+#   push to arena/**    → preview deployment, ungated, exactly as before.
+-+#   manual dispatch     → runs its own verify job (lint → tests → build)
+-+#                         first; deploy needs that job's success.
+-+#
+-+# PRODUCTION POLICY (revision 4): the workflow never relies on
+-+# GITHUB_REF_NAME to identify the branch on the workflow_run path — that
+-+# env var reports the default branch for workflow_run events, not the
+-+# triggering run's branch. Instead the deploy job defines:
+-+#
+-+#   DEPLOY_REF = github.event.workflow_run.head_branch   (workflow_run)
+-+#              = github.ref_name                         (every other event)
+-+#
+-+# and --prod is passed if and only if DEPLOY_REF is exactly "main". The
+-+# same DEPLOY_REF drives the deployment-target logging step, so the logged
+-+# decision and the executed decision can never diverge. A manual dispatch
+-+# on any other branch deploys a PREVIEW of its verified sha; dispatching
+-+# main remains an intentional privileged capability (write-access-only in
+-+# GitHub, fully verified by dispatch-verify): the documented escape hatch
+-+# for re-deploying main when the workflow_run plumbing itself is
+-+# unavailable.
+-+#
+-+# ci.yml and its job/check names are UNCHANGED by round 78, so branch
+-+# protection / required-status-check configuration keeps pointing at checks
+-+# that still exist and still run. The gate jobs report success or skipped —
+-+# never pending — so no required check can hang.
+-+#
+-+# Skipped-dependency semantics (important): GitHub implicitly ANDs
+-+# `success()` into a job `if` that names no status function, and `success()`
+-+# is FALSE when any `needs` job was skipped. Arena pushes skip BOTH gate
+-+# jobs, so the deploy job must carry an explicit `always()` and then gate
+-+# itself on exact `needs.*.result` values — otherwise previews would never
+-+# deploy. `always()` is safe here because every privileged path still
+-+# requires an explicit `== 'success'` result below.
+-+#
+- # One-time setup: add a VERCEL_TOKEN repository secret
+- # (Settings → Secrets and variables → Actions), created at
+- # https://vercel.com/account/tokens
+-@@ -10,8 +51,11 @@ name: Deploy to Vercel
+- on:
+-   push:
+-     branches:
+--      - main
+-       - "arena/**"
+-+  workflow_run:
+-+    workflows: ["CI"]
+-+    types: [completed]
+-+    branches: [main]
+-   workflow_dispatch:
+- 
+- concurrency:
+-@@ -19,8 +63,76 @@ concurrency:
+-   cancel-in-progress: false
+- 
+- jobs:
+-+  # ── Push-to-main path ─────────────────────────────────────────────────
+-+  # Passes only when the CI run that just completed was: our repo, the CI
+-+  # workflow by name, triggered by a push (NOT a pull_request — a fork PR
+-+  # that ran ci.yml would otherwise reach this privileged path), on branch
+-+  # main, concluded success. Deliberately rebuilds nothing: CI already ran
+-+  # lint, tests and the production build for this exact commit.
+-+  ci-gate:
+-+    name: CI verification gate
+-+    if: >
+-+      github.event_name == 'workflow_run' &&
+-+      github.repository == 'Harshvmp2301/Omkar-App' &&
+-+      github.event.workflow_run.repository.full_name == 'Harshvmp2301/Omkar-App' &&
+-+      github.event.workflow_run.name == 'CI' &&
+-+      github.event.workflow_run.event == 'push' &&
+-+      github.event.workflow_run.head_branch == 'main' &&
+-+      github.event.workflow_run.conclusion == 'success'
+-+    runs-on: ubuntu-latest
+-+    steps:
+-+      - name: Record the verified commit
+-+        run: |
+-+          echo "CI workflow '${{ github.event.workflow_run.name }}'"
+-+          echo "  trigger event : ${{ github.event.workflow_run.event }}"
+-+          echo "  head branch   : ${{ github.event.workflow_run.head_branch }}"
+-+          echo "  conclusion    : ${{ github.event.workflow_run.conclusion }}"
+-+          echo "  verified sha  : ${{ github.event.workflow_run.head_sha }}"
+-+          echo "  run           : ${{ github.event.workflow_run.html_url }}"
+-+
+-+  # ── Manual path ───────────────────────────────────────────────────────
+-+  # No CI run exists for a dispatch, so verify here, once, on the same
+-+  # github.sha the deploy job will check out.
+-+  dispatch-verify:
+-+    name: Dispatch verification (lint + tests + build)
+-+    if: github.event_name == 'workflow_dispatch'
+-+    runs-on: ubuntu-latest
+-+    steps:
+-+      - uses: actions/checkout@v5
+-+
+-+      - uses: actions/setup-node@v5
+-+        with:
+-+          node-version: 22
+-+          cache: npm
+-+
+-+      - name: Install (locked)
+-+        run: npm ci
+-+
+-+      - name: Lint
+-+        run: npm run lint
+-+
+-+      - name: Unit tests
+-+        run: npm test
+-+
+-+      - name: Production build
+-+        run: npm run build
+-+
+-+  # ── Deploy ────────────────────────────────────────────────────────────
+-+  # `always()` defeats the implicit success() that would skip this job when
+-+  # both gate jobs are skipped (arena pushes). Each privileged path then
+-+  # requires its gate job's result to be exactly 'success' — a failed,
+-+  # cancelled or timed-out gate (result 'failure'/'cancelled') can never
+-+  # satisfy it.
+-   deploy:
+-     name: Build & deploy
+-+    needs: [ci-gate, dispatch-verify]
+-+    if: >
+-+      always() &&
+-+      (
+-+        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')) ||
+-+        (github.event_name == 'workflow_run' && needs.ci-gate.result == 'success') ||
+-+        (github.event_name == 'workflow_dispatch' && needs.dispatch-verify.result == 'success')
+-+      )
+-     runs-on: ubuntu-latest
+-     timeout-minutes: 15
+-     defaults:
+-@@ -30,12 +142,22 @@ jobs:
+-         shell: bash
+-     env:
+-       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+-+      # Deployment ref: the completed CI run's branch on the workflow_run
+-+      # path (GITHUB_REF_NAME would report the default branch there, not
+-+      # the triggering run's); github.ref_name on every other event.
+-+      DEPLOY_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
+-       # Ensure non-interactive CLI behaviour everywhere
+-       CI: "true"
+- 
+-     steps:
+-       - name: Checkout
+-         uses: actions/checkout@v5
+-+        with:
+-+          # workflow_run path: deploy exactly the commit CI verified.
+-+          # dispatch/arena-push path: github.sha is the checked-out ref's
+-+          # head — the same commit the verify job (dispatch) or the branch
+-+          # tip (arena) refers to.
+-+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+- 
+-       - name: Setup Node.js
+-         uses: actions/setup-node@v5
+-@@ -65,7 +187,7 @@ jobs:
+-           fi
+-           if ! out=$(vercel whoami --token="$norm" 2>&1); then
+-             echo "whoami output:"; echo "$out"
+--            flat=$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ')
+-+            flat=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ')
+-             echo "::warning title=whoami check failed (continuing)::$flat — project-scoped tokens legitimately fail this account-level check. If the deploy step also fails, recreate the token with scope 'All Projects' at https://vercel.com/account/tokens."
+-           else
+-             echo "Authenticated: $out"
+-@@ -80,15 +202,28 @@ jobs:
+-             rm -rf .vercel
+-           fi
+- 
+-+      - name: Deployment target (production is main-only)
+-+        run: |
+-+          # Same DEPLOY_REF the Deploy step uses for its --prod decision.
+-+          if [ "$DEPLOY_REF" = "main" ]; then
+-+            echo "Target: PRODUCTION (vercel deploy --prod) — deployment ref '$DEPLOY_REF' is main (event: ${{ github.event_name }})."
+-+          else
+-+            echo "Target: PREVIEW — deployment ref '$DEPLOY_REF' is not main; --prod will NOT be passed."
+-+          fi
+-+
+-       - name: Deploy to Vercel
+-         id: deploy
+-         run: |
+-+          # Production policy: --prod if and only if DEPLOY_REF is exactly
+-+          # "main" (workflow_run: the verified run's head_branch; every
+-+          # other event: github.ref_name). Never GITHUB_REF_NAME.
+-           EXTRA=""
+--          if [ "$GITHUB_REF_NAME" = "main" ]; then EXTRA="--prod"; fi
+-+          if [ "$DEPLOY_REF" = "main" ]; then EXTRA="--prod"; fi
+-+          echo "Deploying ref '$DEPLOY_REF' with EXTRA='$EXTRA'"
+-           if ! out=$(vercel deploy --yes --token="$VERCEL_TOKEN" $EXTRA 2>&1); then
+-             echo "Deploy output:"
+-             echo "$out"
+--            flat=$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ')
+-+            flat=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ')
+-             echo "::error title=Vercel deploy failed::$flat"
+-             exit 1
+-           fi
+-@@ -103,6 +238,6 @@ jobs:
+-           {
+-             echo "## Vercel deployment"
+-             echo ""
+--            echo "- **Ref:** \`$GITHUB_REF_NAME\`"
+-+            echo "- **Ref:** \`$DEPLOY_REF\`"
+-             echo "- **URL:** ${{ steps.deploy.outputs.url }}"
+-           } >> "$GITHUB_STEP_SUMMARY"
+-diff --git a/.gitignore b/.gitignore
+-index e2bc31b..796f7bb 100644
+---- a/.gitignore
+-+++ b/.gitignore
+-@@ -50,6 +50,8 @@ coverage/
+- # Temporary files
+- tmp/
+- temp/
+-+# Supabase CLI temporary metadata (round 78) — never tracked again
+-+supabase/.temp/
+- # History backup — survives workspace re-provisions (inside repo = preserved)
+- .backup/
+- 
+-diff --git a/diagnostics/feeds.html b/diagnostics/feeds.html
+-deleted file mode 100644
+-index 1326dfb..0000000
+---- a/diagnostics/feeds.html
+-+++ /dev/null
+-@@ -1,337 +0,0 @@
+--<!DOCTYPE html>
+--<html lang="en">
+--  <head>
+--    <meta charset="UTF-8" />
+--    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+--    <title>Omkar App — feeds diagnostic</title>
+--    <style>
+--      :root {
+--        --bg: #170b10;
+--        --panel: #231219;
+--        --panel-light: #2c1620;
+--        --gold: #c9972c;
+--        --gold-bright: #e8b84b;
+--        --ivory: #f3e9d6;
+--        --muted: #b7a28a;
+--        --ok: #6fcf97;
+--        --bad: #eb5757;
+--        --warn: #f2c660;
+--      }
+--      * { box-sizing: border-box; }
+--      body {
+--        margin: 0;
+--        padding: 28px 20px 60px;
+--        background: var(--bg);
+--        color: var(--ivory);
+--        font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+--      }
+--      .wrap { max-width: 860px; margin: 0 auto; }
+--      h1 { font-size: 1.3rem; color: var(--gold-bright); margin: 0 0 6px; }
+--      .sub { color: var(--muted); font-size: 0.85rem; margin: 0 0 22px; }
+--      h2 { font-size: 0.95rem; color: var(--gold-bright); margin: 26px 0 10px; }
+--      .card {
+--        background: var(--panel);
+--        border: 1px solid rgba(201, 151, 44, 0.28);
+--        border-radius: 12px;
+--        padding: 14px 16px;
+--        margin-bottom: 12px;
+--      }
+--      .row { display: flex; gap: 10px; align-items: baseline; }
+--      .label { color: var(--muted); min-width: 210px; font-size: 0.84rem; }
+--      .val { word-break: break-all; font-size: 0.84rem; }
+--      .test-title { font-weight: 700; font-size: 0.9rem; margin: 0 0 4px; }
+--      .status { font-weight: 700; }
+--      .ok { color: var(--ok); }
+--      .bad { color: var(--bad); }
+--      .warn { color: var(--warn); }
+--      .url {
+--        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+--        font-size: 0.74rem;
+--        color: var(--muted);
+--        word-break: break-all;
+--        margin-top: 6px;
+--      }
+--      pre {
+--        background: #120a0e;
+--        border: 1px solid rgba(201, 151, 44, 0.2);
+--        border-radius: 10px;
+--        padding: 14px;
+--        overflow-x: auto;
+--        font-size: 0.76rem;
+--        white-space: pre-wrap;
+--        word-break: break-word;
+--      }
+--      button {
+--        background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+--        color: #170b10;
+--        border: 0;
+--        border-radius: 999px;
+--        padding: 10px 20px;
+--        font-weight: 700;
+--        font-size: 0.85rem;
+--        cursor: pointer;
+--        margin-right: 8px;
+--      }
+--      button.ghost {
+--        background: transparent;
+--        color: var(--ivory);
+--        border: 1px solid rgba(201, 151, 44, 0.4);
+--      }
+--      .hint { color: var(--muted); font-size: 0.82rem; margin-top: 8px; }
+--      .badge {
+--        display: inline-block;
+--        font-size: 0.7rem;
+--        padding: 2px 9px;
+--        border-radius: 999px;
+--        border: 1px solid rgba(201, 151, 44, 0.4);
+--        color: var(--muted);
+--        margin-left: 8px;
+--      }
+--    </style>
+--  </head>
+--  <body>
+--    <div class="wrap">
+--      <h1>Omkar App — feeds diagnostic</h1>
+--      <p class="sub">
+--        Runs in <strong>your</strong> browser, which is the only place that can
+--        reach Google. If a feed fails, this page says why. Copy the report at
+--        the bottom and send it back.
+--      </p>
+--
+--      <h2>1. What the app is reading from config/.env.local</h2>
+--      <div class="card" id="config"></div>
+--
+--      <h2>2. Tests</h2>
+--      <div id="tests"></div>
+--
+--      <h2>3. Report — copy this and send it back</h2>
+--      <pre id="report">running…</pre>
+--      <p>
+--        <button id="again">Run again</button>
+--        <button class="ghost" id="copy">Copy report</button>
+--      </p>
+--      <p class="hint" id="copyNote"></p>
+--    </div>
+--
+--    <script>
+--      const CFG = /*__OMKAR_DIAGNOSTICS__*/;
+--
+--      const el = (id) => document.getElementById(id);
+--      const esc = (s) => String(s == null ? "" : s).replace(/[<>&]/g, (c) =>
+--        ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+--
+--      /* Same JSONP technique the app uses: a temporary <script>, accepting
+--         both the named callback and Google's default GData wrapper. */
+--      function jsonp(url, timeoutMs = 12000) {
+--        return new Promise((resolve) => {
+--          const cb = "__diag" + Math.random().toString(36).slice(2, 10);
+--          const s = document.createElement("script");
+--          let done = false;
+--          const finish = (data, error) => {
+--            if (done) return;
+--            done = true;
+--            clearTimeout(t);
+--            try { delete window[cb]; } catch { window[cb] = undefined; }
+--            try { delete window.gdata.io.handleScriptLoaded; } catch {}
+--            if (s.remove) s.remove();
+--            const apiError = data && data.error
+--              ? (data.error.message || JSON.stringify(data.error))
+--              : null;
+--            resolve({ data: error || apiError ? null : data, error: error || apiError });
+--          };
+--          const t = setTimeout(() => finish(null, "timed out after " + timeoutMs + "ms"), timeoutMs);
+--          window[cb] = (d) => finish(d, null);
+--          window.gdata = window.gdata || {};
+--          window.gdata.io = window.gdata.io || {};
+--          window.gdata.io.handleScriptLoaded = (d) => finish(d, null);
+--          s.onerror = () => finish(null, "script failed to load (blocked, DNS, or offline)");
+--          s.src = url + "&callback=" + cb;
+--          document.head.appendChild(s);
+--        });
+--      }
+--
+--      // The app uses its built-in default when nothing is configured, so the
+--      // tests must do the same or they would report a failure that the real
+--      // app would not have.
+--      const usingDefault = !CFG.blogUrl;
+--      const host = String(CFG.blogUrl || CFG.blogDefault || "")
+--        .trim()
+--        .replace(/^https?:\/\//i, "")
+--        .replace(/\/.*$/, "");
+--
+--      const results = [];
+--      function record(name, status, detail, url) {
+--        results.push({ name, status, detail, url });
+--        const cls = status === "PASS" ? "ok" : status === "SKIP" ? "warn" : "bad";
+--        const icon = status === "PASS" ? "✅" : status === "SKIP" ? "⏭️" : "❌";
+--        const div = document.createElement("div");
+--        div.className = "card";
+--        div.innerHTML =
+--          '<p class="test-title">' + esc(name) +
+--          '<span class="badge">' + status + "</span></p>" +
+--          '<p class="status ' + cls + '">' + icon + " " + esc(detail) + "</p>" +
+--          (url ? '<p class="url">' + esc(url) + "</p>" : "");
+--        el("tests").appendChild(div);
+--      }
+--
+--      function renderConfig() {
+--        const rows = [
+--          [
+--            "blog being read",
+--            usingDefault
+--              ? CFG.blogDefault + "  (built-in default — nothing configured)"
+--              : CFG.blogUrl,
+--          ],
+--          ["VITE_BLOGGER_MAX", CFG.max],
+--          ["VITE_BLOGGER_API_KEY", CFG.bloggerKey || "(empty — not needed)"],
+--          ["VITE_YOUTUBE_API_KEY", CFG.youtubeKey || "(empty)"],
+--          ["VITE_YOUTUBE_CHANNEL_ID", CFG.youtubeChannel || "(empty)"],
+--          ["VITE_FORM_ENDPOINT", CFG.formEndpoint || "(empty)"],
+--          ["VITE_SUPABASE_URL", CFG.supabaseUrl || "(empty)"],
+--        ];
+--        el("config").innerHTML = rows
+--          .map(([k, v]) =>
+--            '<div class="row"><span class="label">' + esc(k) +
+--            '</span><span class="val">' + esc(v) + "</span></div>")
+--          .join("");
+--      }
+--
+--      /* The key the app would actually use: a dedicated Blogger key, else the
+--         shared YouTube key. */
+--      const KEY = CFG.rawBloggerKey || "";
+--      const whichKey = CFG.bloggerKey
+--        ? "VITE_BLOGGER_API_KEY"
+--        : CFG.youtubeKey
+--        ? "VITE_YOUTUBE_API_KEY (shared)"
+--        : "none";
+--
+--      // Strips the key from a URL so it is safe to show and to paste back.
+--      const safe = (u) => String(u).replace(/key=[^&]+/, "key=***");
+--
+--      async function run() {
+--        el("tests").innerHTML = "";
+--        results.length = 0;
+--        el("report").textContent = "running…";
+--        renderConfig();
+--
+--        if (!host) {
+--          record("Config", "FAIL", "No blog host available at all — the curated blog list is shown.");
+--          return finishReport();
+--        }
+--
+--        // ── Test 1: the deprecated keyless feed ──────────────────────────
+--        const legacyUrl =
+--          "https://" + host + "/feeds/posts/default?alt=json-in-script&max-results=" + CFG.max;
+--        {
+--          const r = await jsonp(legacyUrl);
+--          if (r.error) {
+--            record("Legacy Blogger feed (no key needed)", "FAIL", r.error, legacyUrl);
+--          } else {
+--            const n = (r.data && r.data.feed && r.data.feed.entry ? r.data.feed.entry.length : 0);
+--            if (n) {
+--              const titles = r.data.feed.entry.slice(0, 3).map((e) => e.title && e.title.$t);
+--              record("Legacy Blogger feed (no key needed)", "PASS", n + " posts — e.g. " + titles.join(" · "), legacyUrl);
+--            } else {
+--              record("Legacy Blogger feed (no key needed)", "FAIL", "Loaded, but returned no posts.", legacyUrl);
+--            }
+--          }
+--        }
+--
+--        // ── Test 2 + 3: Blogger API v3 (needs a key) ─────────────────────
+--        if (!KEY) {
+--          record("Blogger API v3 (optional fallback)", "SKIP", "No API key set — that is fine, it is not needed. The open feed above is the primary route; this v3 test only matters if that one ever fails.");
+--          record("Blogger API v3 (optional fallback) — list posts", "SKIP", "Skipped — no API key set (not required).");
+--          return finishReport();
+--        }
+--
+--        const byUrl =
+--          "https://www.googleapis.com/blogger/v3/blogs/byurl?url=" +
+--          encodeURIComponent("https://" + host + "/") + "&key=" + KEY;
+--        let blogId = null;
+--        {
+--          const r = await jsonp(byUrl);
+--          if (r.error) {
+--            record("Blogger API v3 — resolve blog id", "FAIL", r.error, safe(byUrl));
+--          } else if (r.data && r.data.id) {
+--            blogId = r.data.id;
+--            record("Blogger API v3 (optional fallback) — resolve blog id", "PASS",
+--              'Blog "' + (r.data.name || host) + '" → id ' + blogId, safe(byUrl));
+--          } else {
+--            record("Blogger API v3 — resolve blog id", "FAIL", "No id in the response.", safe(byUrl));
+--          }
+--        }
+--
+--        if (!blogId) {
+--          record("Blogger API v3 — list posts", "SKIP", "Skipped — could not resolve the blog id.");
+--          return finishReport();
+--        }
+--
+--        const postsUrl =
+--          "https://www.googleapis.com/blogger/v3/blogs/" + blogId + "/posts?key=" + KEY +
+--          "&maxResults=" + CFG.max + "&fetchBodies=true&orderBy=published";
+--        {
+--          const r = await jsonp(postsUrl);
+--          if (r.error) {
+--            record("Blogger API v3 — list posts", "FAIL", r.error, safe(postsUrl));
+--          } else {
+--            const items = (r.data && r.data.items) || [];
+--            if (items.length) {
+--              record("Blogger API v3 — list posts", "PASS",
+--                items.length + " posts — e.g. " + items.slice(0, 3).map((i) => i.title).join(" · "),
+--                safe(postsUrl));
+--            } else {
+--              record("Blogger API v3 — list posts", "FAIL", "Loaded, but the blog returned no posts.", safe(postsUrl));
+--            }
+--          }
+--        }
+--
+--        finishReport();
+--      }
+--
+--      function finishReport() {
+--        const lines = [];
+--        lines.push("OMKAR APP — FEEDS DIAGNOSTIC REPORT");
+--        lines.push("date: " + new Date().toISOString());
+--        lines.push("page: " + location.href);
+--        lines.push("");
+--        lines.push("CONFIG");
+--        lines.push("  blog url        : " + (usingDefault
+--          ? CFG.blogDefault + "  (built-in default)"
+--          : CFG.blogUrl));
+--        lines.push("  max posts       : " + CFG.max);
+--        lines.push("  blogger key     : " + (CFG.bloggerKey || "(empty)"));
+--        lines.push("  youtube key     : " + (CFG.youtubeKey || "(empty)"));
+--        lines.push("  youtube channel : " + (CFG.youtubeChannel || "(empty)"));
+--        lines.push("  using key from  : " + whichKey);
+--        lines.push("");
+--        lines.push("TESTS");
+--        results.forEach((r) => {
+--          lines.push("  [" + r.status + "] " + r.name);
+--          lines.push("      " + r.detail);
+--          if (r.url) lines.push("      " + r.url);
+--        });
+--        lines.push("");
+--        lines.push("browser: " + navigator.userAgent);
+--        el("report").textContent = lines.join("\n");
+--      }
+--
+--      el("again").onclick = run;
+--      el("copy").onclick = async () => {
+--        const text = el("report").textContent;
+--        try {
+--          await navigator.clipboard.writeText(text);
+--          el("copyNote").textContent = "Copied — paste it into the chat.";
+--        } catch {
+--          const range = document.createRange();
+--          range.selectNodeContents(el("report"));
+--          const sel = window.getSelection();
+--          sel.removeAllRanges();
+--          sel.addRange(range);
+--          el("copyNote").textContent = "Selected — press Ctrl/Cmd+C to copy.";
+--        }
+--      };
+--
+--      run();
+--    </script>
+--  </body>
+--</html>
+--- 
+-2.39.5
+-
+diff --git a/src/styles.css b/src/styles.css
+index 7d589bd..2475da9 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -1245,7 +1245,25 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
+   .lightbox-figure img { max-height: 55vh; }
+ }
+ 
+-/* ---------------------------------------------- Seva / Contact form views */
++/* ---------------------------------------------------------- Contact form view
++   ⚠ DEAD SELECTORS LIVE IN THIS SECTION, and they are left here on purpose.
++   Round 66 retired seva from the site and the dashboard, and nothing in src/
++   references `.seva-grid`, `.seva-card`, `.seva-card-title`, `.seva-card-sub`,
++   `.seva-radio`, `.seva-programs`, `.seva-programs-label`, `.seva-chips`,
++   `.seva-chip`, `.seva-invite` or `.invite-card` — verified by a grep of every
++   .jsx and .js file, not by assumption. Roughly 120 lines of unused CSS.
++
++   They are NOT deleted in this change because deleting them is a content edit
++   that alters the stylesheet, and the comments below are not: the build strips
++   CSS comments, so a comment-only edit produces a byte-identical minified
++   bundle and the same `assets/index-*.css` filename. Removing dead rules would
++   change that filename, which is the one build artifact the owner compares
++   between local and production to check parity (it is the only
++   environment-independent one). That is a fine thing to do, but it is a separate
++   decision with its own verification, not something to slip into a hygiene
++   commit. Until then the selectors keep their `seva-` names — renaming them
++   would be worse than leaving them, because a renamed dead selector looks
++   alive. */
+ .view-sub {
+   color: var(--muted);
+   font-size: 0.9rem;
+@@ -1338,7 +1356,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
+ .btn-primary:hover { background: var(--gold-bright); }
+ .btn-primary:active { transform: scale(0.99); }
+ 
+-/* Seva opportunity cards */
++/* Seva opportunity cards — DEAD since round 66 (see the note above) */
+ .seva-grid {
+   display: grid;
+   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+@@ -1391,7 +1409,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
+   box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 9px var(--gold-bright);
+ }
+ 
+-/* Yearly programs strip (read-only dates above the seva cards) */
++/* Yearly programs strip (read-only dates above the seva cards) — DEAD, see above */
+ .seva-programs { margin: 0 0 20px; }
+ .seva-programs-label {
+   display: block;
+@@ -2845,7 +2863,7 @@ select.admin-input::-ms-expand { display: none; }
+   background: linear-gradient(180deg, transparent, rgba(10, 4, 7, 0.85));
+ }
+ 
+-/* ---- seva: one card, one sentence, one way through ---------------------- */
++/* ---- the invite card: one card, one sentence, one way through (DEAD) ----- */
+ .invite-card {
+   display: flex;
+   align-items: center;
+@@ -2928,8 +2946,9 @@ select.admin-input::-ms-expand { display: none; }
+ :root[lang="kn"] .also-heading { font-size: 0.86rem; letter-spacing: 0.04em; }
+ :root[lang="kn"] .feature-fact dt { font-size: 0.78rem; letter-spacing: 0.06em; }
+ 
+-/* The Om mark beside the Seva function: a real glyph, not an emoji, so it
+-   keeps the page's own colour and a transparent background on every device. */
++/* An orphaned comment removed here in phase 4: it described "the Om mark beside
++   the Seva function" and was followed by no rule at all — the rule it belonged to
++   went with the seva view, and the comment stayed behind describing nothing. */
+ 
+ /* ---- the watch shelves are level 4: usefulness, not presence ------------ */
+ .section--watch .section-title { font-size: clamp(1.02rem, 0.95rem + 0.45vw, 1.28rem); }
+diff --git a/tests/ci-workflow.test.js b/tests/ci-workflow.test.js
+index 9b2463e..18d3124 100644
+--- a/tests/ci-workflow.test.js
++++ b/tests/ci-workflow.test.js
+@@ -335,3 +335,76 @@ describe("charter A phase 2 (CI/CD) — the deploy tool cannot change underneath
+     expect(script).toMatch(/https:\/\/[^\s"']*/);
+   });
+ });
++
++/* ---- phase 4: the line-ending gate must still make a CRLF tree -------------
++
++   Phase 4 added .gitattributes with `* text=auto eol=lf`. An explicit `eol`
++   attribute OVERRIDES core.autocrlf, so the gate that ran
++   `git config core.autocrlf true` + `git checkout -- .` stopped producing a CRLF
++   working tree: measured on the phase-4 commit, 0 of 148 tracked text files
++   carried a CR afterwards. The gate would have kept passing while testing
++   nothing — the precise failure it exists to catch, introduced by the fix for a
++   different one.
++
++   The original step is kept (CI changes here are additive, and it still proves
++   git's own normalisation round-trips) and a second step converts the files
++   directly. */
++
++describe("charter A phase 2 (CI/CD) — the CRLF gate still builds a CRLF tree", () => {
++  const steps = ci.jobs.verify.steps;
++  const original = steps.find(
++    (s) => s.name === "Line-ending gate (owner checks out on Windows)"
++  );
++  const forced = steps.find((s) => (s.name || "").includes("forced CRLF"));
++
++  it("keeps the original git-based step rather than replacing it", () => {
++    expect(original, "the original gate was removed").toBeTruthy();
++    expect(original.run).toContain("git config core.autocrlf true");
++    expect(original.run).toContain("git checkout -- .");
++    expect(original.run).toContain("npm test");
++  });
++
++  it("adds a step that converts the tree itself, and runs it after", () => {
++    expect(forced, "no forced-CRLF step").toBeTruthy();
++    expect(steps.indexOf(forced)).toBeGreaterThan(steps.indexOf(original));
++    expect(forced.run).toContain("git ls-files");
++    expect(forced.run).toContain("sed -i");
++    expect(forced.run).toContain("npm test");
++  });
++
++  it("asserts the conversion happened, so the gate cannot pass vacuously", () => {
++    /* The single most important line in the step. Without it a broken conversion
++       leaves an LF tree, npm test passes, and the gate reports green having
++       tested nothing — and it would do so quietly, forever. The threshold is
++       deliberately far below the real count (155 files at the phase-4 commit) so
++       it catches "the conversion did not run" without failing when a directory
++       is legitimately removed. */
++    expect(forced.run).toMatch(/test "\$converted" -gt \d+/);
++    expect(Number(forced.run.match(/-gt (\d+)/)[1])).toBeLessThanOrEqual(100);
++    expect(forced.run).toContain('echo "tracked text files now carrying CR: $converted"');
++  });
++
++  it("converts by extension, and never touches an image", () => {
++    /* Appending a CR inside a PNG corrupts it, and `git ls-files` with no filter
++       would hand every binary in public/ to sed. The 29 tracked image files are
++       excluded by the extension list being explicit. */
++    for (const ext of ["png", "jpg", "jpeg", "webp", "gif", "ico"]) {
++      expect(forced.run, `*.${ext} would be converted`).not.toContain(`*.${ext}`);
++    }
++    for (const ext of ["js", "jsx", "json", "md", "css", "html", "sql", "yml"]) {
++      expect(forced.run, `*.${ext} is missing from the conversion`).toContain(`*.${ext}`);
++    }
++  });
++
++  it("runs the same three checks the job already runs, on the converted tree", () => {
++    expect(forced.run).toContain("npm run lint");
++    expect(forced.run).toContain("npm run build");
++  });
++
++  it("says in the file why the second step exists", () => {
++    // Without this the next reader "simplifies" two similar steps back into one
++    // and the coverage goes with it.
++    expect(ciText).toMatch(/OVERRIDES core\.autocrlf/i);
++    expect(ciText).toMatch(/0 of 148/);
++  });
++});
+diff --git a/tests/dom/vitest.config.js b/tests/dom/vitest.config.js
+index 995a43b..632256c 100644
+--- a/tests/dom/vitest.config.js
++++ b/tests/dom/vitest.config.js
+@@ -9,8 +9,9 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  * Round 81 — the DOM tier, and ONLY the DOM tier.
+  *
+  * The suite at the repository root (vitest.config.js) stays exactly as it was:
+- * `environment: "node"`, 720 tests, no setup file, no plugins. Nothing there is
+- * migrated, and this config never widens.
++ * `environment: "node"`, no setup file, no plugins. Nothing there is migrated,
++ * and this config never widens. (It collected 720 tests when round 81 wrote
++ * this and more since — the environment is the invariant, the count is not.)
+  *
+  * Why a second config instead of a global environment change or per-file
+  * `@vitest-environment` docblocks: a directory with its own config is
+diff --git a/tests/repo-hygiene.test.js b/tests/repo-hygiene.test.js
+index 81ab8ea..5a5b48e 100644
+--- a/tests/repo-hygiene.test.js
++++ b/tests/repo-hygiene.test.js
+@@ -1,6 +1,6 @@
+ import { describe, it, expect } from "vitest";
+ import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+-import { join } from "node:path";
++import { join, relative, sep } from "node:path";
+ import { fileURLToPath } from "node:url";
+ 
+ /* Charter A Phase 2 (repository hygiene) — what ships, and what must not.
+@@ -114,10 +114,22 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
+     // the mechanism the owner actually uses.
+     const config = readText(join(root, "vite.config.js"));
+     expect(config).toContain('const ALLOW = ["omkar-ux-redesign.patch", "TRANSFER-NOTES.md"];');
+-    // Both are named by the allow-list, but only the patch is tracked in the
+-    // authoritative repository; TRANSFER-NOTES.md is a sandbox runbook, so its
+-    // presence is checked only where it exists rather than required.
++
++    /* This assertion is UNCHANGED by phase 4, and nearly became a defect. An
++       earlier revision of phase 4 inverted it to `.toBe(false)` and deleted the
++       file, on the reasoning that a root-level `*.patch` is a dead delivery
++       artifact. The reasoning was sound and the conclusion was wrong, because
++       the FILENAME LIES: `omkar-ux-redesign.patch` does not contain the Round 82
++       UX-redesign delivery that originally owned the name. It was overwritten
++       with the ROUND 83 patch (42,212 bytes - admin gate, JSON-LD escaping,
++       footer directions, auth subscription cleanup). Deleting it would have
++       destroyed the only in-repo copy of a delivery record, and broken the
++       dev-only transfer chip that vite.config.js:87 reads it for.
++
++       So: the mechanism stays AND the file stays. The name is documented rather
++       than trusted - see .gitignore, and the RETAINED list below. */
+     expect(existsSync(join(root, "omkar-ux-redesign.patch"))).toBe(true);
++    expect(readText(join(root, "index.html"))).not.toContain("/transfer/");
+   });
+ });
+ 
+@@ -243,3 +255,243 @@ describe("charter A phase 2 (hygiene) — deferred defect 11: scratch that must
+ function vercelText(vercel) {
+   return JSON.stringify(vercel);
+ }
++
++/* ══════════════════════════════════════════════════════════════════════════
++   Phase 4 — delivery artifacts out of the repository, line endings stated
++   ══════════════════════════════════════════════════════════════════════════ */
++
++describe("phase 4 — dead delivery artifacts are out, the live one is named and kept", () => {
++  const ignore = readText(join(root, ".gitignore"));
++  const rules = ignore
++    .split("\n")
++    .map((l) => l.trim())
++    .filter((l) => l && !l.startsWith("#"));
++
++  /** The one file phase 4 removed. Named, so a re-add is caught by name. */
++  const REMOVED = ["omkar-round78-gate-rev4.patch"];
++
++  /** Retained ON PURPOSE, and the reason is the filename, not the contents.
++   *  `omkar-ux-redesign.patch` holds the Round 83 delivery, not Round 82 - the
++   *  file was overwritten and never renamed. It is a tracked, served (dev-only
++   *  /transfer/ chip) record of merged work, so the tree-wide sweep below must
++   *  expect exactly this one hit and no others. */
++  const RETAINED = ["omkar-ux-redesign.patch"];
++
++  it("has no patch or diff file anywhere in the working tree", () => {
++    /* Not just the two named ones, and not just the root: `git rm` removes a
++       file, an ignore rule stops the next one, and this is the check that the
++       two together actually worked. Skips the directories that are not the
++       repository's own content. */
++    const found = [];
++    const SKIP = new Set(["node_modules", ".git", "dist", "coverage", ".backup", ".vercel"]);
++    const scan = (dir) => {
++      for (const e of readdirSync(dir, { withFileTypes: true })) {
++        if (e.isDirectory()) {
++          if (!SKIP.has(e.name)) scan(join(dir, e.name));
++        } else if (/\.(patch|diff)$/i.test(e.name)) {
++          /* `relative`, not `.slice(root.length + 1)`. `root` comes from
++             `new URL("..", import.meta.url)` and therefore ENDS IN a separator,
++             so slicing one past its length ate the first character of every
++             root-level filename - `omkar-ux-redesign.patch` came back as
++             `mkar-ux-redesign.patch`. The defect was invisible while this
++             assertion compared against an empty array, because there was no
++             string to mangle; it surfaced the moment RETAINED made the expected
++             value non-empty. `sep` is re-joined to "/" so a nested hit reads the
++             same on Windows as on POSIX. */
++          found.push(relative(root, join(dir, e.name)).split(sep).join("/"));
++        }
++      }
++    };
++    scan(root);
++    /* Not `toEqual([])`: RETAINED is a deliberate exception, and asserting an
++       empty list would force the very deletion this revision exists to prevent.
++       `toEqual` on the exact array is stricter than a length check - it fails if
++       a SECOND stray patch appears, and it fails if the retained one goes. */
++    expect(found).toEqual(RETAINED);
++    for (const f of REMOVED) expect(existsSync(join(root, f)), `${f} came back`).toBe(false);
++    for (const f of RETAINED) expect(existsSync(join(root, f)), `${f} was deleted`).toBe(true);
++  });
++
++  it("ignores *.patch", () => {
++    expect(rules).toContain("*.patch");
++  });
++
++  it("un-ignores patches/archive/*.patch, and AFTER the rule it undoes", () => {
++    /* In .gitignore the LAST matching rule wins, so a negation placed above the
++       rule it undoes does nothing at all — and looks correct in the file. The
++       order is the property, so the order is what is asserted. */
++    const star = rules.indexOf("*.patch");
++    const neg = rules.indexOf("!patches/archive/*.patch");
++    expect(star).toBeGreaterThan(-1);
++    expect(neg, "the archive negation is missing").toBeGreaterThan(-1);
++    expect(neg, "a negation before its rule is a no-op").toBeGreaterThan(star);
++  });
++
++  it("un-ignores the RETAINED root artifact, and after the rule it undoes", () => {
++    /* `omkar-ux-redesign.patch` is tracked, and an ignore rule does not untrack a
++       tracked path - so this negation is not what keeps the file in the
++       repository today. It is what keeps the file ADDABLE: without it, anyone who
++       removed the file and later restored it would find `git add` silently
++       refusing, because `*.patch` matches it. Same ordering property as the
++       archive negation above - a negation written before `*.patch` is a no-op
++       that looks like a fix. */
++    const star = rules.indexOf("*.patch");
++    const neg = rules.indexOf("!omkar-ux-redesign.patch");
++    expect(star).toBeGreaterThan(-1);
++    expect(neg, "the retained-file negation is missing").toBeGreaterThan(-1);
++    expect(neg, "a negation before its rule is a no-op").toBeGreaterThan(star);
++    // and the file the negation names is the file the sweep expects to find
++    expect(RETAINED).toEqual(["omkar-ux-redesign.patch"]);
++  });
++
++  it("excludes no parent directory of the archive, which would defeat the negation", () => {
++    /* The gitignore rule that is easy to get wrong: "It is not possible to
++       re-include a file if a parent directory of that file is excluded." So
++       `patches/` or `patches/archive/` anywhere in the file — even below the
++       negation — would make the archive un-addable while every other assertion
++       in this suite still passed. */
++    for (const rule of rules) {
++      const bare = rule.replace(/^!/, "").replace(/\/+$/, "");
++      expect(bare, `${rule} would swallow the archive`).not.toBe("patches");
++      expect(bare, `${rule} would swallow the archive`).not.toBe("patches/archive");
++    }
++  });
++
++  it("keeps the rule that says the archive is deliberately NOT ignored true in effect", () => {
++    /* The existing `it.each(["tools/", "scripts/", "diagnostics/", "patches/"])`
++       above checks for the LITERAL rule `patches/`. A bare `*.patch` is a
++       different string that does the same damage, so that test would have stayed
++       green while the property it exists for was broken. This is the version that
++       checks the effect rather than the spelling. */
++    expect(rules).not.toContain("patches/");
++    expect(rules).toContain("!patches/archive/*.patch");
++  });
++
++  /** Comment prose, de-prefixed and re-joined: a .gitignore comment wraps at the
++      column limit like any other, and an assertion demanding a phrase on one line
++      fails on a reflowed comment that says the same thing. Third time this bit me
++      in one delivery, so it is now a helper rather than a fix. */
++  const prose = ignore
++    .split("\n")
++    .filter((l) => l.trimStart().startsWith("#"))
++    .map((l) => l.replace(/^\s*#\s?/, ""))
++    .join(" ")
++    .replace(/\s+/g, " ");
++
++  it("records why the negation is there, where the next reader will find it", () => {
++    expect(prose).toContain("load-bearing");
++    expect(prose).toMatch(/in \.gitignore the LAST matching rule wins/i);
++    // and that the reason is not tidiness but a test that would stay green
++    expect(prose).toMatch(/still passed its own test/i);
++  });
++});
++
++describe("phase 4 — .gitattributes states the canonical line ending", () => {
++  const path = join(root, ".gitattributes");
++
++  it("exists", () => {
++    expect(existsSync(path), "no .gitattributes at the repository root").toBe(true);
++  });
++
++  const attrs = existsSync(path) ? readText(path) : "";
++  const lines = attrs
++    .split("\n")
++    .map((l) => l.trim())
++    .filter((l) => l && !l.startsWith("#"));
++
++  /** Comment prose, de-prefixed and re-joined so a wrapped sentence is matchable. */
++  const prose = attrs
++    .split("\n")
++    .filter((l) => l.trimStart().startsWith("#"))
++    .map((l) => l.replace(/^\s*#\s?/, ""))
++    .join(" ")
++    .replace(/\s+/g, " ");
++
++  const hasRule = (pattern, value) =>
++    lines.some((l) => {
++      const [p, ...rest] = l.split(/\s+/);
++      return p === pattern && rest.join(" ") === value;
++    });
++
++  it("makes LF canonical in the repository AND in the working tree", () => {
++    /* `text=auto` alone is the half-fix: it normalises what is stored but still
++       checks out CRLF on Windows when core.autocrlf=true, which is exactly the
++       combination that produced the two failures ci.yml's header records. */
++    expect(hasRule("*", "text=auto eol=lf")).toBe(true);
++  });
++
++  it("marks binary every extension the repository actually tracks as binary", () => {
++    /* DERIVED, not a restated list: walk the tree, detect binaries by looking for
++       a NUL byte in the first 8 kB, collect their extensions, and require an
++       explicit rule for each. An asset type added later without one is what this
++       catches — and a CRLF "conversion" applied to an image corrupts it
++       silently, because git rewrites bytes inside the file. */
++    const SKIP = new Set(["node_modules", ".git", "dist", "coverage", ".backup", ".vercel"]);
++    const exts = new Set();
++    const scan = (dir) => {
++      for (const e of readdirSync(dir, { withFileTypes: true })) {
++        const full = join(dir, e.name);
++        if (e.isDirectory()) {
++          if (!SKIP.has(e.name)) scan(full);
++          continue;
++        }
++        // Empty files (public/gallery/.gitkeep) have no NUL and no meaningful
++        // extension; they are text as far as git is concerned and stay that way.
++        const dot = e.name.lastIndexOf(".");
++        if (dot < 1 || !statSync(full).size) continue;
++        const head = readFileSync(full).subarray(0, 8000);
++        if (head.includes(0)) exts.add(e.name.slice(dot + 1).toLowerCase());
++      }
++    };
++    scan(root);
++
++    expect([...exts].sort(), "the sweep found no binary at all").toEqual(["jpg", "png", "webp"]);
++    for (const ext of exts) {
++      expect(hasRule(`*.${ext}`, "binary"), `*.${ext} is tracked as binary but has no rule`).toBe(true);
++    }
++  });
++
++  it("does not treat SVG as binary, so an icon change stays reviewable", () => {
++    expect(hasRule("*.svg", "text eol=lf")).toBe(true);
++    expect(hasRule("*.svg", "binary")).toBe(false);
++  });
++
++  it("carries the renormalisation commands, and says plainly not to run them inside a patch", () => {
++    /* Adding .gitattributes rewrites nothing: existing index entries keep the
++       endings they were committed with. The commands that DO rewrite them are the
++       owner's to run, as their own commit, and they are documented here rather
++       than in a chat message because a file in the repository outlives one. */
++    /* Asserted against the COMMAND BLOCK, not against the prose — and the
++       difference is not pedantry. `git add --renormalize .` appears twice in this
++       file: once as the command to run and once inside the sentence "Do NOT run
++       `git add --renormalize .` inside a delivered patch". A `toContain` on the
++       joined prose is satisfied by the SECOND one, so deleting the commands
++       entirely left the test green. That is the exact failure mode this
++       repository keeps finding — a substring check answered by the wrong
++       occurrence — and the fix is to look at the shape of the line: a copyable
++       command starts the line, prose does not. */
++    const bareCommands = attrs
++      .split("\n")
++      .map((l) => l.replace(/^\s*#\s?/, "").trim())
++      .filter((l) => /^git\s/.test(l))
++      .map((l) => l.replace(/\s+#.*$/, "").trim());
++    expect(bareCommands, "no copyable git commands at all").toContain("git add --renormalize .");
++    expect(bareCommands).toContain("git diff --cached --stat");
++    // The proof that a renormalisation touched nothing but line endings.
++    expect(bareCommands).toContain("git diff --cached --ignore-cr-at-eol --stat");
++    expect(bareCommands).toContain("git status");
++    expect(prose).toMatch(/should be EMPTY/i);
++    expect(prose).toMatch(/deliberately NOT part of the patch/i);
++    expect(prose).toMatch(/as their own commit/i);
++  });
++
++  it("warns about PowerShell 5.1, where the commands will actually be typed", () => {
++    expect(prose).toMatch(/`&&` is not a valid statement separator in PowerShell 5\.1/);
++  });
++
++  it("says why `text=auto` on its own was not enough", () => {
++    // The reasoning is the part that stops someone "simplifying" the rule later.
++    expect(prose).toMatch(/core\.autocrlf=true/);
++    expect(prose).toMatch(/vacuous/i);
++  });
++});
+diff --git a/tests/round81-dom-tier-guards.test.js b/tests/round81-dom-tier-guards.test.js
+index 90182c7..0b9f654 100644
+--- a/tests/round81-dom-tier-guards.test.js
++++ b/tests/round81-dom-tier-guards.test.js
+@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
+ /* Round 81 — the two test tiers must stay two tiers.
+ 
+    The DOM tier exists because interaction cannot be tested without a document,
+-   and the node tier exists because 720 tests depend on there NOT being one
++   and the node tier exists because the whole node suite depends on there NOT
++   being one
+    (round 80 executes index.html's head scripts in a vm against stubbed
+    globals; a real document would change what those tests mean).
+ 
+@@ -41,7 +42,7 @@ describe("round 81 — the DOM tier cannot leak into the node suite", () => {
+   it("the root config is still node-only, with no setup file and no plugins", () => {
+     expect(rootConfig).toContain('environment: "node"');
+     expect(rootConfig).toContain('include: ["src/**/*.test.{js,jsx}", "tests/**/*.test.{js,jsx}"]');
+-    // A setupFiles entry here would run DOM preparation for 720 node tests.
++    // A setupFiles entry here would run DOM preparation for every node-tier test.
+     expect(rootConfig).not.toContain("setupFiles");
+     expect(rootConfig).not.toContain("happy-dom");
+     expect(rootConfig).not.toContain("jsdom");
+diff --git a/vitest.config.js b/vitest.config.js
+index b82e392..0ee1faf 100644
+--- a/vitest.config.js
++++ b/vitest.config.js
+@@ -13,7 +13,8 @@ export default defineConfig({
+        own config (tests/dom/vitest.config.js), which `npm test` invokes
+        second. This is the one and only change to this file in round 81: the
+        environment, the include pattern, the absence of setupFiles and the
+-       55-file/720-test collection are all exactly as they were. The defaults
++       collection are all exactly as they were. (Round 81 collected 55 files and
++       720 tests; the suite has grown since, which is rather the point of it.) The defaults
+        are spelled out because vitest REPLACES `exclude` rather than extending
+        it — dropping node_modules would have the suite collecting its own
+        dependencies. tests/round81-dom-tier-guards.test.js pins this separation. */
+-- 
+2.39.5
+

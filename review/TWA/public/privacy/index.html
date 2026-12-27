@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#170B10" />
+    <meta name="robots" content="index, follow" />
+    <title>Privacy Policy — Omkar Samithi</title>
+    <meta
+      name="description"
+      content="Privacy policy for the Omkar Samithi web app and Android app: what is collected, why, which third parties process it, and how to request deletion."
+    />
+    <!--
+      Standalone legal page. Deliberately NO inline <script>, so it does not
+      disturb the four sha256 sources pinned in vercel.json's Content-Security-Policy
+      for index.html. Inline <style> is permitted by "style-src 'self' 'unsafe-inline'".
+      Served from public/privacy/index.html so that /privacy resolves to HTTP 200
+      from the filesystem, without depending on any SPA rewrite rule.
+    -->
+    <style>
+      :root {
+        --bg: #170b10;
+        --panel: #231219;
+        --ink: #f4e9df;
+        --muted: #c9b3a4;
+        --line: #3a222c;
+        --gold: #c9972c;
+      }
+      * { box-sizing: border-box; }
+      html { background: var(--bg); }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.65;
+        padding: calc(24px + env(safe-area-inset-top, 0px)) 20px
+          calc(48px + env(safe-area-inset-bottom, 0px));
+      }
+      main { max-width: 760px; margin: 0 auto; }
+      h1 { font-size: 1.7rem; margin: 0 0 4px; color: var(--gold); }
+      h2 { font-size: 1.15rem; margin: 32px 0 8px; color: var(--gold); }
+      p, li { color: var(--ink); }
+      .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 24px; }
+      .back {
+        display: inline-block; margin-bottom: 20px; padding: 10px 18px;
+        border: 1px solid var(--gold); border-radius: 999px;
+        color: var(--gold); text-decoration: none; font-weight: 600;
+      }
+      table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.92rem; }
+      th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+      th { background: var(--panel); color: var(--gold); }
+      code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+      hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+      .kn { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="/">← Back to Omkar Samithi</a>
+      <h1>Privacy Policy</h1>
+      <p class="meta">
+        Oman Karnataka Aradhana Samithi, Muscat · <code>omkarsamithi.com</code><br />
+        Applies to the website, the installable web app (PWA) and the Android
+        app distributed through Google Play. · Last updated: <strong>REPLACE_WITH_DATE</strong>
+      </p>
+
+      <h2>1. Summary</h2>
+      <p>
+        Omkar Samithi is a community information platform. <strong>You can read
+        everything — programs, events, festival notes, gallery and recordings —
+        without creating an account and without signing in.</strong> There is no
+        public user registration in this app. We collect only the small amount of
+        data described below, we do not sell it, and we do not build advertising
+        profiles from it.
+      </p>
+
+      <h2>2. What we collect, and why</h2>
+      <table>
+        <thead>
+          <tr><th>Data</th><th>When</th><th>Why</th><th>Retention</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Name, e-mail, phone, message text</td>
+            <td>Only if you submit the contact form</td>
+            <td>To reply to your enquiry</td>
+            <td>Until the enquiry is resolved; delete on request</td>
+          </tr>
+          <tr>
+            <td>A <strong>one-way hash</strong> of your IP address</td>
+            <td>Only if you submit the contact form</td>
+            <td>Abuse prevention — to rate-limit form submissions (5 per hour).
+                The raw IP address is <strong>not</strong> stored; only an
+                irreversible hash is written, and it cannot be reversed to
+                recover your address.</td>
+            <td>Rows expire and are pruned automatically; never longer than the
+                rate-limit window requires</td>
+          </tr>
+          <tr>
+            <td>Push notification subscription (browser endpoint and keys)</td>
+            <td>Only if you opt in to festival reminders</td>
+            <td>To send the reminders you asked for</td>
+            <td>Until you unsubscribe or clear site data</td>
+          </tr>
+          <tr>
+            <td>Language and theme preference</td>
+            <td>When you change them</td>
+            <td>Remembered on your own device so the app opens as you left it</td>
+            <td>Stored locally in your browser only; never sent to us</td>
+          </tr>
+          <tr>
+            <td>Aggregate usage statistics (pages viewed, approximate region,
+                device type)</td>
+            <td>On every visit, via Google Analytics</td>
+            <td>To understand which programs and pages the community uses</td>
+            <td>Held by Google under its own retention settings</td>
+          </tr>
+          <tr>
+            <td>Administrator e-mail address</td>
+            <td>Only for allow-listed committee members who sign in with Google</td>
+            <td>To restrict the editing dashboard to authorised volunteers</td>
+            <td>For as long as the person remains an authorised administrator</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        We do <strong>not</strong> collect: precise location, contacts, photos
+        from your device, health data, or any data about children knowingly.
+      </p>
+
+      <h2>3. Third parties who process data on our behalf</h2>
+      <table>
+        <thead>
+          <tr><th>Service</th><th>Purpose</th><th>Data it sees</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Supabase (project <code>lmuvmgplqjrmuinrmkkz</code>)</td>
+            <td>Database, administrator sign-in, push subscriptions, contact
+                messages</td>
+            <td>Contact form contents, IP hash, push endpoints, admin e-mail</td>
+          </tr>
+          <tr>
+            <td>Google Analytics 4 (property <code>G-NKV9DZ5W9B</code>)</td>
+            <td>Aggregate usage statistics</td>
+            <td>Pages viewed, approximate region, device and browser type</td>
+          </tr>
+          <tr>
+            <td>Google Fonts</td>
+            <td>Typography</td>
+            <td>IP address and request headers (font file requests)</td>
+          </tr>
+          <tr>
+            <td>YouTube / Google (<code>i.ytimg.com</code>,
+                <code>img.youtube.com</code>)</td>
+            <td>Thumbnails for program recordings we link to</td>
+            <td>IP address (image requests)</td>
+          </tr>
+          <tr>
+            <td>Google Sites / Blogger image hosts</td>
+            <td>Displaying community gallery photographs the Samithi already
+                publishes</td>
+            <td>IP address (image requests)</td>
+          </tr>
+          <tr>
+            <td>Google Apps Script / Formspree / SheetDB</td>
+            <td>Routing the contact form and syncing the gallery feed</td>
+            <td>Contact form contents</td>
+          </tr>
+          <tr>
+            <td>Vercel</td>
+            <td>Hosting and delivery of this app</td>
+            <td>Standard web server logs (IP, user agent, requested path)</td>
+          </tr>
+          <tr>
+            <td>Google Play</td>
+            <td>Distribution of the Android app</td>
+            <td>Governed by
+              <a href="https://play.google/intl/en/about/play-terms.html"
+                 style="color: var(--gold)">Google Play's own policies</a>,
+              not by this document</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>4. The Android app (Google Play)</h2>
+      <p>
+        The Android app is a Trusted Web Activity — a thin wrapper that opens
+        this same website in a full-screen Chrome view. It adds no separate
+        backend, no separate analytics and no additional data collection beyond
+        what is listed above. It requests no Android permissions beyond what the
+        browser engine needs to display the site and deliver the push
+        notifications you opted into.
+      </p>
+
+      <h2>5. Cookies and local storage</h2>
+      <p>
+        We use no advertising cookies and no cross-site tracking cookies. The app
+        stores, in your own browser: your language choice, your light/dark theme
+        choice, and a service-worker cache of pages and images you have already
+        visited so the app still opens without a network connection. Clearing
+        site data for <code>omkarsamithi.com</code> removes all of it.
+      </p>
+
+      <h2>6. Your rights</h2>
+      <p>You may request, at any time and free of charge:</p>
+      <ul>
+        <li>a copy of the personal data we hold about you;</li>
+        <li>correction of inaccurate data;</li>
+        <li><strong>deletion</strong> of your data — see
+          <a href="/account-deletion" style="color: var(--gold)">Account &amp; data deletion</a>;</li>
+        <li>withdrawal of consent for push notifications (unsubscribe in the app,
+            or clear site data);</li>
+        <li>a copy of this policy in a machine-readable form.</li>
+      </ul>
+      <p>
+        To exercise any of these rights, e-mail
+        <strong>REPLACE_WITH_CONTACT_EMAIL</strong>. We will respond within 30
+        days. You may also contact the Omani data protection authority if you
+        believe we have mishandled a request.
+      </p>
+
+      <h2>7. Children</h2>
+      <p>
+        This app is a general-audience community information service. It is not
+        directed at children and we do not knowingly collect data from children.
+        If you believe a child has sent us personal data, contact us and we will
+        delete it.
+      </p>
+
+      <h2>8. Security</h2>
+      <p>
+        All traffic is served over HTTPS with HTTP Strict Transport Security.
+        The database enforces row-level security so that contact messages and
+        push subscriptions are not readable by other visitors. Administrator
+        access is restricted to an explicit allow-list of e-mail addresses and
+        requires Google sign-in. Secrets are held outside the source repository.
+      </p>
+
+      <h2>9. Changes to this policy</h2>
+      <p>
+        If this policy changes materially we will update the date at the top of
+        this page and, where practical, note the change in the app.
+      </p>
+
+      <hr />
+
+      <h1 class="kn">ಗೌಪ್ಯತಾ ನೀತಿ</h1>
+      <p class="meta kn">
+        ಒಮನ್ ಕರ್ನಾಟಕ ಆರಾಧನಾ ಸಮಿತಿ, ಮಸ್ಕತ್ · <code>omkarsamithi.com</code><br />
+        ಕೊನೆಯ ನವೀಕರಣ: <strong>REPLACE_WITH_DATE</strong>
+      </p>
+
+      <h2 class="kn">೧. ಸಾರಾಂಶ</h2>
+      <p class="kn">
+        ಓಂಕಾರ ಸಮಿತಿ ಒಂದು ಸಮುದಾಯ ಮಾಹಿತಿ ವೇದಿಕೆ. <strong>ಖಾತೆ ತೆರೆಯದೆ ಮತ್ತು
+        ಸೈನ್ ಇನ್ ಮಾಡದೆ ನೀವು ಎಲ್ಲವನ್ನೂ — ಕಾರ್ಯಕ್ರಮಗಳು, ಘಟನೆಗಳು, ಹಬ್ಬದ
+        ಟಿಪ್ಪಣಿಗಳು, ಗ್ಯಾಲರಿ ಮತ್ತು ಧ್ವನಿಮುದ್ರಿಕೆಗಳು — ಓದಬಹುದು.</strong>
+        ಈ ಅಪ್ಲಿಕೇಶನ್‌ನಲ್ಲಿ ಸಾರ್ವಜನಿಕ ಬಳಕೆದಾರ ನೋಂದಣಿ ಇಲ್ಲ. ಕೆಳಗೆ ವಿವರಿಸಿದ
+        ಅಲ್ಪ ಪ್ರಮಾಣದ ಮಾಹಿತಿಯನ್ನು ಮಾತ್ರ ನಾವು ಸಂಗ್ರಹಿಸುತ್ತೇವೆ; ಅದನ್ನು
+        ಮಾರಾಟ ಮಾಡುವುದಿಲ್ಲ ಮತ್ತು ಜಾಹೀರಾತು ಪ್ರೊಫೈಲ್‌ಗಳನ್ನು
+        ನಿರ್ಮಿಸುವುದಿಲ್ಲ.
+      </p>
+
+      <h2 class="kn">೨. ನಾವು ಏನನ್ನು, ಏಕೆ ಸಂಗ್ರಹಿಸುತ್ತೇವೆ</h2>
+      <ul class="kn">
+        <li>ಹೆಸರು, ಇಮೇಲ್, ದೂರವಾಣಿ ಮತ್ತು ಸಂದೇಶ — ನೀವು ಸಂಪರ್ಕ ಫಾರ್ಮ್
+            ಸಲ್ಲಿಸಿದಾಗ ಮಾತ್ರ, ನಿಮ್ಮ ವಿಚಾರಣೆಗೆ ಉತ್ತರಿಸಲು.</li>
+        <li>ನಿಮ್ಮ IP ವಿಳಾಸದ <strong>ಒಂದು-ದಿಕ್ಕಿನ ಹ್ಯಾಶ್</strong> — ದುರ್ಬಳಕೆ
+            ತಡೆಯಲು (ಗಂಟೆಗೆ ೫ ಸಲ್ಲಿಕೆಗಳ ಮಿತಿ). ಮೂಲ IP ವಿಳಾಸವನ್ನು
+            <strong>ಸಂಗ್ರಹಿಸಲಾಗುವುದಿಲ್ಲ</strong>.</li>
+        <li>ಪುಶ್ ಅಧಿಸೂಚನೆ ಚಂದಾ — ನೀವು ಹಬ್ಬದ ನೆನಪಿಸುವಿಕೆಗಳಿಗೆ ಒಪ್ಪಿದಾಗ ಮಾತ್ರ.</li>
+        <li>ಭಾಷೆ ಮತ್ತು ಥೀಮ್ ಆಯ್ಕೆ — ನಿಮ್ಮ ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ ಸಂಗ್ರಹ; ನಮಗೆ
+            ಕಳುಹಿಸಲಾಗುವುದಿಲ್ಲ.</li>
+        <li>ಒಟ್ಟು ಬಳಕೆ ಅಂಕಿಅಂಶ — Google Analytics ಮೂಲಕ.</li>
+        <li>ನಿರ್ವಾಹಕರ ಇಮೇಲ್ — ಅನುಮತಿ ಪಟ್ಟಿಯಲ್ಲಿರುವ ಸಮಿತಿ ಸದಸ್ಯರಿಗೆ ಮಾತ್ರ.</li>
+      </ul>
+
+      <h2 class="kn">೩. ಮೂರನೇ ವ್ಯಕ್ತಿಗಳು</h2>
+      <p class="kn">
+        Supabase (ದತ್ತಸಂಚಯ), Google Analytics, Google Fonts, YouTube
+        ಚಿತ್ರಗಳು, Blogger ಚಿತ್ರ ಹೋಸ್ಟ್‌ಗಳು, Google Apps Script / Formspree,
+        Vercel (ಹೋಸ್ಟಿಂಗ್) ಮತ್ತು Google Play (Android ವಿತರಣೆ) — ಇವು
+        ಇಂಗ್ಲಿಷ್ ವಿಭಾಗ ೩ ರ ಕೋಷ್ಟಕದಲ್ಲಿ ವಿವರಿಸಿದ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಮಾತ್ರ
+        ಮಾಹಿತಿಯನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸುತ್ತವೆ.
+      </p>
+
+      <h2 class="kn">೪. Android ಅಪ್ಲಿಕೇಶನ್</h2>
+      <p class="kn">
+        Android ಅಪ್ಲಿಕೇಶನ್ ಒಂದು Trusted Web Activity — ಇದೇ ವೆಬ್‌ಸೈಟ್ ಅನ್ನು
+        ಪೂರ್ಣ-ಪರದೆಯಲ್ಲಿ ತೆರೆಯುವ ತೆಳುವಾದ ಹೊದಿಕೆ. ಇದು ಪ್ರತ್ಯೇಕ
+        ಬ್ಯಾಕ್‌ಎಂಡ್, ಪ್ರತ್ಯೇಕ ವಿಶ್ಲೇಷಣೆ ಅಥವಾ ಹೆಚ್ಚುವರಿ ಮಾಹಿತಿ
+        ಸಂಗ್ರಹವನ್ನು ಸೇರಿಸುವುದಿಲ್ಲ.
+      </p>
+
+      <h2 class="kn">೫. ನಿಮ್ಮ ಹಕ್ಕುಗಳು</h2>
+      <p class="kn">
+        ನಿಮ್ಮ ಮಾಹಿತಿಯ ಪ್ರತಿ, ತಿದ್ದುಪಡಿ, <strong>ಅಳಿಸುವಿಕೆ</strong>
+        (<a href="/account-deletion" style="color: var(--gold)">ಖಾತೆ ಮತ್ತು
+        ದತ್ತಾಂಶ ಅಳಿಸುವಿಕೆ</a> ನೋಡಿ), ಮತ್ತು ಪುಶ್ ಅಧಿಸೂಚನೆ ಒಪ್ಪಿಗೆ
+        ಹಿಂಪಡೆಯುವಿಕೆ — ಇವುಗಳನ್ನು ಯಾವುದೇ ಸಮಯದಲ್ಲಿ ಉಚಿತವಾಗಿ ಕೋರಬಹುದು.
+        <strong>REPLACE_WITH_CONTACT_EMAIL</strong> ಗೆ ಇಮೇಲ್ ಮಾಡಿ; ೩೦ ದಿನಗಳಲ್ಲಿ
+        ಉತ್ತರಿಸುತ್ತೇವೆ.
+      </p>
+
+      <h2 class="kn">೬. ಮಕ್ಕಳು</h2>
+      <p class="kn">
+        ಇದು ಸಾಮಾನ್ಯ ಪ್ರೇಕ್ಷಕರ ಸಮುದಾಯ ಸೇವೆ. ಮಕ್ಕಳಿಂದ ತಿಳಿದುಬುದ್ಧಿಪೂರ್ವಕವಾಗಿ
+        ಮಾಹಿತಿಯನ್ನು ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ.
+      </p>
+
+      <hr />
+      <p class="meta">
+        In case of any difference between the two versions, the English text
+        above governs. · ಎರಡೂ ಆವೃತ್ತಿಗಳ ನಡುವೆ ವ್ಯತ್ಯಾಸವಿದ್ದಲ್ಲಿ, ಮೇಲಿನ
+        ಇಂಗ್ಲಿಷ್ ಪಠ್ಯವೇ ಮಾನ್ಯ.
+      </p>
+    </main>
+  </body>
+</html>
