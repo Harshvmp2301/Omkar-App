@@ -20,6 +20,21 @@ function parseISO(iso) {
  */
 export const dateOnly = (value) => (value ? String(value).slice(0, 10) : "");
 
+/* Section 12: every "today" on this site is today IN MUSCAT, because that is
+   where the programs happen. See src/utils/muscat.js for why the reader's own
+   clock was wrong four hours either side of midnight. */
+import { muscatDay, muscatYear } from "./muscat.js";
+
+const MS_PER_DAY = 86400000;
+
+/* A plain calendar day as a UTC-anchored instant. Both sides of a day
+   difference are taken through this, so the subtraction is exact whole days and
+   no timezone — the reader's or Muscat's — can bend it by an hour. */
+function dayNumber(iso) {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
 function pad(n) {
   return String(n).padStart(2, "0");
 }
@@ -32,9 +47,12 @@ function pad(n) {
  * today. Left out, it is simply now.
  */
 export function daysUntil(iso, now = new Date()) {
-  const target = parseISO(iso);
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((target - today) / 86400000);
+  const target = dateOnly(iso);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return Number.NaN;
+  // "Today" is the day it is in Muscat, not the day it is where the phone is.
+  // Both dates are reduced to plain calendar days before subtracting, so the
+  // answer is the same whole number of days whatever zone either is read in.
+  return Math.round((dayNumber(target) - dayNumber(muscatDay(now))) / MS_PER_DAY);
 }
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -74,8 +92,12 @@ export function annualOccurrence(dateISO, now = new Date()) {
   const date = dateOnly(dateISO);
   if (!ISO_RE.test(date)) return "";
   const year = Number(date.slice(0, 4));
-  if (year > now.getFullYear()) return date;
-  return occurrenceInYear(date, now.getFullYear()) || date;
+  // The year in Muscat: on 31 December at 22:00 in India the reader's own clock
+  // already says next year, and an occurrence computed from it would move every
+  // program forward a year early.
+  const thisYear = muscatYear(now);
+  if (year > thisYear) return date;
+  return occurrenceInYear(date, thisYear) || date;
 }
 
 /** { day, month abbreviation } for the little date tile on event rows. */

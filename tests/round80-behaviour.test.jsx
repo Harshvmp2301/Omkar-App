@@ -285,12 +285,27 @@ describe("round 80 — midnight turns 'today' into 'happened'", () => {
     { id: "ny", date: "2027-01-01", title: "New Year Program" },
   ];
 
+  /* The intent of this test is unchanged: a program stays on the list through
+     its own day and leaves the moment that day turns. What changed is WHICH
+     midnight turns it. Section 12 moved every "today" on the site to Muscat,
+     where the programs happen, so the injected clock is expressed at +04:00
+     instead of Z. At 23:59Z on 31 December it is already 03:59 on 1 January in
+     Oman — the old expectation encoded the reader's-zone answer that the fix
+     removes, and the last assertion below pins the new one. */
   it("keeps a program on its own day and drops it the moment the day turns", () => {
-    const before = upcomingEvents(evs, new Date("2026-12-31T23:59:00Z"));
+    const before = upcomingEvents(evs, new Date("2026-12-31T23:59:00+04:00"));
     expect(before.map((e) => e.id)).toEqual(["nye", "ny"]);
-    const after = upcomingEvents(evs, new Date("2027-01-01T00:00:00Z"));
+    const after = upcomingEvents(evs, new Date("2027-01-01T00:00:00+04:00"));
     expect(after.map((e) => e.id)).not.toContain("nye");
     expect(after.map((e) => e.id)).toEqual(["ny"]);
+  });
+
+  it("turns the day at MUSCAT midnight, not at the reader's or at UTC", () => {
+    // 23:59Z on 31 December is already the new year over Muscat, so the
+    // New Year Eve program has happened there and must not be offered.
+    expect(upcomingEvents(evs, new Date("2026-12-31T23:59:00Z")).map((e) => e.id)).toEqual(["ny"]);
+    // 19:59Z is 23:59 in Muscat — still the 31st there, so it is still upcoming.
+    expect(upcomingEvents(evs, new Date("2026-12-31T19:59:00Z")).map((e) => e.id)).toEqual(["nye", "ny"]);
   });
 
   it("counts the day before across the year boundary", () => {

@@ -1,0 +1,1969 @@
+From c655833e1e7605bd48b3e54deed9dbbc230aa92d Mon Sep 17 00:00:00 2001
+From: Omkar App Delivery <delivery@omkar.local>
+Date: Sun, 6 Dec 2026 11:43:54 +0000
+Subject: [PATCH 3/4] phase 3: server-side rate limit on public.messages
+ (migration 0005)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+THE HOLE. The contact form's two spam guards — the honeypot field and the
+three-second velocity timer (round 64, src/utils/formGuard.js) — both run in the
+browser. `public.messages` is writable with the anon key over PostgREST, that key
+is in the page source by design, and 0001 granted `insert on public.messages to
+anon`. So anyone who reads the bundle can POST rows straight to
+/rest/v1/messages, skipping the honeypot, the timer and every validation in
+ContactView.jsx. 0004 closed the column-whitelisting half of that; nothing
+limited how MANY rows one client could file.
+
+0005 puts the limit where it cannot be skipped: a BEFORE INSERT trigger on the
+table, which is the one place every route to a row has to pass through — REST,
+the SQL editor, a future Edge Function, a restored backup.
+
+WHAT IT DOES. Fingerprints the client by IP, keeps a one-row-per-accepted-message
+tally, and refuses the sixth insert from the same fingerprint within an hour.
+`public.message_rate` holds two columns — a SHA-256 hash and a timestamp — with
+RLS enabled, zero policies, and `revoke all` from public/anon/authenticated. The
+raw address is never stored, and a CHECK (`ip_hash ~ '^[0-9a-f]{64}$'`) makes
+storing it impossible rather than merely unintended: the shortest string that
+satisfies it is 64 characters and the longest textual address is 45.
+
+DECISIONS WORTH READING, all argued in the file rather than asserted:
+
+· It FAILS OPEN. No readable `request.headers`, an empty one, an unparseable one,
+  no x-forwarded-for, an empty first address — in every case the message is
+  accepted and nothing is recorded. The asymmetry is deliberate: a false positive
+  is a visitor refused by a site whose whole purpose is receiving messages, a
+  false negative is one more row in a table the committee was going to read. The
+  cost is stated plainly too — if the edge ever stops sending the header the limit
+  silently stops applying, and section 5 gives the query that reveals it.
+· RLS is enabled but NOT forced. `force row level security` subjects the table's
+  OWNER to its own policies, and with zero policies that would deny the
+  security-definer trigger function — the only writer. The migration would apply
+  cleanly and then refuse every message the site receives.
+· The search_path is `public, pg_temp`, naming pg_temp LAST. When pg_temp is
+  absent from search_path Postgres searches it FIRST, which is the hijack a
+  definer function invoked by untrusted input must not leave open. 0004's
+  functions use `= public`; the stricter form is used here and the difference is
+  explained.
+· NO PRIMARY KEY. The obvious one is (ip_hash, created_at), and it is absent
+  because of the direction a failure would have: two rows from one address in the
+  same microsecond would collide, and a unique violation on a visitor's FIRST
+  message would refuse a legitimate message. A limiter without uniqueness can
+  over-count by one in a pathological case; one with a collision can lose a real
+  message. `clock_timestamp()` rather than `now()` for the same reason — `now()`
+  is transaction-start time, so a bulk POST would write identical timestamps and
+  under-count.
+· An admin is exempt, and `is_admin()` is consulted only inside the over-limit
+  branch, so it never runs on an ordinary visitor's path. 0004's
+  messages_admin_insert policy exists to preserve the owner's ability to seed a
+  row, and the committee works from one office behind one address, so five an hour
+  is a limit a legitimate admin could hit while back-filling from email.
+· Accepted messages are recorded only on the way through, so a refused attempt
+  does not extend its own block: the window is made of accepted messages.
+· Cleanup is a DELETE inside the function (24h retention against a 1h window), so
+  the file has no dependency on pg_cron being available — `create extension`
+  failing would take the rest of the migration with it. The pg_cron statement is
+  given in section 4 as a commented option, and section 4 names its one gap: the
+  delete runs only when a message is inserted.
+· A TRIGGER, although 0004 chose a policy and wrote "and not both". The file
+  answers that comment directly rather than ignoring it: the two enforce a
+  different rule each. 0004's WITH CHECK answers WHICH COLUMNS a visitor may set
+  — a property of the row, stateless, visible in pg_policies. This answers HOW
+  OFTEN one client may write — a property of a sequence of rows, needing a count
+  over a second table, a clock and a hash of something not in the row. Neither
+  subsumes the other, so there is no overlap to disagree about.
+
+THE ERRcode. `raise exception ... using errcode = 'OMKRL'` — an
+implementation-defined SQLSTATE (the standard reserves classes starting 0-4 and
+A-H, leaving 5-9 and I-Z to the implementation). A custom code is worth more than
+reusing 23514 or P0001 because it makes the refusal greppable in Supabase's logs
+and distinguishable from every other way an insert into this table can fail.
+PostgREST surfaces an unmapped SQLSTATE as HTTP 400, which is exactly the status
+src/utils/supabase.js already turns into { ok:false, reason:'http-400', detail }.
+
+WHAT THE VISITOR SEES — traced through the client, not assumed, because "the
+message is never lost" does not hold automatically. There are two outcomes and
+BOTH keep the message:
+
+  · VITE_FORM_ENDPOINT unset (the default build): submitForm returns ok:false,
+    ContactView assigns window.location.href = mailto with the name, email,
+    subject and whole message in the body, flashes t.formFailed, and does NOT
+    clear the fields. THIS IS USER-VISIBLE: a sixth message in an hour now opens
+    the visitor's own mail client and says sending failed, where before it would
+    have been stored silently.
+  · VITE_FORM_ENDPOINT set and answering: submitForm returns
+    { ok:true, saved:false, notified:true }, so the visitor is told "sent" and no
+    mailto opens — correctly, because the committee did receive it by email and a
+    mailto would ask for the same message twice. Worth saying out loud: the
+    message is not in the dashboard in that case. That is the round-66
+    EITHER-succeeded contract doing its job, not a new behaviour, and this
+    migration does not change it.
+
+NO CLIENT CODE CHANGED. submitForm and ContactView already do the right thing
+with a 400; phase 3 confirms that with tests rather than fixing it. No new i18n
+keys, so EN/KN parity is untouched — the refusal is reported through
+t.formFailed, which exists in both languages.
+
+NO TURNSTILE, as instructed. Section 8 of the migration proposes it in one
+paragraph — site key, token, server-side verify in an Edge Function, since a
+trigger cannot call out without pg_net — with its honest cost (a third party in
+front of the site's only public write path, a secret in Vercel, a challenge shown
+to real visitors on mobile) and the recommendation that it be a separate change
+and the owner's decision. Section 5 is the evidence for that decision: the limit
+does not stop a sender who rotates the client-claimed first x-forwarded-for
+address, and the file gives the exact one-line stronger variant
+(`split_part(v_forwarded, ',', -1)`, Postgres 14+) plus the query to confirm what
+this project's proxy actually sends first.
+
+TESTS. tests/migration-0005.test.js — 51 tests on the database half, following
+migration-0004's house pattern (comment-stripped `code` so a property cannot be
+satisfied by prose, CRLF folded on read, honesty banner). Several are DERIVED
+rather than restated: the RAISE's `%` placeholders are counted against its
+positional expressions; the errcode is validated as five [0-9A-Z] characters with
+an implementation-defined first character; the column list is parsed out of the
+CREATE; search_path is split and its last element asserted to be pg_temp; the
+hash's minimum length is compared against the longest possible address; and the
+admin exemption is checked by POSITION, so `is_admin()` cannot migrate onto the
+ordinary path unnoticed.
+
+TWO OF THOSE CHECKS EXIST BECAUSE BOTH DEFECTS WERE IN MY FIRST DRAFT and both
+detonate at RUNTIME rather than when the migration is applied — the worst
+possible time for a trigger on the site's only public write path to fail:
+  · the RAISE had one `%` and no positional expression, which Postgres answers
+    with "too few parameters specified for RAISE" on the first visitor who trips
+    the limit;
+  · a table-qualification sweep that did not strip string literals reported the
+    words "from this connection" inside the raise message as an unqualified table
+    called `this`. A false positive in a guard is how guards get deleted.
+
+tests/message-rate-limit-client.test.js — 11 behavioural tests driving the real
+submitForm with an injected fetch routed by URL, modelling PostgREST's actual
+error envelope. Covers: the refusal arriving as http-400 with the database's own
+explanation; it NOT being misreported as `no-endpoint` (which would make a
+rate-limited visitor see "we prepared an email" instead of "sending failed");
+400/OMKRL staying distinguishable from 403/42501 (0004's policy refusal) so a
+policy regression cannot present as a rate limit; no retry; no key in the result;
+the webhook receiving the whole message when the database refused; the row posted
+to the database carrying no status/read_at/replied_at; and three regressions
+proving the paths that already worked are unchanged.
+
+tests/dom/contact-interactions.test.jsx — 5 DOM tests in a new describe: mailto
+opens with the whole message in it; the visitor is told neither "sent" nor "we
+prepared an email"; the site's own words are shown and never the database's
+(asserted against both the flash and document.body); the fields keep their text;
+and no mail client opens when the webhook already delivered it.
+
+Mutations checked, each caught: RAISE positional argument removed (1), `>=` → `>`
+(2), errcode → 23514 (2), FORCE ROW LEVEL SECURITY added (1), pg_temp dropped
+from search_path (1), raw v_ip stored instead of the hash (1), a fail-open exit
+removed (1), the missing_ok flag removed from current_setting (1), a grant to
+anon added (1), trigger made AFTER/FOR EACH STATEMENT (1), submitForm's EITHER →
+AND (3), ContactView's mailto fallback removed (3), and 0005 deleted entirely
+(the suite cannot even collect).
+
+DOCS: supabase/README.md and supabase/SETUP-WALKTHROUGH.md now list all five
+migrations and the order to run them — both previously stopped at 0001/0002, so a
+fresh setup followed them and got no push tables and no rate limit; the
+walkthrough gains steps 12a/12b with what the Table Editor should show
+afterwards. config/README.md's short version and README.md's database section say
+the same, and both state that 0005 needs no key, no dashboard setting and no
+Vercel variable. README's paragraph keeps the two exact phrases
+tests/round69-readme-sync.test.js pins about seva_signups, each on one line,
+because that test reads the README without folding line endings.
+
+⚠ THIS MIGRATION COULD NOT BE EXECUTED HERE — there is no Postgres in this
+environment. Everything above is reasoning plus guards. It must be applied to the
+live project by hand in the SQL Editor, and the first real check is one genuine
+sixth message in an hour.
+---
+ README.md                                     |  28 +-
+ config/README.md                              |  15 +-
+ supabase/README.md                            |  22 +-
+ supabase/SETUP-WALKTHROUGH.md                 |  11 +
+ .../migrations/0005_message_rate_limit.sql    | 549 +++++++++++++++
+ tests/dom/contact-interactions.test.jsx       | 132 ++++
+ tests/message-rate-limit-client.test.js       | 280 ++++++++
+ tests/migration-0005.test.js                  | 640 ++++++++++++++++++
+ 8 files changed, 1668 insertions(+), 9 deletions(-)
+ create mode 100644 supabase/migrations/0005_message_rate_limit.sql
+ create mode 100644 tests/message-rate-limit-client.test.js
+ create mode 100644 tests/migration-0005.test.js
+
+diff --git a/README.md b/README.md
+index 494415a..884b485 100644
+--- a/README.md
++++ b/README.md
+@@ -61,14 +61,23 @@ when someone opens `#/admin`. A normal visitor's download is unaffected —
+ ### 🗄️ Database — where submissions are stored
+ 
+ Contact messages are saved to **Supabase**, and that is what the admin
+-dashboard reads. One SQL file creates everything (the historical
+-`seva_signups` table is still in it — round 66 retired seva from the site and
+-the dashboard, and nothing reads or writes that table any more):
++dashboard reads. `0001` creates the schema; each file after it is a change made
++since, and they are applied in filename order. (The historical
++`seva_signups` table is still in it — in `0001`, which round 66 did not rewrite
++— because seva was retired from the site and the dashboard in that round, and
++nothing reads or writes that table any more.)
+ 
+ ```
+-supabase/migrations/0001_init.sql   tables, security rules, photo storage
++supabase/migrations/0001_init.sql                 tables, security rules, photo storage
++supabase/migrations/0002_drop_donations.sql       removes the donations table
++supabase/migrations/0003_gallery_blog_images.sql  the blog-fed gallery photographs
++supabase/migrations/0004_push_and_hardening.sql   the push system + RLS hardening
++supabase/migrations/0005_message_rate_limit.sql   rate limit on the contact form
+ ```
+ 
++All five are idempotent, so re-running one is safe and is how a setting it
++declares gets changed.
++
+ Setup (about 10 minutes, once) is in [`supabase/README.md`](supabase/README.md):
+ create a project, run the SQL, add your email to the `admins` table, enable
+ Google sign-in, then put the URL and **anon** key in `config/.env.local`.
+@@ -77,6 +86,17 @@ Row Level Security means the public site can only **add** submissions — the
+ anon key that ships in the page cannot read messages back.
+ Never put the `service_role` key in this app.
+ 
++Adding is limited too, since `0005`: a BEFORE INSERT trigger refuses the sixth
++message an hour from one connection. That is server-side, so it applies to
++anyone posting straight to the REST endpoint with the public anon key and not
++only to visitors who go through the form — which is the hole the honeypot and
++the three-second timer in the browser cannot cover. It stores a SHA-256 hash of
++the sender's address and never the address itself, it fails **open** (if the
++client address cannot be read the message is accepted, because refusing a real
++visitor is worse than allowing one extra row), and an admin signed into the
++dashboard is exempt. `0005` section 5 lists what it does not stop; it is a speed
++bump, not a proof of humanity, and no CAPTCHA or Turnstile was added.
++
+ There is deliberately **no donations table**: Omkar Samithi does not accept
+ donations, and the site has no donation form.
+ 
+diff --git a/config/README.md b/config/README.md
+index f4d80c2..a8e51d0 100644
+--- a/config/README.md
++++ b/config/README.md
+@@ -96,14 +96,25 @@ message starts landing in the database, ready for the admin dashboard to read.
+ step-by-step is in [`supabase/README.md`](../supabase/README.md); the short
+ version: create a Supabase project, run every file in `supabase/migrations/`
+ in the SQL Editor **in filename order** (`0001_init.sql`, then `0002`, `0003`,
+-`0004`), add your email to the `admins` table, and turn on Google sign-in.
++`0004`, `0005`), add your email to the `admins` table, and turn on Google
++sign-in.
+ 
+-All four are needed, and all four are safe to run again — every statement is
++All five are needed, and all five are safe to run again — every statement is
+ idempotent. `0004` is the one that creates the push tables
+ (`push_subscriptions`, `push_outbox`, `push_feed_state`), the three functions
+ the browser and the dashboard call, the trigger that announces a program date,
+ and the hardened `is_admin()`. Without it the Push tab cannot store a device.
+ 
++`0005` adds one table (`message_rate`, which holds a SHA-256 hash of a sender's
++address and nothing else) and a BEFORE INSERT trigger on `public.messages` that
++refuses the sixth message an hour from one connection. It needs no key, no
++dashboard setting and no Vercel variable, and nothing in `src/` changes because
++of it: a refusal arrives as an ordinary HTTP 400, which is the failure the
++contact form already handles by opening the visitor's own mail client. Its limit
++is one integer (`v_limit`, at the top of section 2 inside the file) and changing
++it means re-running the file. Section 5 of `0005` lists plainly what the limit
++does **not** stop — read that before relying on it.
++
+ > ⚠ Before you run `0004`, read the warning at the top of section 6 inside it:
+ > that section makes admin access require a Google sign-in, so check your own
+ > account first with the query it gives you.
+diff --git a/supabase/README.md b/supabase/README.md
+index f2fa74e..9b7b6ef 100644
+--- a/supabase/README.md
++++ b/supabase/README.md
+@@ -1,12 +1,21 @@
+ # 🗄️ supabase/ — the database
+ 
+-Everything the admin dashboard will read lives here. One SQL file creates it
+-all:
++Everything the admin dashboard will read lives here. `0001` creates the schema
++and the files after it are the changes made since, in the order they were made:
+ 
+ ```
+-supabase/migrations/0001_init.sql   schema, security rules, photo storage
++supabase/migrations/0001_init.sql              schema, security rules, photo storage
++supabase/migrations/0002_drop_donations.sql    removes the donations table
++supabase/migrations/0003_gallery_blog_images.sql  the blog-fed gallery photographs
++supabase/migrations/0004_push_and_hardening.sql   the push system + RLS hardening
++supabase/migrations/0005_message_rate_limit.sql   rate limit on the contact form
+ ```
+ 
++Run them **in filename order**. Every one of them is idempotent, so re-running
++any of them is safe — and re-running is the supported way to change a setting
++they declare, because each file replaces its own objects rather than assuming
++they are absent.
++
+ ---
+ 
+ ## Setup — about 10 minutes, once
+@@ -33,6 +42,13 @@ gives the same result rather than an error.
+ You should end up with five tables: `seva_signups`, `messages`, `events`,
+ `photos`, `admins`.
+ 
++Then paste and run the remaining migrations the same way, in filename order —
++`0002`, `0003`, `0004`, `0005`. After all five the project has nine tables (the
++five above, plus `gallery_blog_images` from `0003` and `push_subscriptions`,
++`push_outbox`, `push_feed_state` from `0004`, plus `message_rate` from `0005`).
++Steps 3 onwards assume `0001` has run; the Push tab in the dashboard assumes
++`0004` has.
++
+ > There is deliberately **no donations table** — Omkar Samithi does not accept
+ > donations. If you ran an earlier version of this file and already have one,
+ > run `migrations/0002_drop_donations.sql` to remove it.
+diff --git a/supabase/SETUP-WALKTHROUGH.md b/supabase/SETUP-WALKTHROUGH.md
+index aa61af6..c505b59 100644
+--- a/supabase/SETUP-WALKTHROUGH.md
++++ b/supabase/SETUP-WALKTHROUGH.md
+@@ -66,6 +66,17 @@ error.
+ > donations table), run `supabase/migrations/0002_drop_donations.sql` the same
+ > way to remove it. On a brand-new project you can ignore that file.
+ 
++| | Do this | You should see |
++|---|---|---|
++| 12a | Repeat steps 11–12 for `0003_gallery_blog_images.sql`, then `0004_push_and_hardening.sql`, then `0005_message_rate_limit.sql` — **in that order**, one at a time | `Success. No rows returned` after each |
++| 12b | Left sidebar → **Table Editor**, and refresh | Nine tables: the five above plus `gallery_blog_images`, `push_subscriptions`, `push_outbox`, `push_feed_state`, `message_rate` |
++
++> `0004` prints `NOTICE` lines if an address in your `admins` table would lose
++> access — read them before continuing; its section 6 explains each one.
++> `0005` prints nothing. It adds a rate limit to the contact form and needs no
++> setting changed anywhere: five messages an hour per connection, refused with a
++> clear error, and the site falls back to email exactly as it does today.
++
+ ## Stage 3 · Add yourself as an admin — 1 minute
+ 
+ **This is the step everyone forgets.** There is no sign-up: an address must be
+diff --git a/supabase/migrations/0005_message_rate_limit.sql b/supabase/migrations/0005_message_rate_limit.sql
+new file mode 100644
+index 0000000..d264d19
+--- /dev/null
++++ b/supabase/migrations/0005_message_rate_limit.sql
+@@ -0,0 +1,549 @@
++-- ══════════════════════════════════════════════════════════════════════════
++-- 0005 — a server-side rate limit on public.messages
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- WHY THIS FILE EXISTS. The contact form's two spam guards — the honeypot
++-- field and the three-second velocity timer (round 64, src/utils/formGuard.js)
++-- — both run in the browser. They are effective against the traffic that
++-- actually arrives through the site, and useless against anything that does
++-- not: `public.messages` is writable with the anon key over PostgREST, that
++-- key is in the page source by design, and migration 0001 granted
++-- `insert on public.messages to anon`. So anyone who reads the bundle can
++-- POST rows straight to /rest/v1/messages, skipping the honeypot, the timer
++-- and every validation in ContactView.jsx. 0004 closed the column-whitelisting
++-- half of that (an anon insert cannot set status/read_at/replied_at); nothing
++-- limited how MANY rows one client could file.
++--
++-- This migration puts the limit where it cannot be skipped: a BEFORE INSERT
++-- trigger on the table itself. There is no route to a row in public.messages
++-- that does not pass through it — REST, the SQL editor, a future Edge Function,
++-- a restored backup, all of them.
++--
++-- WHAT IT DOES. It fingerprints the client by IP, keeps a one-row-per-accepted-
++-- message tally of the last hour, and refuses the sixth insert from the same
++-- fingerprint within that hour. The fingerprint is a SHA-256 hash; the raw
++-- address is never stored, and a CHECK constraint below makes storing it
++-- impossible rather than merely unintended.
++--
++-- WHAT IT IS NOT. This is not Turnstile, not a CAPTCHA and not a proof of
++-- humanity, and it was explicitly not asked for. It raises the cost of naive
++-- flooding from zero to "one address gets five messages an hour". Its honest
++-- limits are written out in section 5, because a rate limit that is believed to
++-- be more than a rate limit is worse than none: it stops the monitoring.
++--
++-- ──────────────────────────────────────────────────────────────────────────
++-- APPLYING IT — READ THIS FIRST
++-- ──────────────────────────────────────────────────────────────────────────
++-- Every statement is idempotent, so re-running is safe. Two consequences of
++-- that, in the same spirit as 0004's own header:
++--
++--   · `create table if not exists` is a NO-OP if the table already exists, so
++--     the column definitions and the inline CHECK below apply only where the
++--     table is created by this file. They are deliberately not retro-fitted
++--     with `alter table add constraint`, which would abort the whole migration
++--     if an existing row violated it. Nothing creates this table but this file,
++--     so on a fresh OR on the live database the shape below is the shape you get.
++--   · `create or replace function` replaces the body but keeps the signature,
++--     and `drop trigger if exists` + `create trigger` is what makes the trigger
++--     itself re-appliable. Editing the limit is therefore a re-run of this file,
++--     not a manual statement.
++--
++-- NO SUPERVISOR IS REQUIRED and nothing here blocks: the trigger fails OPEN
++-- (see section 3), so if the header it reads is missing, real visitors keep
++-- getting through. The worst case of a mistake in this file is that the limit
++-- does not apply — not that the contact form stops working.
++--
++-- ROLLBACK FOR THE WHOLE FILE is at the bottom, section 7.
++-- ══════════════════════════════════════════════════════════════════════════
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 1. THE TALLY TABLE
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- One row per ACCEPTED message, holding the hash of the sender's address and
++-- the time. "How many has this fingerprint had in the last hour" is then a
++-- count over this table, which is why it is a log and not a counter column: a
++-- counter would need a window-reset rule, and a window reset that races an
++-- insert is a way to grant a sixth message or to refuse a first one.
++--
++-- TWO COLUMNS, AND DELIBERATELY NO PRIMARY KEY. The obvious key is
++-- (ip_hash, created_at), and it is not here because of the direction a failure
++-- would have. Two rows from one address in the same microsecond would collide,
++-- and a unique violation on the FIRST message a visitor ever sends would refuse
++-- a legitimate message — the one outcome this file must never produce. A rate
++-- limiter with no uniqueness can over-count by one in a pathological case; a
++-- rate limiter with a collision can lose a real message. The table is append-
++-- only, tiny, and emptied by section 4, so the missing key costs nothing.
++--
++-- The CHECK is the enforcement behind "never store the raw IP". A SHA-256 hex
++-- digest is exactly 64 lower-case hex characters; an IPv4 address is at most 15
++-- characters and an IPv6 address at most 45, and neither can match. So a future
++-- edit that "temporarily" stores the address to debug a false positive fails at
++-- the row, not in review.
++
++create table if not exists public.message_rate (
++  ip_hash    text        not null,
++  created_at timestamptz not null default clock_timestamp(),
++
++  constraint message_rate_ip_hash_is_sha256 check (ip_hash ~ '^[0-9a-f]{64}$')
++);
++
++-- `clock_timestamp()` rather than `now()` in the default: `now()` is the
++-- TRANSACTION start time, so every row written by one bulk POST would carry an
++-- identical timestamp and the tally would under-count. Wall-clock time keeps
++-- one row per attempt distinguishable, which is the whole content of the table.
++
++-- Serves the only read the trigger makes: count the rows for one hash inside a
++-- one-hour window. No index is added on created_at alone — the cleanup in
++-- section 4 scans, but it scans a table this file keeps at a handful of rows.
++create index if not exists message_rate_ip_hash_created_idx
++  on public.message_rate (ip_hash, created_at desc);
++
++-- ── NO ACCESS FOR anon OR authenticated ────────────────────────────────────
++-- Row level security with ZERO policies denies every role that is not the table
++-- owner. That is the intended state: nothing outside the trigger function below
++-- has any business reading or writing this table, and there is no dashboard
++-- view of it.
++--
++-- The revokes are not decoration. A Supabase project alters default privileges
++-- in the public schema so that objects created later are granted to anon,
++-- authenticated and service_role automatically — creating a table is not enough
++-- to keep it private, and RLS alone would leave a granted-but-unpolicied path
++-- one careless `create policy` away from being readable. Privileges first, RLS
++-- second, and both.
++--
++-- Note what is NOT here: `force row level security`. FORCE would subject the
++-- table's OWNER to its own policies, and with zero policies that means the
++-- security-definer trigger function below — which runs as the owner and is the
++-- only writer — would be denied. Enabling RLS without forcing it is exactly the
++-- combination that locks out anon and authenticated while letting the definer
++-- function work.
++
++alter table public.message_rate enable row level security;
++
++revoke all on public.message_rate from public;
++revoke all on public.message_rate from anon;
++revoke all on public.message_rate from authenticated;
++
++-- ROLLBACK (section 1):
++--   drop table if exists public.message_rate;
++-- (which also drops its index; there is no sequence and no identity column)
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 2. THE TRIGGER FUNCTION
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- SECURITY DEFINER because it must write to a table that anon has no privileges
++-- on at all. That is also why it sets its own search_path: a definer function
++-- with an inherited path can be made to resolve `message_rate` to an object
++-- somebody else created. `public, pg_temp` names pg_temp LAST on purpose —
++-- when pg_temp is absent from search_path Postgres searches it FIRST, which is
++-- the hijack this line exists to prevent. (0004's functions use
++-- `set search_path = public`, which leaves the implicit-temp-first behaviour in
++-- place; the stricter form is used here because this function is invoked by a
++-- trigger on a table anon can write to, i.e. by untrusted input.)
++
++create or replace function public.messages_rate_limit()
++returns trigger
++language plpgsql
++security definer
++set search_path = public, pg_temp
++as $$
++declare
++  v_limit    integer := 5;                 -- messages per address per hour
++  v_window   interval := interval '1 hour'; -- the counting window
++  v_retain   interval := interval '24 hours'; -- how long a tally row is kept
++  v_headers  json;
++  v_forwarded text;
++  v_ip       text;
++  v_hash     text;
++  v_recent   integer;
++begin
++  -- ── 2a. housekeeping: drop tally rows past their retention ───────────────
++  -- Done here rather than by a scheduled job so that the file has no dependency
++  -- on pg_cron being enabled. The cost is one DELETE over a table this function
++  -- itself keeps small; on a site receiving a few messages a day it removes
++  -- nothing at all. Section 4 gives the pg_cron alternative and says when to
++  -- prefer it.
++  delete from public.message_rate
++   where created_at < clock_timestamp() - v_retain;
++
++  -- ── 2b. read the client address, and fail OPEN if there is none ──────────
++  -- PostgREST exposes the request's headers as a JSON string in the
++  -- `request.headers` GUC. Every layer of this is optional on purpose:
++  --   · current_setting(..., true) returns NULL instead of raising when the GUC
++  --     has never been set — which is the case for any insert that does not
++  --     arrive over HTTP (the SQL editor, a pg_dump restore, a trigger fired by
++  --     another function). A `::json` cast of NULL is NULL, not an error.
++  --   · nullif(..., '') covers the empty string, which `::json` WOULD reject.
++  --   · the exception handler covers a malformed value, so that a header this
++  --     function does not control can never abort somebody's message.
++  -- With no readable address there is nothing to fingerprint, and the choice is
++  -- explicit: let the row through. Refusing here would mean an outage of the
++  -- contact form whenever the edge stopped sending the header, and a rate limit
++  -- is not worth a way to lose a real message.
++  begin
++    v_headers := coalesce(
++      nullif(current_setting('request.headers', true), ''),
++      '{}'
++    )::json;
++  exception when others then
++    v_headers := '{}'::json;
++  end;
++
++  v_forwarded := v_headers ->> 'x-forwarded-for';
++
++  if v_forwarded is null or btrim(v_forwarded) = '' then
++    return new;   -- cannot fingerprint; do not block a real visitor
++  end if;
++
++  -- x-forwarded-for is a comma-separated list, leftmost first. Take the first.
++  v_ip := btrim(split_part(v_forwarded, ',', 1));
++
++  if v_ip = '' then
++    return new;
++  end if;
++
++  -- ── 2c. hash it ──────────────────────────────────────────────────────────
++  -- sha256() is built into Postgres 11 and later, so no extension is needed and
++  -- nothing has to be enabled on the project. On the hypothetical older server
++  -- the equivalent is pgcrypto's encode(digest(v_ip, 'sha256'), 'hex'), which
++  -- produces the identical 64-character string the CHECK in section 1 expects.
++  -- convert_to() pins the encoding: hashing the text's bytes directly would make
++  -- the stored hash depend on the database encoding.
++  v_hash := encode(sha256(convert_to(v_ip, 'UTF8')), 'hex');
++
++  -- ── 2d. count this fingerprint's recent messages ─────────────────────────
++  select count(*)
++    into v_recent
++    from public.message_rate
++   where ip_hash = v_hash
++     and created_at > clock_timestamp() - v_window;
++
++  if v_recent >= v_limit then
++    -- ── 2e. an admin is exempt, and only now is that checked ───────────────
++    -- The dashboard's owner can seed a row in any state (0004's
++    -- messages_admin_insert policy exists precisely to preserve that), and the
++    -- committee works from one office behind one address: five messages an hour
++    -- is a limit a legitimate admin could hit while testing or back-filling
++    -- from email. Asking is_admin() only at the moment of refusal keeps the
++    -- common path free of it — an ordinary visitor's insert never evaluates it.
++    --
++    -- It is safe to call here. public.is_admin() is a stable SQL function that
++    -- reads `request.jwt.claims` through nullif(...)::jsonb; with no claims at
++    -- all — every anonymous insert — the cast yields NULL, both exists()
++    -- branches are false and it returns false. It cannot raise on this path.
++    if public.is_admin() then
++      return new;   -- allowed, and deliberately NOT recorded against the tally
++    end if;
++
++    -- ── 2f. refuse, loudly and identifiably ────────────────────────────────
++    -- 'OMKRL' is an implementation-defined SQLSTATE. The SQL standard reserves
++    -- classes beginning 0-4 and A-H for itself and leaves 5-9 and I-Z to the
++    -- implementation, so 'O' is ours to use; Postgres validates the five
++    -- characters, not the class. A custom code is worth more than reusing
++    -- 23514 or P0001 here because it makes the refusal greppable in Supabase's
++    -- logs and distinguishable from every other way an insert can fail.
++    --
++    -- The client sees this as an HTTP 400 from PostgREST, which is unmapped and
++    -- therefore a 400 rather than a 403 or 409 — and 400 is the status
++    -- src/utils/supabase.js already turns into { ok: false, reason: 'http-400',
++    -- detail: <this message> }, which is what makes the contact form fall back
++    -- to mailto. See section 6.
++    --
++    -- The message names the rule and the window and nothing else: no address,
++    -- no hash, no count. It is returned to the caller's browser, so it must not
++    -- become a way to read the tally back.
++    -- The format's ONE placeholder is filled by the ONE expression that follows
++    -- it, before USING. That ordering is not stylistic: RAISE takes positional
++    -- arguments between the format string and the USING clause, so a '%' with
++    -- nothing after it is not a cosmetic gap — Postgres answers "too few
++    -- parameters specified for RAISE", and it answers at the moment the
++    -- exception fires rather than when the function is created. A malformed
++    -- RAISE in a trigger therefore survives the migration and detonates on the
++    -- first visitor who trips the limit. tests/migration-0005.test.js counts
++    -- placeholders against expressions for exactly this reason.
++    raise exception
++      'too many messages from this connection: at most % per hour. Try again later, or email the committee directly.',
++      v_limit
++      using
++        errcode = 'OMKRL',
++        hint = 'The limit counts accepted messages per connection per hour and resets by itself. Email is never rate limited.';
++  end if;
++
++  -- ── 2g. record the accepted message ──────────────────────────────────────
++  -- Recorded only on the way through, so a refused attempt does not extend its
++  -- own block: the window is made of accepted messages, and a sender who stops
++  -- is free again an hour after their fifth, not an hour after their fiftieth.
++  insert into public.message_rate (ip_hash) values (v_hash);
++
++  return new;
++end;
++$$;
++
++-- ── WHY A TRIGGER, WHEN 0004 CHOSE A POLICY AND SAID "AND NOT BOTH" ─────────
++-- 0004's messages_public_insert carries the WITH CHECK, and its comment is
++-- explicit: "A policy is used rather than a BEFORE INSERT trigger on purpose,
++-- and not both: two mechanisms for one rule is how they come to disagree."
++--
++-- That reasoning is right, and this file does not contradict it, because the two
++-- mechanisms are not two answers to one question — they enforce a different rule
++-- each:
++--
++--   · 0004's policy answers WHICH COLUMNS a visitor may set. That is a property
++--     of the row, it is stateless, it needs no other table, and it is visible in
++--     pg_policies where anyone auditing the database will look.
++--   · this trigger answers HOW OFTEN one client may write at all. That is a
++--     property of a SEQUENCE of rows, and it needs state the policy language
++--     cannot express: a count over a second table, a clock, and a hash of
++--     something that is not in the row being inserted. A `with check` that
++--     reached into another table to count would be doing exactly this job with
++--     worse error reporting, no place to fail open, and no way to record the
++--     accepted attempt it just allowed.
++--
++-- Neither rule subsumes the other, so there is no overlap for them to disagree
++-- about: an insert has to satisfy both, and they could only conflict if one were
++-- edited to take over the other's subject. The ordering between them is noted
++-- with the trigger below, because that ordering is the one observable
++-- interaction the two do have.
++--
++-- The trigger itself. `drop trigger if exists` first because CREATE TRIGGER has
++-- no OR REPLACE and no IF NOT EXISTS: without the drop this file could not be
++-- run twice, and "idempotent" is the property that makes a migration safe to
++-- re-apply by hand after a partial failure.
++--
++-- BEFORE rather than AFTER: a refused insert must never reach the table, and a
++-- BEFORE ROW trigger can stop it by raising. FOR EACH ROW because the tally is
++-- per message, not per statement — a bulk POST of twenty rows must consume
++-- twenty of the budget, not one.
++drop trigger if exists messages_rate_limit on public.messages;
++create trigger messages_rate_limit
++  before insert on public.messages
++  for each row
++  execute function public.messages_rate_limit();
++
++-- A note on ordering, because it is a real difference and not a detail: a BEFORE
++-- ROW trigger runs before row level security evaluates 0004's WITH CHECK. An
++-- insert that would be refused by the policy anyway still consumes the tally, so
++-- a client hammering the endpoint with invalid payloads spends its own budget.
++-- That is the desired direction.
++--
++-- No EXECUTE grant or revoke is issued for the function. A function that returns
++-- `trigger` cannot be called directly by anyone — Postgres answers "trigger
++-- functions can only be called as trigger" — so there is no callable surface for
++-- anon to reach, and the definer risk that revoking EXECUTE usually addresses is
++-- handled by the explicit search_path above. Leaving the grants untouched also
++-- means this file cannot accidentally break the trigger by revoking something
++-- the executor wants.
++
++-- ROLLBACK (section 2):
++--   drop trigger if exists messages_rate_limit on public.messages;
++--   drop function if exists public.messages_rate_limit();
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 3. WHAT "FAILS OPEN" MEANS, PRECISELY
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- The trigger lets a message through, without recording it, whenever it cannot
++-- fingerprint the sender:
++--
++--   · `request.headers` is unset (any non-HTTP insert: SQL editor, restore,
++--     another function) — current_setting(..., true) yields NULL;
++--   · it is set but empty, or not parseable as JSON — nullif and the handler;
++--   · it parses but carries no x-forwarded-for, or an empty one.
++--
++-- In every one of those cases the message is accepted. That is a deliberate
++-- asymmetry: the harm from a false positive is a visitor whose message is
++-- refused by a site whose entire purpose is receiving messages, and the harm
++-- from a false negative is one more row in a table the committee was going to
++-- read anyway. The rule this file implements is worth the second and not the
++-- first.
++--
++-- The cost of failing open must be stated rather than buried: if the edge ever
++-- stops sending x-forwarded-for, this limit silently stops applying. It is not
++-- silent in the sense that matters most — messages keep arriving — so the way to
++-- notice is the query in section 5, which returns zero rows when the header is
++-- not reaching the trigger.
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 4. CLEANUP
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- Retention is 24 hours against a one-hour window, so the table always holds
++-- more history than the rule needs; the surplus is what makes "how many did this
++-- address send yesterday" answerable while debugging a false positive, and it is
++-- removed by the DELETE at the top of the function (section 2a).
++--
++-- That is sufficient for this site and it has one gap worth naming: the DELETE
++-- runs only when a message is inserted, so on a project that receives nothing
++-- for a month the last rows sit there for a month. They are harmless — a handful
++-- of hashes — but if you would rather the table be empty when it is unused,
++-- enable pg_cron and schedule the same statement. This file does NOT do it for
++-- you, because `create extension pg_cron` requires the project to have it
++-- available and a migration that fails on that would take the rest of the file
++-- with it.
++--
++--   -- optional, run by hand once, in the SQL editor:
++--   select cron.schedule(
++--     'message-rate-cleanup',
++--     '17 * * * *',
++--     $cron$ delete from public.message_rate
++--              where created_at < clock_timestamp() - interval '24 hours' $cron$
++--   );
++--   -- unschedule with:
++--   --   select cron.unschedule('message-rate-cleanup');
++--
++-- If you do schedule it, the DELETE inside the function can stay: running the
++-- same idempotent statement twice an hour costs nothing.
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 5. WHAT THIS DOES NOT STOP — READ BEFORE TRUSTING IT
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- · THE FIRST ADDRESS IN x-forwarded-for IS CLIENT-CLAIMED. A list is built by
++--   each proxy appending the address it saw, so the leftmost entry is whatever
++--   the original client put there and the entry the trusted proxy appended is
++--   further right. A sender who rotates an invented first address gets a fresh
++--   budget of five per hour per address, and can send without limit. This file
++--   follows the instruction it was given ("first address"), and the limit still
++--   stops the flooding that does not bother to spoof — which is most of it, and
++--   which is what the honeypot and the timer were also only ever going to stop.
++--
++--   The stronger variant is a one-line change, and it is recorded here so the
++--   choice is visible rather than inherited:
++--
++--     -- trust the address the proxy appended, not the one the client claimed:
++--     v_ip := btrim(split_part(v_forwarded, ',', -1));   -- LAST entry
++--
++--   `split_part` accepts a negative field number from Postgres 14 onwards. Before
++--   changing it, confirm what the project's own proxy sends, because the number
++--   of appended entries decides which position is trustworthy:
++--
++--     select current_setting('request.headers', true)::json ->> 'x-forwarded-for';
++--
++--   (run it from a psql/SQL-editor session over HTTP, or temporarily
++--    `raise notice '%', v_forwarded;` inside the function and read Supabase's
++--    logs — then remove the notice.)
++--
++-- · IT IS NOT A PROOF OF HUMANITY. Five messages an hour per address is a
++--   speed bump. A distributed sender, or one rotating addresses as above, is
++--   unaffected. The thing that would actually stop a determined bot is a
++--   challenge — Cloudflare Turnstile on the form plus a server-side verify — and
++--   that was explicitly not part of this change. See section 8.
++--
++-- · SHARED ADDRESSES SHARE A BUDGET. A household, a college, a mobile carrier's
++--   NAT or the committee's own office all present one address, so five messages
++--   an hour is five for all of them together. During a festival, when the site
++--   exists to receive messages, that is the number most likely to cause a false
++--   positive. It is one integer, at the top of section 2, and raising it is a
++--   re-run of this file.
++--
++-- · CONCURRENT INSERTS CAN EXCEED THE LIMIT BY A LITTLE. Two inserts from one
++--   address that run at the same moment can both count four and both be
++--   accepted, giving six. No lock is taken, deliberately: serialising every
++--   message insert on one address would let a single client hold a lock that
++--   delays everyone behind it, and the difference between five and six is not
++--   what this rule is protecting.
++--
++-- · IT DOES NOT COVER ANY OTHER TABLE. public.messages is the only table anon
++--   can insert into for the public site, so it is the only one limited here. If a
++--   future migration grants anon insert anywhere else, that table needs its own
++--   trigger; this one will not follow it.
++--
++-- To see whether it is working at all, and to spot the failing-open case from
++-- section 3 (zero rows after real traffic means the header is not arriving):
++--
++--   select count(*) as rows_kept,
++--          min(created_at) as oldest,
++--          max(created_at) as newest
++--     from public.message_rate;
++--
++-- That query needs the table owner or the service_role key: anon and
++-- authenticated were revoked in section 1 and have no policy, by design.
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 6. WHAT THE VISITOR SEES WHEN AN INSERT IS REFUSED
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- Traced through the client rather than assumed, because "the message is never
++-- lost" is the property that matters and it does not hold automatically:
++--
++--   PostgREST surfaces an unmapped SQLSTATE as HTTP 400 with the raise message
++--   in the JSON body's `message` field.
++--
++--   src/utils/supabase.js insertSubmission() → res.ok is false → returns
++--   { ok: false, reason: 'http-400', detail: <that message> }. It does not
++--   throw, so nothing above it has to catch anything.
++--
++--   src/utils/submitForm.js submitForm() attempts BOTH destinations and returns
++--   ok: true if EITHER succeeded. So there are two outcomes, and both keep the
++--   message:
++--
++--     · VITE_FORM_ENDPOINT unset (the default build — config/.env.local carries
++--       no VITE_ values, so notifyWebhook resolves { ok: false,
++--       reason: 'no-endpoint' }): submitForm returns ok: false with reason
++--       'http-400', ContactView.jsx assigns window.location.href = mailto and
++--       flashes t.formFailed. The visitor's own mail client opens with the name,
++--       email, subject and the whole message in the body. Nothing is lost, and
++--       the fields are NOT cleared, so a retry or a copy-paste is still possible.
++--
++--     · VITE_FORM_ENDPOINT set and the webhook answered: submitForm returns
++--       { ok: true, saved: false, notified: true }, ContactView flashes
++--       t.formSent and clears the form. No mailto — correctly, because the
++--       committee did receive the message by email; opening a mail client as
++--       well would ask the visitor to send the same message twice.
++--
++--   The one thing worth saying out loud about that second case: a rate-limited
++--   visitor is told "sent" while nothing was stored in the dashboard. The
++--   message reached the committee, so it is not lost, but the dashboard's list
++--   will not show it. That is the existing EITHER-succeeded contract from
++--   round 66 doing exactly what it was designed to do — an email provider having
++--   a bad day must not discard a message that was stored, and a database
++--   refusing a sixth message must not discard one that was emailed — and this
++--   migration does not change it. It is recorded here because it is the kind of
++--   behaviour that looks like a bug later if nobody wrote down that it was
++--   chosen.
++--
++-- No new i18n strings are added, so EN/KN parity is untouched: the refusal is
++-- reported through t.formFailed, which already exists in both languages.
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 7. ROLLBACK — the whole file, in the order it must be run
++-- ══════════════════════════════════════════════════════════════════════════
++--
++--   drop trigger if exists messages_rate_limit on public.messages;
++--   drop function if exists public.messages_rate_limit();
++--   drop table if exists public.message_rate;
++--
++-- Dropping the trigger before the function is not required by Postgres, but it
++-- leaves no window in which a trigger points at a function that has gone.
++-- Nothing else in the database depends on any of the three, and no client code
++-- needs to change: 0004's policies, 0001's grants and every file in src/ are
++-- exactly as they were, because this migration only ever adds a refusal.
++--
++-- To raise or lower the limit instead of rolling back, change v_limit at the top
++-- of section 2 and re-run this file — `create or replace function` swaps the body
++-- and the trigger keeps pointing at it.
++
++
++-- ══════════════════════════════════════════════════════════════════════════
++-- 8. NOT DONE HERE, ON PURPOSE
++-- ══════════════════════════════════════════════════════════════════════════
++--
++-- Cloudflare Turnstile was considered and is NOT part of this migration. If the
++-- committee decides the speed bump above is not enough — and section 5 is the
++-- evidence for that decision, not a guess — Turnstile is the right next step: a
++-- site key on the form, a token in the POST, and a server-side verify. The
++-- honest cost is that it puts a third party in front of the site's only public
++-- write path, needs a secret in Vercel and a check in an Edge Function (a
++-- trigger cannot call out to verify a token without pg_net), and shows a
++-- challenge to real visitors on mobile. It should be a separate change with its
++-- own tests, and it should be decided by the owner rather than bundled into a
++-- rate limit.
+diff --git a/tests/dom/contact-interactions.test.jsx b/tests/dom/contact-interactions.test.jsx
+index f9a8883..4eb01d1 100644
+--- a/tests/dom/contact-interactions.test.jsx
++++ b/tests/dom/contact-interactions.test.jsx
+@@ -317,3 +317,135 @@ describe("round 81 — a message is never lost when delivery fails", () => {
+     expect(messageField()).toHaveValue("Please do not lose this.");
+   });
+ });
++
++/**
++ * Phase 3 — the database now refuses an insert outright, and the form must
++ * survive that.
++ *
++ * Migration 0005 puts a BEFORE INSERT trigger on public.messages that refuses
++ * the sixth message an hour from one connection. Until now every failure the
++ * form had to handle was a failure to REACH a destination (no endpoint, a
++ * network error, a 5xx); a rate limit is a destination that is up, answering,
++ * and saying no on purpose. The two cases above cover "nothing is configured"
++ * and "a real destination was down". These cover "the database refused you".
++ *
++ * submitForm is still mocked at the module seam, which is the right seam: what
++ * is under test here is ContactView's DECISION, and the chain that produces
++ * these exact return values from a real 400 is driven with an injected fetch in
++ * tests/message-rate-limit-client.test.js. Together they cover the whole path;
++ * neither pretends to cover the other's half.
++ */
++describe("phase 3 — a rate-limited message still reaches the committee", () => {
++  /** Record the mailto the fallback prepares, without navigating anywhere. */
++  const recordLocation = () => {
++    const rec = { href: "", hash: "", search: "" };
++    vi.stubGlobal("location", rec);
++    return rec;
++  };
++
++  /** The refusal exactly as migration 0005 produces it through the client. */
++  const rateLimited = {
++    ok: false,
++    reason: "http-400",
++    detail:
++      "too many messages from this connection: at most 5 per hour. Try again later, or email the committee directly.",
++  };
++
++  it("opens the visitor's own mail client, with the whole message in it", async () => {
++    const user = userEvent.setup({ delay: null });
++    submitForm.mockResolvedValue(rateLimited);
++    const { flash } = setup();
++    const loc = recordLocation();
++    await user.type(screen.getByLabelText(t.fullName), "Asha");
++    await user.type(screen.getByLabelText(t.emailLabel), "asha@example.com");
++    await user.type(screen.getByLabelText(t.subjectLabel), "Festival question");
++    await user.type(messageField(), "What time does the programme start?");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    expect(loc.href.startsWith(`mailto:${t.contactEmail}?subject=`)).toBe(true);
++    expect(loc.href).toContain("subject=Festival%20question");
++    expect(loc.href).toContain(encodeURIComponent("Name: Asha"));
++    expect(loc.href).toContain(encodeURIComponent("Email: asha@example.com"));
++    // The message text itself — the part that must never be dropped.
++    expect(loc.href).toContain(encodeURIComponent("What time does the programme start?"));
++    expect(flash).toHaveBeenCalledWith(t.formFailed);
++  });
++
++  it("says sending failed, and does NOT claim it was sent", async () => {
++    /* The refusal must not read as the zero-config case either. `t.emailPrepared`
++       ("we've prepared an email for you") is the sentence for a site with
++       nowhere to send; `t.formSent` is the sentence for a message that arrived.
++       A visitor who has been rate limited gets neither. */
++    const user = userEvent.setup({ delay: null });
++    submitForm.mockResolvedValue(rateLimited);
++    const { flash } = setup();
++    recordLocation();
++    await user.type(messageField(), "Namaste.");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    expect(flash).toHaveBeenCalledWith(t.formFailed);
++    expect(flash).not.toHaveBeenCalledWith(t.formSent);
++    expect(flash).not.toHaveBeenCalledWith(t.emailPrepared);
++  });
++
++  it("shows the site's own words, never the database's", async () => {
++    /* The trigger's message is useful in a log and wrong on a page: it is
++       English-only on a bilingual site, and it is a sentence written for whoever
++       is debugging. insertSubmission surfaces it as `detail`, so the component
++       has it available and must choose not to render it. */
++    const user = userEvent.setup({ delay: null });
++    submitForm.mockResolvedValue(rateLimited);
++    const { flash } = setup();
++    recordLocation();
++    await user.type(messageField(), "Namaste.");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    for (const call of flash.mock.calls.flat()) {
++      expect(String(call)).not.toContain("per hour");
++      expect(String(call)).not.toContain("connection");
++    }
++    expect(document.body.textContent).not.toContain("at most 5 per hour");
++  });
++
++  it("keeps what the visitor wrote, so they can send it another way", async () => {
++    const user = userEvent.setup({ delay: null });
++    submitForm.mockResolvedValue(rateLimited);
++    setup();
++    recordLocation();
++    await user.type(screen.getByLabelText(t.fullName), "Asha");
++    await user.type(messageField(), "Please do not lose this.");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    expect(messageField()).toHaveValue("Please do not lose this.");
++    expect(screen.getByLabelText(t.fullName)).toHaveValue("Asha");
++  });
++
++  it("does NOT open a mail client when the webhook already delivered the message", async () => {
++    /* The other half of the round-66 EITHER-succeeded rule, and the case that
++       looks like a bug unless it is written down: with VITE_FORM_ENDPOINT
++       configured and answering, submitForm reports ok even though the database
++       refused, because the committee did receive the message by email. Opening a
++       mail client on top of that would ask the visitor to send the same message
++       a second time. So: told "sent", fields cleared, and no navigation. */
++    const user = userEvent.setup({ delay: null });
++    submitForm.mockResolvedValue({ ok: true, saved: false, notified: true });
++    const { flash } = setup();
++    const loc = recordLocation();
++    await user.type(messageField(), "Delivered by email instead.");
++    pastGuard();
++
++    await user.click(sendButton());
++
++    expect(flash).toHaveBeenCalledWith(t.formSent);
++    expect(loc.href).toBe("");
++    expect(messageField()).toHaveValue("");
++  });
++});
+diff --git a/tests/message-rate-limit-client.test.js b/tests/message-rate-limit-client.test.js
+new file mode 100644
+index 0000000..e42765a
+--- /dev/null
++++ b/tests/message-rate-limit-client.test.js
+@@ -0,0 +1,280 @@
++import { describe, it, expect, vi, afterEach } from "vitest";
++
++/**
++ * Phase 3 — what the site DOES when the database rate-limits a message.
++ *
++ * Migration 0005 adds a BEFORE INSERT trigger on public.messages that refuses
++ * the sixth message an hour from one connection. A refusal is only an
++ * improvement if the visitor's message still reaches the committee, and that is
++ * not automatic: it depends on how src/utils/supabase.js reports a non-2xx, on
++ * src/utils/submitForm.js's "either destination counts" rule, and on
++ * ContactView.jsx's mailto fallback. This file drives that chain with an
++ * injected fetch and asserts the outcome, not the source text.
++ *
++ * There is no database here, so the refusal is modelled as PostgREST actually
++ * returns it: HTTP 400 with a JSON envelope carrying the SQLSTATE, the raise
++ * message and the hint. If that shape is wrong the tests below are wrong with
++ * it — the honest way to check is one real sixth message against the live
++ * project after applying 0005, which is listed in the delivery notes as
++ * something this environment could not do.
++ *
++ * ⚠ The one finding worth repeating, because it looks like a bug and is not:
++ * when VITE_FORM_ENDPOINT is configured and the webhook answers, a rate-limited
++ * visitor is told "sent" while nothing was stored in the dashboard. The message
++ * reached the committee by email, so it is not lost — that is the round-66
++ * EITHER-succeeded contract doing its job. Test 3 pins that behaviour so it
++ * cannot change by accident, and so it is a decision on the record.
++ */
++
++/** The error envelope PostgREST builds from a RAISE ... USING in a trigger. */
++const RATE_LIMITED = {
++  code: "OMKRL",
++  details: null,
++  hint: "The limit counts accepted messages per connection per hour and resets by itself. Email is never rate limited.",
++  message:
++    "too many messages from this connection: at most 5 per hour. Try again later, or email the committee directly.",
++};
++
++/** What 0004's WITH CHECK produces instead — a different refusal, a different status. */
++const POLICY_REFUSED = {
++  code: "42501",
++  details: null,
++  hint: null,
++  message: "new row violates row-level security policy for table \"messages\"",
++};
++
++const json = (body) => ({ ok: false, status: 400, json: async () => body });
++const ok201 = () => ({ ok: true, status: 201, json: async () => ({}) });
++const ok200 = () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
++
++/**
++ * Route by URL: the database POST goes to /rest/v1/messages, the notification
++ * webhook goes wherever VITE_FORM_ENDPOINT points. One fake fetch, two
++ * destinations, exactly as the real one.
++ */
++function routingFetch({ rest, webhook }) {
++  return vi.fn(async (url) =>
++    String(url).includes("/rest/v1/") ? rest() : webhook()
++  );
++}
++
++/** Re-import with credentials present, as if config/.env.local were filled in. */
++async function load({ endpoint = "" } = {}) {
++  vi.resetModules();
++  vi.stubEnv("VITE_SUPABASE_URL", "https://demo.supabase.co/");
++  vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-test-key");
++  vi.stubEnv("VITE_FORM_ENDPOINT", endpoint);
++  return import("../src/utils/submitForm.js");
++}
++
++const PAYLOAD = {
++  name: "Asha",
++  email: "asha@example.com",
++  subject: "Festival question",
++  message: "What time does the programme start on the second day?",
++  body: "Name: Asha\nEmail: asha@example.com\n\nWhat time does the programme start on the second day?",
++};
++
++const send = (mod) => mod.submitForm({ form: "contact", lang: "en", payload: PAYLOAD });
++
++afterEach(() => {
++  vi.unstubAllEnvs();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++  vi.resetModules();
++});
++
++describe("phase 3 — a rate-limited insert reaches the visitor as a recoverable failure", () => {
++  it("reports http-400 with the database's own explanation, and never throws", async () => {
++    vi.stubGlobal("fetch", routingFetch({ rest: () => json(RATE_LIMITED), webhook: ok200 }));
++    const mod = await load(); // no endpoint: the default build
++
++    const res = await send(mod);
++
++    expect(res.ok).toBe(false);
++    expect(res.reason).toBe("http-400");
++    // The detail is what makes this debuggable: it says which rule fired and how
++    // long the wait is, rather than "something went wrong".
++    expect(res.detail).toContain("at most 5 per hour");
++  });
++
++  it("does not misreport the refusal as no-endpoint", async () => {
++    /* `no-endpoint` is not a failure — it is the zero-config signal that makes
++       ContactView say "we prepared an email for you" instead of "sending
++       failed". A rate-limited visitor with a configured database must not be
++       told the site has nowhere to send, or the two cases become
++       indistinguishable in the field and in the logs. */
++    vi.stubGlobal("fetch", routingFetch({ rest: () => json(RATE_LIMITED), webhook: ok200 }));
++    const mod = await load();
++
++    const res = await send(mod);
++
++    expect(res.reason).not.toBe("no-endpoint");
++    // And the reason it can be told apart: no webhook is configured here, so
++    // there is no second destination to blur the outcome with.
++    expect(mod.formEndpointConfigured).toBe(false);
++  });
++
++  it("keeps the refusal distinguishable from 0004's policy refusal", async () => {
++    /* Both are rejections of an insert into public.messages and both are correct
++       behaviour, but they mean different things: 400/OMKRL is "too often",
++       403/42501 is "you tried to set a column you may not set". If the client
++       collapsed them into one reason, a policy regression would present as a
++       rate limit and nobody would look in the right place. */
++    vi.stubGlobal(
++      "fetch",
++      routingFetch({ rest: () => ({ ok: false, status: 403, json: async () => POLICY_REFUSED }), webhook: ok200 })
++    );
++    const mod = await load();
++
++    const res = await send(mod);
++
++    expect(res.reason).toBe("http-403");
++    expect(res.detail).toContain("row-level security");
++    expect(res.detail).not.toContain("per hour");
++  });
++
++  it("does not retry a refusal", async () => {
++    /* A retry loop against a rate limit is how a client extends its own block,
++       and each attempt is another round trip from a visitor's browser. Both
++       destinations are attempted exactly once — that is the round-66 design —
++       and no more. */
++    const f = routingFetch({ rest: () => json(RATE_LIMITED), webhook: ok200 });
++    vi.stubGlobal("fetch", f);
++    const mod = await load({ endpoint: "https://formspree.io/f/xyz" });
++
++    await send(mod);
++
++    const calls = f.mock.calls.map((c) => String(c[0]));
++    expect(calls).toHaveLength(2);
++    expect(calls.filter((u) => u.includes("/rest/v1/"))).toHaveLength(1);
++    expect(calls.filter((u) => u.includes("formspree.io"))).toHaveLength(1);
++  });
++
++  it("never puts the anon key in what it hands back", async () => {
++    // The detail is surfaced to the caller and can end up in a console or an
++    // error report, so it must carry the database's words and nothing else.
++    vi.stubGlobal("fetch", routingFetch({ rest: () => json(RATE_LIMITED), webhook: ok200 }));
++    const mod = await load();
++
++    const res = await send(mod);
++
++    expect(JSON.stringify(res)).not.toContain("anon-test-key");
++  });
++});
++
++describe("phase 3 — the message itself is never lost by a refusal", () => {
++  it("with no webhook configured, hands the failure up so the UI can open a mail client", async () => {
++    /* This is the default build: config/.env.local carries no VITE_ values, so
++       notifyWebhook resolves { ok: false, reason: 'no-endpoint' } without any
++       request. The DB refusal is then the ONLY outcome, submitForm returns
++       ok: false, and ContactView's fallback fires. What the visitor sees is
++       asserted in the DOM tier; what matters here is that ok is false. */
++    const f = routingFetch({ rest: () => json(RATE_LIMITED), webhook: ok200 });
++    vi.stubGlobal("fetch", f);
++    const mod = await load();
++
++    const res = await send(mod);
++
++    expect(res).toMatchObject({ ok: false, reason: "http-400" });
++    // and no webhook was dialled, because none is configured
++    expect(f.mock.calls.map((c) => String(c[0])).every((u) => u.includes("/rest/v1/"))).toBe(true);
++  });
++
++  it("with a working webhook, the committee still received the whole message", async () => {
++    /* The second outcome, and the one that reads like a bug if nobody wrote it
++       down: submitForm returns ok: true because the webhook succeeded, so no
++       mailto and the visitor is told "sent". The message is NOT lost — it went
++       out by email — but it is not in the dashboard either. Asserted here as a
++       decision, with the payload that actually left the browser, so a future
++       change to the EITHER-succeeded rule has to be deliberate. */
++    let webhookBody = null;
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(async (url, init) => {
++        if (String(url).includes("/rest/v1/")) return json(RATE_LIMITED);
++        webhookBody = JSON.parse(init.body);
++        return ok200();
++      })
++    );
++    const mod = await load({ endpoint: "https://formspree.io/f/xyz" });
++
++    const res = await send(mod);
++
++    expect(res).toEqual({ ok: true, saved: false, notified: true });
++    expect(webhookBody).not.toBeNull();
++    expect(webhookBody.message).toBe(PAYLOAD.message);
++    expect(webhookBody.name).toBe(PAYLOAD.name);
++    expect(webhookBody.email).toBe(PAYLOAD.email);
++    expect(webhookBody.form).toBe("contact");
++    expect(webhookBody.lang).toBe("en");
++  });
++
++  it("still posts the complete row to the database, so the refusal is about volume and not content", async () => {
++    let row = null;
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(async (url, init) => {
++        if (String(url).includes("/rest/v1/")) {
++          row = JSON.parse(init.body);
++          return json(RATE_LIMITED);
++        }
++        return ok200();
++      })
++    );
++    const mod = await load();
++
++    await send(mod);
++
++    expect(row.message).toBe(PAYLOAD.message);
++    expect(row.name).toBe(PAYLOAD.name);
++    expect(row.subject).toBe(PAYLOAD.subject);
++    expect(row.lang).toBe("en");
++    // 0004's policy would reject these; the client must never send them.
++    expect(row).not.toHaveProperty("status");
++    expect(row).not.toHaveProperty("read_at");
++    expect(row).not.toHaveProperty("replied_at");
++  });
++});
++
++describe("phase 3 — the rate limit changes nothing about the paths that already worked", () => {
++  it("a stored message with no webhook is still a success", async () => {
++    vi.stubGlobal("fetch", routingFetch({ rest: ok201, webhook: ok200 }));
++    const mod = await load();
++
++    await expect(send(mod)).resolves.toEqual({
++      ok: true,
++      saved: true,
++      notified: false,
++    });
++  });
++
++  it("a stored message whose webhook fails is still a success", async () => {
++    /* The mirror of the finding above, and the reason the EITHER rule exists: an
++       email provider having a bad day must not discard a message that was
++       already stored. A migration that added a refusal path must not have
++       weakened this one. */
++    vi.stubGlobal(
++      "fetch",
++      routingFetch({ rest: ok201, webhook: () => ({ ok: false, status: 500, json: async () => ({}) }) })
++    );
++    const mod = await load({ endpoint: "https://formspree.io/f/xyz" });
++
++    await expect(send(mod)).resolves.toEqual({
++      ok: true,
++      saved: true,
++      notified: false,
++    });
++  });
++
++  it("both destinations succeeding is unchanged too", async () => {
++    vi.stubGlobal("fetch", routingFetch({ rest: ok201, webhook: ok200 }));
++    const mod = await load({ endpoint: "https://formspree.io/f/xyz" });
++
++    await expect(send(mod)).resolves.toEqual({
++      ok: true,
++      saved: true,
++      notified: true,
++    });
++  });
++});
+diff --git a/tests/migration-0005.test.js b/tests/migration-0005.test.js
+new file mode 100644
+index 0000000..71996c7
+--- /dev/null
++++ b/tests/migration-0005.test.js
+@@ -0,0 +1,640 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync, readdirSync } from "node:fs";
++import { fileURLToPath } from "node:url";
++import { join } from "node:path";
++import { translations } from "../src/data/content.js";
++
++/**
++ * Phase 3 — guards on migration 0005, the server-side rate limit on
++ * public.messages.
++ *
++ * ⚠ HONEST LIMITATION, the same one migration 0004's suite carries. There is
++ * no Postgres in this environment, so this SQL has NOT been executed. Nothing
++ * below proves the migration runs. What these tests do prove is that the file
++ * keeps the properties it was reasoned out with, and that they are properties
++ * of the SQL rather than of the prose describing it — a comment claiming
++ * "fails open" satisfies nothing here.
++ *
++ * Two of the checks are the reason this suite is worth more than a read-through.
++ * Both defects they cover are invisible to a reviewer and both detonate at
++ * RUNTIME rather than when the migration is applied, which is the worst possible
++ * time for a trigger on the site's only public write path to fail:
++ *
++ *   · a RAISE whose format has more `%` placeholders than positional
++ *     expressions. Postgres answers "too few parameters specified for RAISE" —
++ *     on the first visitor who trips the limit, not on the first apply.
++ *   · an errcode string that is not five [0-9A-Z] characters, which
++ *     unpack_sql_state rejects, again only when the raise executes.
++ *
++ * The behavioural half of phase 3 — what the browser does when the insert is
++ * refused — is in tests/message-rate-limit-client.test.js and
++ * tests/dom/contact-interactions.test.jsx. This file is the database half.
++ */
++
++const root = fileURLToPath(new URL("..", import.meta.url));
++
++/* CRLF folded on read, the house pattern (navigation-guards.test.js:99, and
++   required of every file with a text-feeding read helper by
++   tests/portability-guards.test.js). Without it a `core.autocrlf=true` checkout
++   breaks every assertion that spans a line boundary — and this file has several. */
++const readText = (rel) =>
++  readFileSync(join(root, rel), "utf8").replace(/\r\n/g, "\n");
++
++const MIGRATION = "supabase/migrations/0005_message_rate_limit.sql";
++const sql = readText(MIGRATION);
++
++/** Comments stripped, so a property cannot be satisfied by prose alone. */
++const code = sql
++  .split("\n")
++  .filter((line) => !line.trimStart().startsWith("--"))
++  .join("\n");
++
++/**
++ * The plpgsql body of the trigger function — between `as $$` and its `$$;`.
++ * The behaviour lives here, and several assertions are about the ORDER of
++ * statements inside it, which only means anything once the surrounding DDL is
++ * out of the way.
++ */
++const bodyStart = code.indexOf("as $$");
++const bodyEnd = code.indexOf("$$;", bodyStart);
++const body = code.slice(bodyStart, bodyEnd);
++
++/**
++ * The file's prose: comment lines with their `--` and indentation stripped and
++ * the result re-joined on single spaces. Comment prose wraps at the column limit,
++ * so an assertion that demanded a sentence on one line would fail on a reflowed
++ * comment saying exactly the same thing — and would then tempt whoever hit it to
++ * weaken the assertion instead of the wrapping. Matching the reflowed text
++ * matches the sentence.
++ */
++const prose = sql
++  .split("\n")
++  .filter((line) => line.trimStart().startsWith("--"))
++  .map((line) => line.replace(/^\s*--\s?/, ""))
++  .join(" ")
++  .replace(/\s+/g, " ");
++
++/** Everything up to the first `raise exception` — the accept-or-refuse logic. */
++const raiseAt = body.indexOf("raise exception");
++const beforeRaise = body.slice(0, raiseAt);
++
++/* ═══════════════════════════════════════════════════════════════════════ */
++
++describe("migration 0005 — a NEW file, and 0001-0004 left exactly as they were", () => {
++  const dir = readdirSync(join(root, "supabase/migrations")).sort();
++  const sqlFiles = dir.filter((f) => f.endsWith(".sql"));
++
++  it("arrives as 0005, after the four it must not edit", () => {
++    expect(sqlFiles).toEqual([
++      "0001_init.sql",
++      "0002_drop_donations.sql",
++      "0003_gallery_blog_images.sql",
++      "0004_push_and_hardening.sql",
++      "0005_message_rate_limit.sql",
++    ]);
++  });
++
++  it("is the only migration that mentions the new objects", () => {
++    /* The standing rule: SQL changes arrive as a new idempotent migration and
++       0001-0004 are never edited. So the new table and function must appear in
++       0005 and in nothing older — if someone "tidies up" by folding this into
++       0001, the diff stops being reviewable and a fresh database built from the
++       committed history silently changes shape. */
++    for (const older of sqlFiles.slice(0, 4)) {
++      const text = readText(join("supabase/migrations", older));
++      expect(text, `${older} must not mention message_rate`).not.toMatch(
++        /message_rate|messages_rate_limit/i
++      );
++    }
++    expect(code).toMatch(/public\.message_rate/);
++    expect(code).toMatch(/public\.messages_rate_limit\(\)/);
++  });
++
++  it("leaves the anonymous write door open, because closing it is a different decision", () => {
++    /* Deliberate, and the reason is a live one: the deployed bundle in a
++       visitor's browser today posts to /rest/v1/messages with the anon key.
++       Revoking that grant would stop the contact form for every client that had
++       already loaded the page, and would do it silently. This migration limits
++       the door instead of closing it, so 0001's grant must still be there. */
++    const init = readText("supabase/migrations/0001_init.sql");
++    expect(init).toMatch(
++      /grant insert on public\.seva_signups, public\.messages\s+to anon, authenticated;/
++    );
++    expect(code, "0005 must not revoke the anon insert on messages").not.toMatch(
++      /revoke[^;]*\binsert\b[^;]*on public\.messages/i
++    );
++  });
++
++  it("leaves 0004's two messages policies in place", () => {
++    /* 0004 chose a policy for column whitelisting and said so explicitly — "a
++       policy is used rather than a BEFORE INSERT trigger on purpose, and not
++       both". Phase 3 adds a trigger anyway, which is only defensible because it
++       enforces a DIFFERENT rule (how often) and leaves 0004's rule (which
++       columns) untouched. If either policy is gone, the two mechanisms have
++       started to overlap and the comment in 0005 is lying. */
++    const hardened = readText("supabase/migrations/0004_push_and_hardening.sql");
++    expect(hardened).toMatch(/create policy messages_public_insert on public\.messages/);
++    expect(hardened).toMatch(/create policy messages_admin_insert on public\.messages/);
++    expect(hardened).toContain("status = 'new' and read_at is null and replied_at is null");
++    // and 0005 creates no policy of its own: one mechanism, one rule.
++    expect(code, "0005 must not add a policy").not.toMatch(/create policy/i);
++  });
++
++  it("says in the SQL why a trigger coexists with 0004's policy", () => {
++    // The prose is asserted here only because it is the thing that stops a
++    // future reader "simplifying" the two mechanisms into one.
++    expect(prose).toMatch(/BEFORE ROW trigger runs before row level security/i);
++    expect(prose).toMatch(/a different rule/i);
++  });
++
++  it("carries no secret material", () => {
++    expect(code, "service_role must not appear in live SQL").not.toMatch(/service_role/i);
++    expect(sql).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}/); // a JWT would start like this
++    expect(sql).not.toContain("lmuvmgplqjrmuinrmkkz"); // the live project ref
++    expect(sql).not.toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
++    expect(sql).not.toMatch(/\banon key\b\s*[:=]\s*['"][A-Za-z0-9._-]{20,}/);
++  });
++});
++
++describe("migration 0005 — idempotent, so it is safe to re-run", () => {
++  it("creates the table and its index only if they are missing", () => {
++    expect(code).toMatch(/create table if not exists public\.message_rate\b/i);
++    expect(code).toMatch(/create index if not exists message_rate_ip_hash_created_idx/i);
++  });
++
++  it("replaces the function rather than creating it twice", () => {
++    expect(code).toMatch(/create or replace function public\.messages_rate_limit\(\)/i);
++    expect(code).not.toMatch(/create function public\.messages_rate_limit/i);
++  });
++
++  it("drops the trigger before creating it, because CREATE TRIGGER has no IF NOT EXISTS", () => {
++    const drop = code.search(/drop trigger if exists messages_rate_limit on public\.messages/i);
++    const create = code.search(/create trigger messages_rate_limit\b/i);
++    expect(drop, "no guarded drop").toBeGreaterThan(-1);
++    expect(create, "no create trigger").toBeGreaterThan(-1);
++    expect(drop, "the drop must come first or the file cannot be re-run").toBeLessThan(create);
++  });
++
++  it("retro-fits no constraint onto a table that may already hold rows", () => {
++    /* The trap 0004's header warns about: `alter table add constraint` fails the
++       whole migration if one existing row violates it. Every constraint here is
++       inline in the CREATE, so it applies where the table is created and cannot
++       abort a re-run. */
++    expect(code).not.toMatch(/alter table[^;]*add constraint/i);
++  });
++
++  it("creates no policy, which is the one DDL here that could not be re-run", () => {
++    // CREATE POLICY has neither OR REPLACE nor IF NOT EXISTS. 0005 needs none —
++    // zero policies on message_rate IS the access rule — so the file stays
++    // re-runnable. Asserted separately from the 0004 check above because the
++    // reason is different: that one is about overlapping mechanisms, this one
++    // about idempotence.
++    expect(code).not.toMatch(/\bcreate policy\b/i);
++    expect(code).not.toMatch(/\bdrop policy\b/i);
++  });
++});
++
++describe("migration 0005 — the raw IP address is never stored", () => {
++  /** The CREATE TABLE's column list, parsed rather than eyeballed. */
++  const createBlock = code.slice(
++    code.indexOf("create table if not exists public.message_rate"),
++    code.indexOf(");", code.indexOf("create table if not exists public.message_rate"))
++  );
++  const columns = createBlock
++    .split("\n")
++    .slice(1)
++    .map((l) => l.trim())
++    .filter((l) => l && !/^constraint\b/i.test(l))
++    .map((l) => l.split(/\s+/)[0]);
++
++  it("holds a hash and a timestamp, and nothing else", () => {
++    expect(columns).toEqual(["ip_hash", "created_at"]);
++  });
++
++  it("names no column that could hold an address", () => {
++    /* A prefix test would be wrong here — `ip_hash` is the correct name for this
++       column and starts with "ip". What must not exist is a column whose name
++       says it holds the ADDRESS, and what must be true is that the fingerprint
++       column announces itself as a digest. */
++    const ADDRESS_SHAPED = [
++      "ip", "ip_address", "ipaddress", "address", "addr", "client_ip",
++      "client", "remote_addr", "forwarded_for", "x_forwarded_for", "xff",
++    ];
++    for (const col of columns) {
++      expect(ADDRESS_SHAPED, `${col} reads like it stores the address itself`).not.toContain(col);
++    }
++    expect(columns.filter((c) => c.endsWith("_hash"))).toEqual(["ip_hash"]);
++  });
++
++  it("hashes with SHA-256 over pinned bytes, producing 64 hex characters", () => {
++    expect(body).toMatch(
++      /v_hash\s*:=\s*encode\(\s*sha256\(\s*convert_to\(\s*v_ip,\s*'UTF8'\s*\)\s*\)\s*,\s*'hex'\s*\)/
++    );
++  });
++
++  it("constrains the stored value to exactly that shape", () => {
++    expect(createBlock).toContain("check (ip_hash ~ '^[0-9a-f]{64}$')");
++  });
++
++  it("makes a raw address impossible, not merely unintended", () => {
++    /* The constraint is what turns the promise into a property. Derived rather
++       than restated: the shortest string that satisfies `^[0-9a-f]{64}$` is 64
++       characters, and the longest textual form of an address the trigger could
++       ever see — an IPv6 address — is 45. No address can satisfy the check. */
++    const minLength = Number(createBlock.match(/\{(\d+)\}\$/)[1]);
++    const LONGEST_IPV6 = 45; // 8 groups of 4 hex digits plus 7 colons
++    const LONGEST_IPV4 = 15; // 255.255.255.255
++    expect(minLength).toBe(64);
++    expect(minLength).toBeGreaterThan(LONGEST_IPV6);
++    expect(minLength).toBeGreaterThan(LONGEST_IPV4);
++  });
++
++  it("writes only the hash into the table", () => {
++    /* One insert, one column, one value — and the value is the hash variable,
++       so there is no path by which v_ip or v_forwarded reaches the table. */
++    const inserts = body.match(/insert into public\.message_rate[^;]*;/gi) || [];
++    expect(inserts).toHaveLength(1);
++    expect(inserts[0]).toMatch(/\(\s*ip_hash\s*\)\s*values\s*\(\s*v_hash\s*\)/i);
++    expect(inserts[0]).not.toMatch(/v_ip|v_forwarded|v_headers/);
++  });
++});
++
++describe("migration 0005 — the tally table is reachable by nobody but its own trigger", () => {
++  it("enables row level security", () => {
++    expect(code).toMatch(/alter table public\.message_rate enable row level security/i);
++  });
++
++  it("creates zero policies, so RLS denies every role that is not the owner", () => {
++    expect(code).not.toMatch(/policy[^;]*message_rate/i);
++  });
++
++  it("revokes privileges from public, anon and authenticated — because RLS alone is not the whole defence", () => {
++    /* Supabase alters default privileges in the public schema, so a table
++       created there is granted to anon/authenticated/service_role automatically.
++       Creating it privately is not enough; the revokes are the part that makes
++       "no anon/authenticated access" true rather than hopeful. */
++    for (const role of ["public", "anon", "authenticated"]) {
++      expect(code, `no revoke from ${role}`).toMatch(
++        new RegExp(`revoke all on public\\.message_rate from ${role}\\s*;`, "i")
++      );
++    }
++  });
++
++  it("grants nothing back", () => {
++    expect(code).not.toMatch(/grant[^;]*on public\.message_rate/i);
++  });
++
++  it("does NOT force row level security, which would lock out the only writer", () => {
++    /* The trap worth a test of its own. `force row level security` subjects the
++       table's OWNER to its own policies; with zero policies that denies the
++       security-definer trigger function, which runs as the owner and is the only
++       thing that writes here. The result would be a migration that applies
++       cleanly and then refuses every message the site receives. */
++    expect(code).not.toMatch(/force row level security/i);
++    expect(prose, "the reasoning must be written down next to the decision").toMatch(
++      /FORCE would subject the table's owner to its own policies/i
++    );
++  });
++
++  it("keeps the retention window longer than the counting window", () => {
++    /* Derived from the two intervals in the body rather than from a restated
++       pair of numbers: if the retention were shorter than the window the count
++       would silently under-report and the limit would never be reached. */
++    const hours = (label) => {
++      const m = body.match(new RegExp(`${label}\\s+interval\\s*:=\\s*interval '(\\d+) (\\w+)'`));
++      expect(m, `${label} not declared as an interval`).toBeTruthy();
++      const [, n, unit] = m;
++      expect(unit, `${label} should be expressed in hours`).toBe("hours");
++      return Number(n);
++    };
++    const window = Number(body.match(/v_window\s+interval := interval '(\d+) hour'/)[1]);
++    const retain = hours("v_retain");
++    expect(window).toBe(1);
++    expect(retain).toBe(24);
++    expect(retain, "retention shorter than the window would break the count").toBeGreaterThan(window);
++  });
++});
++
++describe("migration 0005 — the definer function cannot be redirected", () => {
++  it("is SECURITY DEFINER and returns trigger", () => {
++    expect(code).toMatch(/create or replace function public\.messages_rate_limit\(\)\s+returns trigger/i);
++    expect(code).toMatch(/language plpgsql/);
++    expect(code).toMatch(/security definer/);
++  });
++
++  it("sets its own search_path, with pg_temp named LAST", () => {
++    /* A definer function that inherits the caller's search_path can be made to
++       resolve `message_rate` to an object somebody else created. Naming pg_temp
++       explicitly and last is the part that is easy to get subtly wrong: when
++       pg_temp is ABSENT from search_path, Postgres searches it FIRST. */
++    const m = code.match(/set search_path\s*=\s*([^\n]+)/i);
++    expect(m, "no explicit search_path").toBeTruthy();
++    const parts = m[1]
++      .split(",")
++      .map((p) => p.trim())
++      .filter(Boolean);
++    expect(parts).toEqual(["public", "pg_temp"]);
++    expect(parts[parts.length - 1]).toBe("pg_temp");
++  });
++
++  it("qualifies every table it touches", () => {
++    /* With search_path pinned this is belt-and-braces, but an unqualified name
++       inside a definer function is the kind of thing that survives ten edits and
++       then resolves somewhere unexpected. */
++    /* Two ways this sweep goes wrong on correct SQL, both found by running it.
++       `into` is ambiguous in plpgsql — `select count(*) into v_recent` names a
++       variable, not a table — so `insert into` is matched explicitly and every
++       declared v_ variable is skipped. And `body` still contains the INLINE `--`
++       comments that sit after statements inside the function (the file-level
++       `code` filter only drops lines that START with `--`), so prose such as
++       "the committee works from one office" was being read as `from one`. Those
++       are stripped here. String literals are stripped FIRST, in that order,
++       because `--` inside a literal is not a comment in SQL — and the raise
++       message in this very function says "too many messages from this
++       connection", which a comment-only strip happily reported as an
++       unqualified table called `this`. */
++    const bodyCode = body.replace(/'[^']*'/g, "''").replace(/--[^\n]*/g, "");
++    const refs = [
++      ...bodyCode.matchAll(/\bfrom\s+([a-z_][a-z0-9_.]*)/gi),
++      ...bodyCode.matchAll(/\binsert\s+into\s+([a-z_][a-z0-9_.]*)/gi),
++      ...bodyCode.matchAll(/\bupdate\s+([a-z_][a-z0-9_.]*)/gi),
++    ].map((m) => m[1]);
++    expect(refs.length, "the sweep found no table reference at all").toBe(3);
++    for (const name of refs) {
++      if (name.startsWith("v_")) continue; // a plpgsql variable, not a relation
++      expect(name, `unqualified reference: ${name}`).toMatch(/^public\./);
++    }
++    expect(refs.filter((n) => !n.startsWith("v_")).length).toBeGreaterThan(0);
++  });
++});
++
++describe("migration 0005 — it fails OPEN, so a missing header never blocks a visitor", () => {
++  it("reads request.headers with the missing_ok flag set", () => {
++    /* current_setting(name) RAISES when the GUC has never been set, which is the
++       case for every insert that does not arrive over HTTP: the SQL editor, a
++       restore, a trigger fired by another function. The second argument `true`
++       is what turns that into NULL, and it is the difference between a rate
++       limit and a database that refuses manual inserts. */
++    const m = body.match(/current_setting\(\s*'request\.headers'\s*,\s*(\w+)\s*\)/);
++    expect(m, "request.headers is not read with two arguments").toBeTruthy();
++    expect(m[1]).toBe("true");
++  });
++
++  it("guards the empty string before casting to json", () => {
++    // ''::json is an error, and an empty GUC is a normal thing to be handed.
++    expect(beforeRaise).toMatch(/nullif\(\s*current_setting\([^)]*\)\s*,\s*''\s*\)/);
++  });
++
++  it("wraps the parse in a handler, so a malformed header cannot abort a message", () => {
++    expect(beforeRaise).toMatch(/begin[\s\S]*?::json;[\s\S]*?exception when others then[\s\S]*?end;/);
++  });
++
++  it("accepts the row whenever it cannot build a fingerprint", () => {
++    /* Three separate exits before the only refusal: no header, an empty header,
++       and an empty first address. Each returns NEW without recording anything,
++       so a client the trigger cannot identify is never the client that gets
++       blocked. Counted rather than listed, so adding a fourth early exit or
++       removing one changes this test's answer. */
++    /* Three, and the third is the admin exemption — so the two that matter for
++       failing open are asserted by POSITION as well: both must precede the count
++       query, i.e. the trigger must have given up on identifying the client
++       before it ever looks at the tally. */
++    const exits = (beforeRaise.match(/return new;/g) || []).length;
++    expect(exits).toBe(3);
++    const countAt = beforeRaise.indexOf("select count(*)");
++    const fingerprintExits = beforeRaise.slice(0, countAt);
++    expect((fingerprintExits.match(/return new;/g) || []).length).toBe(2);
++    expect(fingerprintExits).not.toMatch(/is_admin/);
++    expect(beforeRaise).not.toMatch(/raise/);
++    expect(beforeRaise).toMatch(/if v_forwarded is null or btrim\(v_forwarded\) = '' then\s+return new;/);
++    expect(beforeRaise).toMatch(/if v_ip = '' then\s+return new;/);
++  });
++
++  it("takes the first address of x-forwarded-for, as instructed", () => {
++    expect(body).toMatch(/v_ip\s*:=\s*btrim\(\s*split_part\(\s*v_forwarded,\s*',',\s*1\s*\)\s*\)/);
++  });
++
++  it("records the honest limitation of that choice in the file itself", () => {
++    /* The leftmost x-forwarded-for entry is the one the CLIENT claimed; proxies
++       append. So a sender who rotates an invented first address gets a fresh
++       budget each time and the limit does not stop them. That is a property of
++       the instruction, not an oversight in it, and the file says so plus gives
++       the one-line stronger variant. Asserted because a limitation that is only
++       in a chat message is a limitation nobody will find later. */
++    expect(prose).toMatch(/CLIENT-CLAIMED/i);
++    expect(sql).toMatch(/split_part\(v_forwarded, ',', -1\)/); // the stronger variant
++    expect(prose).toMatch(/from Postgres 14 onwards/i); // and the version it needs
++  });
++
++  it("refuses in exactly one place", () => {
++    expect((body.match(/raise exception/g) || []).length).toBe(1);
++    expect(raiseAt).toBeGreaterThan(0);
++  });
++});
++
++describe("migration 0005 — the limit, and who is exempt from it", () => {
++  it("allows five per hour and refuses the sixth", () => {
++    /* `>= v_limit` with the tally counted BEFORE the insert means: five recorded
++       rows → the sixth is refused. With `>` it would be six. Derived from the
++       declared limit and the comparison operator, not from a restated number. */
++    const limit = Number(body.match(/v_limit\s+integer\s*:=\s*(\d+)/)[1]);
++    expect(limit).toBe(5);
++    expect(body).toMatch(new RegExp(`if v_recent >= v_limit then`));
++    expect(body).not.toMatch(/if v_recent > v_limit then/);
++  });
++
++  it("counts this fingerprint's rows inside the window, and only those", () => {
++    const count = body.slice(
++      body.indexOf("select count(*)"),
++      body.indexOf(";", body.indexOf("select count(*)"))
++    );
++    expect(count).toMatch(/into v_recent/);
++    expect(count).toMatch(/from public\.message_rate/);
++    expect(count).toMatch(/where ip_hash = v_hash/);
++    expect(count).toMatch(/and created_at > clock_timestamp\(\) - v_window/);
++  });
++
++  it("records an accepted message only after the refusal check", () => {
++    const record = body.indexOf("insert into public.message_rate");
++    expect(record).toBeGreaterThan(raiseAt);
++    /* and only on the way through, so a refused attempt does not extend its own
++       block — the window is made of accepted messages. */
++    expect(body.slice(raiseAt, record)).not.toMatch(/insert into public\.message_rate/);
++  });
++
++  it("exempts an admin, and asks only at the moment of refusal", () => {
++    /* The dashboard's owner can seed a row in any state (0004's
++       messages_admin_insert exists to preserve that) and the committee works
++       from one office behind one address, so five an hour is a limit a
++       legitimate admin could hit. Asking is_admin() only inside the over-limit
++       branch keeps it off the path every ordinary visitor takes. */
++    const adminCheck = body.indexOf("public.is_admin()");
++    const limitBranch = body.indexOf("if v_recent >= v_limit then");
++    expect(adminCheck, "no admin exemption").toBeGreaterThan(-1);
++    expect(limitBranch).toBeGreaterThan(-1);
++    expect(adminCheck, "is_admin() must not run on the ordinary path").toBeGreaterThan(limitBranch);
++    expect((body.match(/public\.is_admin\(\)/g) || []).length).toBe(1);
++  });
++
++  it("cleans up rows older than the retention window inside the function", () => {
++    const cleanup = body.match(/delete from public\.message_rate\s+where created_at < clock_timestamp\(\) - v_retain;/);
++    expect(cleanup, "no cleanup delete in the function").toBeTruthy();
++    // and it runs before the count, so the tally never includes expired rows
++    expect(body.indexOf("delete from public.message_rate")).toBeLessThan(
++      body.indexOf("select count(*)")
++    );
++  });
++
++  it("documents the pg_cron alternative instead of depending on it", () => {
++    /* `create extension pg_cron` can fail on a project that does not have it,
++       and a migration that fails there takes the rest of the file with it. So
++       the scheduled cleanup is a commented statement the owner can run once, and
++       the in-function delete is what actually ships. */
++    expect(sql).toMatch(/cron\.schedule\(/);
++    expect(sql).toMatch(/cron\.unschedule\(/);
++    expect(code, "pg_cron must not be in the live SQL").not.toMatch(/cron\./);
++    expect(code).not.toMatch(/create extension/i);
++  });
++});
++
++describe("migration 0005 — the refusal is identifiable, and cannot detonate at runtime", () => {
++  /** The whole RAISE statement, format and USING clause together. */
++  const raiseStmt = body.slice(raiseAt, body.indexOf(";", body.indexOf("hint =", raiseAt)) + 1);
++  const quoted = raiseStmt.split("'");
++  const format = quoted[1];
++
++  it("supplies one positional expression per % placeholder", () => {
++    /* THE check this suite exists for. RAISE takes positional arguments between
++       the format string and USING; a '%' with nothing after it is not cosmetic,
++       it is "too few parameters specified for RAISE" — raised when the exception
++       fires, i.e. on the first visitor who trips the limit, long after the
++       migration was applied and looked fine. Counted, not eyeballed. */
++    const placeholders = (format.match(/%/g) || []).length - 2 * (format.match(/%%/g) || []).length;
++    const between = raiseStmt.slice(
++      raiseStmt.indexOf(format) + format.length + 1,
++      raiseStmt.search(/\busing\b/i)
++    );
++    const positional = between
++      .split(",")
++      .map((s) => s.trim())
++      .filter(Boolean);
++    expect(placeholders, `format is: ${format}`).toBeGreaterThan(0);
++    expect(positional).toHaveLength(placeholders);
++    expect(positional[0]).toBe("v_limit");
++  });
++
++  it("names the rule and the window in the message, and leaks nothing else", () => {
++    expect(format).toMatch(/per hour/);
++    expect(format).toMatch(/%/); // the limit itself, substituted
++    /* The message goes back to the caller's browser, so it must not become a way
++       to read the tally: no address, no hash, no count of what is stored. */
++    for (const secret of ["v_ip", "v_hash", "v_forwarded", "v_recent", "message_rate"]) {
++      expect(format, `${secret} must not appear in the message`).not.toContain(secret);
++    }
++    expect(raiseStmt.slice(raiseStmt.search(/\busing\b/i))).not.toMatch(/v_ip|v_hash|v_forwarded/);
++  });
++
++  it("uses an errcode Postgres will actually accept", () => {
++    /* unpack_sql_state validates five characters, each a digit or an uppercase
++       ASCII letter, and rejects anything else — again at raise time, not at
++       creation time. The SQL standard reserves classes starting 0-4 and A-H for
++       itself and leaves 5-9 and I-Z to the implementation, so a custom code has
++       to start in that second range to be legitimate as well as merely
++       syntactically valid. */
++    const m = raiseStmt.match(/errcode\s*=\s*'([^']+)'/);
++    expect(m, "no errcode on the raise").toBeTruthy();
++    const state = m[1];
++    expect(state).toHaveLength(5);
++    expect(state).toMatch(/^[0-9A-Z]{5}$/);
++    expect("56789IJKLMNOPQRSTUVWXYZ".split("")).toContain(state[0]);
++    expect(state).toBe("OMKRL");
++  });
++
++  it("does not reuse a standard code, so the refusal is distinguishable in logs", () => {
++    // 23514 (check_violation) and 42501 (insufficient_privilege) are both ways
++    // an insert into this table can already fail — RLS and 0004's WITH CHECK.
++    // Sharing one of them would make "rate limited" unreadable in Supabase logs.
++    const standard = ["23514", "42501", "23505", "P0001", "22023"];
++    expect(standard).not.toContain(raiseStmt.match(/errcode\s*=\s*'([^']+)'/)[1]);
++  });
++
++  it("carries a hint, which PostgREST also returns to the client", () => {
++    expect(raiseStmt).toMatch(/hint\s*=\s*'/);
++    expect(raiseStmt).toMatch(/resets by itself/);
++  });
++});
++
++describe("migration 0005 — the trigger is attached where it cannot be bypassed", () => {
++  const trigger = code.slice(code.search(/create trigger messages_rate_limit\b/i));
++
++  it("fires BEFORE INSERT on public.messages, per row", () => {
++    /* BEFORE, so a refused insert never reaches the table; FOR EACH ROW, so a
++       bulk POST of twenty rows consumes twenty of the budget rather than one.
++       On the table rather than in an Edge Function or in the client, because the
++       table is the one place every route to a row has to pass through. */
++    expect(trigger).toMatch(/before insert on public\.messages/i);
++    expect(trigger).toMatch(/for each row/i);
++    expect(trigger).toMatch(/execute function public\.messages_rate_limit\(\)/i);
++    expect(trigger).not.toMatch(/after insert/i);
++    expect(trigger).not.toMatch(/for each statement/i);
++  });
++
++  it("runs before row level security, so an invalid payload still spends budget", () => {
++    // A BEFORE ROW trigger precedes the executor's WITH CHECK evaluation, which
++    // means a client hammering the endpoint with rows 0004 would reject anyway
++    // still consumes its own tally. The direction is deliberate; the file says so.
++    expect(prose).toMatch(/BEFORE ROW trigger runs before row level security/i);
++  });
++
++  it("issues no EXECUTE grant or revoke on the trigger function", () => {
++    /* A function that RETURNS TRIGGER cannot be called directly — Postgres
++       answers "trigger functions can only be called as trigger" — so there is no
++       callable surface for anon to reach and no privilege to take away. Touching
++       it would risk the one thing that must not break: the trigger firing. */
++    expect(code).not.toMatch(/(?:grant|revoke)[^;]*execute[^;]*messages_rate_limit/i);
++  });
++});
++
++describe("migration 0005 — the client contract it depends on is still the one in src/", () => {
++  /* The migration's whole value rests on what happens next: a refusal must reach
++     the visitor as a recoverable failure and must never lose the message. These
++     are the three links in that chain, asserted against the real files so that a
++     change on either side shows up here. The behaviour itself is driven with an
++     injected fetch in tests/message-rate-limit-client.test.js and in the DOM
++     tier; what is checked here is that the code these tests reason about is the
++     code that ships. */
++  const supabase = readText("src/utils/supabase.js");
++  const submitForm = readText("src/utils/submitForm.js");
++  const contact = readText("src/components/ContactView.jsx");
++
++  it("turns a non-2xx into a reason the form can act on, without throwing", () => {
++    expect(supabase).toMatch(/reason: `http-\$\{res\.status\}`/);
++    expect(supabase).toMatch(/body\?\.message \|\| body\?\.hint \|\| body\?\.error/);
++  });
++
++  it("counts the submission as delivered if EITHER destination succeeded", () => {
++    /* Which is why a rate-limited visitor with a working webhook is told "sent":
++       the committee did receive it by email. That is the round-66 contract, not
++       a new behaviour, and phase 3 does not change it. */
++    expect(submitForm).toMatch(/if \(database\.ok \|\| webhook\.ok\)/);
++  });
++
++  it("falls back to mailto when nothing succeeded", () => {
++    expect(contact).toMatch(/window\.location\.href = mailto;/);
++    expect(contact).toMatch(/const mailto = `mailto:\$\{t\.contactEmail\}\?subject=/);
++    // The whole message goes into the body, so nothing is lost in the fallback.
++    expect(contact).toMatch(/encodeURIComponent\(body\)/);
++  });
++
++  it("reports the refusal in a string that already exists in BOTH languages", () => {
++    /* No new i18n keys are added by phase 3, so EN/KN parity is untouched — but
++       that is only true if the key the refusal is reported through exists in both.
++       tests/i18n-parity.test.js enforces the whole key set; this pins the one
++       key this migration's behaviour depends on. */
++    for (const lang of ["en", "kn"]) {
++      expect(typeof translations[lang].formFailed, `${lang}.formFailed missing`).toBe("string");
++      expect(translations[lang].formFailed.length, `${lang}.formFailed empty`).toBeGreaterThan(0);
++    }
++    expect(contact).toMatch(/t\.formFailed/);
++  });
++});
+-- 
+2.39.5
+

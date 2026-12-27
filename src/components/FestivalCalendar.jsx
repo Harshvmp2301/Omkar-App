@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { downloadIcs, toKnDigits } from "../utils/calendar.js";
 import { festivalsForYear } from "../utils/festivals.js";
+import { useMuscatToday } from "../utils/useMuscatToday.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
@@ -18,10 +19,22 @@ const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 7 + i));
 export default function FestivalCalendar({ t, lang, events, flash }) {
   const locale = lang === "kn" ? "kn-IN" : "en-GB";
 
+  /* Section 12: the month the grid opens on, and the cell it highlights, both
+     come from today IN MUSCAT — where the festivals are actually kept. Reactive,
+     so a calendar left open across Muscat midnight moves its highlight to the
+     new day by itself. The hook's value is the plain "YYYY-MM-DD" every stored
+     date uses, so it is split rather than parsed as a timestamp: parsing it as
+     one would put it back through the reader's timezone, which is the very
+     thing being removed here. */
+  const todayISO = useMuscatToday();
+  const todayParts = useMemo(() => {
+    const [ty, tm, td] = String(todayISO).split("-").map(Number);
+    return { y: ty, m: (tm || 1) - 1, d: td };
+  }, [todayISO]);
+
   const [view, setView] = useState(() => {
     // Always open on the month containing TODAY so the highlight is visible.
-    const now = new Date();
-    return { y: now.getFullYear(), m: now.getMonth() };
+    return { y: todayParts.y, m: todayParts.m };
   });
 
   // The festivals of the year on screen, dated from the sky over Muscat — see
@@ -59,7 +72,6 @@ export default function FestivalCalendar({ t, lang, events, flash }) {
   };
 
   const { y, m } = view;
-  const today = new Date();
   const firstDow = new Date(y, m, 1).getDay();
   const daysInMonth = new Date(y, m + 1, 0).getDate();
   const cells = [];
@@ -119,10 +131,7 @@ export default function FestivalCalendar({ t, lang, events, flash }) {
           if (d === null) return <div key={`b${i}`} className="cal-cell blank" aria-hidden="true" />;
           const dateIso = isoOf(y, m, d);
           const items = itemsByDate[dateIso];
-          const isToday =
-            y === today.getFullYear() &&
-            m === today.getMonth() &&
-            d === today.getDate();
+          const isToday = y === todayParts.y && m === todayParts.m && d === todayParts.d;
           return (
             <div
               key={dateIso}

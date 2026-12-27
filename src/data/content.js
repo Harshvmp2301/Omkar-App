@@ -5,7 +5,7 @@ export const translations = {
   en: {
     appName: "OMKAR SAMITHI",
     appNamePlain: "Omkar Samithi",
-    tagline: "Muscat, Oman · Programs & Community",
+    tagline: "Programs & Community",
     heroLine:
       "Preserving Karnataka’s culture, traditions and community in Muscat — through devotion, music and knowledge",
     heroCtaPrograms: "Explore Programs",
@@ -37,6 +37,8 @@ export const translations = {
     pranaams: "Pranaams · Omkar Samithi",
     sampleDates: "Confirmed dates · TBA = to be announced",
     noUpcoming: "No upcoming programs yet — new dates will be announced here.",
+    viewCalendar: "View calendar",
+    demoBadge: "LOCAL EVENT DEMO",
     sampleGallery: "Real photos from our Samithi blog — click to view",
     toggleLanguage: "Toggle Language",
     enableNotifications: "Enable Notifications",
@@ -79,24 +81,36 @@ export const translations = {
     voicesArtists: "Artists",
     // The people the About copy names. Same facts, kept where they can be
     // seen — the row of names is the Samithi’s cultural credibility.
-    voices: [
-      { id: "p1", name: "Shatavadhani Ganesh", group: "scholars" },
-      { id: "p2", name: "B. M. Hegde", group: "scholars" },
-      { id: "p3", name: "Gururaj Karajagi", group: "scholars" },
-      { id: "p4", name: "Sulibele Chakravarthy", group: "scholars" },
-      { id: "p5", name: "Aarthi V. B.", group: "scholars" },
-      { id: "p9", name: "Pavagada Prakash Rao", group: "scholars" },
-      { id: "p6", name: "Vidyabhushana", group: "artists" },
-      { id: "p7", name: "Puttur Narasimha Nayak", group: "artists" },
-      { id: "p8", name: "Sriharsha", group: "artists" },
-      { id: "p10", name: "R. K. Padmanabha", group: "artists" },
-      { id: "p11", name: "Sangeeta Katti", group: "artists" },
-    ],
     aboutWho: "Who We Are",
     aboutIntro:
       "The Oman Karnataka Aradhana Samithi, commonly known as Omkar Samithi, is a cultural organization based in Muscat, Oman. For many years, families of the Karnataka community and others have come together through the Samithi to celebrate festivals, offer prayers and keep our culture and heritage alive far from home. From discourses, devotional music programs, poojas and festival celebrations to organizing the various ceremonies held at the Sri Krishna Temple — every program is an expression of devotion, culture and friendship.",
     aboutAward:
       "In recognition of exceptional contributions to art, culture and heritage, the Samithi also confers the prestigious “Omkara Shree” award.",
+    // The award's own proper name, as the single heading of its section (design
+    // §7). Not new prose: these are the exact words already inside aboutAward,
+    // lifted so the section can be headed by the name it confers.
+    awardTitle: "Omkara Shree",
+    // The Omkara Shree recipients, exactly as dictated — honorifics kept,
+    // order kept. r14 (R. K. Padmanabha) and r15 (Puttur Jagadish Acharya)
+    // came from research, not the dictated list: CONFIRM BEFORE PUBLISHING.
+    // Mirrored 1:1 into the Kannada block by id, as the voices array is.
+    awardRecipients: [
+      { id: "r1", name: "Shri. Vidyabhushan" },
+      { id: "r2", name: "Dr. B. M. Hegde" },
+      { id: "r3", name: "Dr. Gururaj Karjagi" },
+      { id: "r4", name: "Dr. Pavgad Prakash Rao" },
+      { id: "r5", name: "Shri. Puttur Narsimha Nayak" },
+      { id: "r6", name: "Dr. Arathi V. B." },
+      { id: "r7", name: "Shri. Anant Kulkarni" },
+      { id: "r8", name: "Dr. Shatavdhani R. Ganesh" },
+      { id: "r9", name: "Shri. Sulibele Chakravarti" },
+      { id: "r10", name: "Shri. Sangeeta Katti" },
+      { id: "r11", name: "Raichuru Sheshgiri Das" },
+      { id: "r12", name: "Shri. ShreeHarsha" },
+      { id: "r13", name: "Smt. Amrutha Naidu" },
+      { id: "r14", name: "R. K. Padmanabha" },
+      { id: "r15", name: "Puttur Jagadish Acharya" },
+    ],
     aboutS2H: "Bhakti & Devotion and Karnataka Heritage",
     aboutS2:
       "Yearly poojas, discourses and devotional music programs dedicated to Sri Anjaneya Swami and the temple deity. In Oman, we work to preserve and nurture the culture, literature, art and music of our homeland. Keeping Karnataka’s culture and heritage alive, far from home, is our constant effort.",
@@ -230,7 +244,7 @@ export const translations = {
   kn: {
     appName: "ಓಂಕಾರ ಸಮಿತಿ",
     appNamePlain: "ಓಂಕಾರ ಸಮಿತಿ",
-    tagline: "ಮಸ್ಕತ್, ಓಮನ್ · ಕಾರ್ಯಕ್ರಮಗಳು ಮತ್ತು ಸಮುದಾಯ",
+    tagline: "ಕಾರ್ಯಕ್ರಮಗಳು ಮತ್ತು ಸಮುದಾಯ",
     heroLine:
       "ಮಸ್ಕತ್‌ನಲ್ಲಿ ಕರ್ನಾಟಕದ ಸಂಸ್ಕೃತಿ, ಪರಂಪರೆ ಮತ್ತು ಸಮುದಾಯವನ್ನು ಭಕ್ತಿ, ಸಂಗೀತ ಮತ್ತು ಜ್ಞಾನದ ಮೂಲಕ ಜೀವಂತವಾಗಿರಿಸುತ್ತೇವೆ.",
     heroCtaPrograms: "ಕಾರ್ಯಕ್ರಮಗಳನ್ನು ನೋಡಿ",
@@ -262,6 +276,8 @@ export const translations = {
     pranaams: "ಪ್ರಣಾಮಗಳು · ಓಂಕಾರ ಸಮಿತಿ",
     sampleDates: "ಖಚಿತವಾದ ದಿನಾಂಕಗಳು · TBA = ಶೀಘ್ರದಲ್ಲಿ ಘೋಷಣೆ",
     noUpcoming: "ಇನ್ನೂ ಮುಂಬರುವ ಕಾರ್ಯಕ್ರಮಗಳಿಲ್ಲ — ಹೊಸ ದಿನಾಂಕಗಳನ್ನು ಇಲ್ಲಿ ಘೋಷಿಸಲಾಗುವುದು.",
+    viewCalendar: "ಕ್ಯಾಲೆಂಡರ್ ನೋಡಿ",
+    demoBadge: "ಸ್ಥಳೀಯ ಡೆಮೊ",
     sampleGallery: "ನಮ್ಮ ಸಮಿತಿಯ ಬ್ಲಾಗ್‌ನ ಛಾಯಾಚಿತ್ರಗಳು — ನೋಡಲು ಕ್ಲಿಕ್ ಮಾಡಿ",
     toggleLanguage: "ಭಾಷೆ ಬದಲಾಯಿಸಿ",
     enableNotifications: "ಅಧಿಸೂಚನೆಗಳನ್ನು ಆನ್ ಮಾಡಿ",
@@ -356,24 +372,29 @@ export const translations = {
     voicesTitle: "ಗಣ್ಯ ಅತಿಥಿಗಳು",
     voicesScholars: "ವಿದ್ವಾಂಸರು",
     voicesArtists: "ಕಲಾವಿದರು",
-    voices: [
-      { id: "p1", name: "ಶತಾವಧಾನಿ ಗಣೇಶ್", group: "scholars" },
-      { id: "p2", name: "ಬಿ. ಎಂ. ಹೆಗಡೆ", group: "scholars" },
-      { id: "p3", name: "ಗುರುರಾಜ್ ಕಾರಜಗಿ", group: "scholars" },
-      { id: "p4", name: "ಸುಳಿಬೆಲೆ ಚಕ್ರವರ್ತಿ", group: "scholars" },
-      { id: "p5", name: "ಆರತಿ ವಿ. ಬಿ.", group: "scholars" },
-      { id: "p9", name: "ಪವಗಡ ಪ್ರಕಾಶ್ ರಾವ್", group: "scholars" },
-      { id: "p6", name: "ವಿದ್ಯಾಭೂಷಣ್", group: "artists" },
-      { id: "p7", name: "ಪುತ್ತೂರು ನರಸಿಂಹ ನಾಯಕ್", group: "artists" },
-      { id: "p8", name: "ಶ್ರೀಹರ್ಷ", group: "artists" },
-      { id: "p10", name: "ಆರ್. ಕೆ. ಪದ್ಮನಾಭ", group: "artists" },
-      { id: "p11", name: "ಸಂಗೀತಾ ಕಟ್ಟಿ", group: "artists" },
-    ],
     aboutWho: "ನಾವು ಯಾರು",
     aboutIntro:
       "ಓಮನ್ ಕರ್ನಾಟಕ ಆರಾಧನಾ ಸಮಿತಿ — ಎಲ್ಲರಿಗೂ ಓಂಕಾರ ಸಮಿತಿ — ಮಸ್ಕತ್‌ನಲ್ಲಿ ನೆಲೆಸಿರುವ ಸಾಂಸ್ಕೃತಿಕ ಸಂಸ್ಥೆ. ವರ್ಷಗಳಿಂದ ಕರ್ನಾಟಕದ ಕುಟುಂಬಗಳು ಮತ್ತು ಇತರರು ಸಮಿತಿಯೊಂದಿಗೆ ಸೇರಿ ಹಬ್ಬಗಳನ್ನು ಆಚರಿಸುತ್ತಾರೆ, ಪ್ರಾರ್ಥನೆ ಸಲ್ಲಿಸುತ್ತಾರೆ ಮತ್ತು ತಾಯ್ನಾಡಿನಿಂದ ದೂರವಿದ್ದರೂ ಸಂಸ್ಕೃತಿ ಹಾಗೂ ಪರಂಪರೆಯನ್ನು ಉಳಿಸಿಕೊಂಡು ಬರುತ್ತಿದ್ದಾರೆ. ಪ್ರವಚನಗಳು, ಭಕ್ತಿ ಸಂಗೀತ ಕಾರ್ಯಕ್ರಮಗಳು, ಪೂಜೆಗಳು ಮತ್ತು ಹಬ್ಬದ ಸಂಭ್ರಮಗಳಿಂದ ಹಿಡಿದು ಶ್ರೀ ಕೃಷ್ಣ ದೇವಸ್ಥಾನದಲ್ಲಿ ನಡೆಯುವ ಸಮಾರಂಭಗಳ ಆಯೋಜನೆಯವರೆಗೆ — ಪ್ರತಿಯೊಂದೂ ಭಕ್ತಿ, ಸಂಸ್ಕೃತಿ ಮತ್ತು ಸ್ನೇಹದ ಅಭಿವ್ಯಕ್ತಿ.",
     aboutAward:
       "ಕಲೆ, ಸಂಸ್ಕೃತಿ ಮತ್ತು ಪರಂಪರೆಗೆ ಅಸಾಧಾರಣ ಕೊಡುಗೆ ನೀಡಿದವರಿಗೆ ಸಮಿತಿ ಪ್ರತಿಷ್ಠಿತ “ಓಂಕಾರ ಶ್ರೀ” ಪ್ರಶಸ್ತಿಯನ್ನೂ ನೀಡುತ್ತದೆ.",
+    awardTitle: "ಓಂಕಾರ ಶ್ರೀ",
+    awardRecipients: [
+      { id: "r1", name: "ಶ್ರೀ. ವಿದ್ಯಾಭೂಷಣ" },
+      { id: "r2", name: "ಡಾ. ಬಿ. ಎಂ. ಹೆಗಡೆ" },
+      { id: "r3", name: "ಡಾ. ಗುರುರಾಜ ಕಾರಜಗಿ" },
+      { id: "r4", name: "ಡಾ. ಪವಗಡ ಪ್ರಕಾಶ ರಾವ್" },
+      { id: "r5", name: "ಶ್ರೀ. ಪುತ್ತೂರ ನರಸಿಂಹ ನಾಯಕ್" },
+      { id: "r6", name: "ಡಾ. ಆರತಿ ವಿ. ಬಿ." },
+      { id: "r7", name: "ಶ್ರೀ. ಅನಂತ ಕುಲಕರ್ಣಿ" },
+      { id: "r8", name: "ಡಾ. ಶತಾವಧಾನಿ ಆರ್. ಗಣೇಶ್" },
+      { id: "r9", name: "ಶ್ರೀ. ಸುಳಿಬೆಲ ಚಕ್ರವರ್ತಿ" },
+      { id: "r10", name: "ಶ್ರೀ. ಸಂಗೀತಾ ಕಟ್ಟಿ" },
+      { id: "r11", name: "ರಾಯಚೂರು ಶೇಷಗಿರಿ ದಾಸ್" },
+      { id: "r12", name: "ಶ್ರೀ. ಶ್ರೀಹರ್ಷ" },
+      { id: "r13", name: "ಶ್ರೀಮತಿ. ಅಮೃತಾ ನಾಯ್ಡು" },
+      { id: "r14", name: "ಆರ್. ಕೆ. ಪದ್ಮನಾಭ" },
+      { id: "r15", name: "ಪುತ್ತೂರ ಜಗದೀಶ ಆಚಾರ್ಯ" },
+    ],
     aboutS2H: "ಭಕ್ತಿ, ಆರಾಧನೆ ಮತ್ತು ಕರ್ನಾಟಕ ಪರಂಪರೆ",
     aboutS2:
       "ಶ್ರೀ ಆಂಜನೇಯ ಸ್ವಾಮಿ ಮತ್ತು ದೇವಸ್ಥಾನದ ದೈವಕ್ಕೆ ಸಮರ್ಪಿತವಾದ ವಾರ್ಷಿಕ ಪೂಜೆಗಳು, ಪ್ರವಚನಗಳು ಮತ್ತು ಭಕ್ತಿ ಸಂಗೀತ ಕಾರ್ಯಕ್ರಮಗಳು. ಓಮನ್‌ನಲ್ಲಿ ನಾಡಿನ ಸಂಸ್ಕೃತಿ, ಸಾಹಿತ್ಯ, ಕಲೆ ಮತ್ತು ಸಂಗೀತವನ್ನು ಉಳಿಸಿ ಬೆಳೆಸುತ್ತೇವೆ. ತಾಯ್ನಾಡಿನಿಂದ ದೂರವಿದ್ದರೂ ಕರ್ನಾಟಕದ ಸಂಸ್ಕೃತಿ ಮತ್ತು ಪರಂಪರೆಯ ಸೊಗಡನ್ನು ಜೀವಂತವಾಗಿರಿಸುವುದು ನಮ್ಮ ನಿರಂತರ ಪ್ರಯತ್ನ.",

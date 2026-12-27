@@ -1,0 +1,194 @@
+/* ==========================================================================
+   Omkar Samithi — redesign prototype · design tokens
+   --------------------------------------------------------------------------
+   Every colour, face, space, duration and easing resolves here. Nothing
+   downstream hardcodes a value, so a refinement round changes one file.
+   ========================================================================== */
+
+:root {
+  /* ---- faces ---------------------------------------------------------- */
+  --font-display: "Cormorant Garamond", "Noto Serif Kannada", Georgia, serif;
+  --font-body: "Jost", "Noto Sans Kannada", system-ui, -apple-system, sans-serif;
+
+  /* Kannada is never set in the Latin display face: Cormorant has no Kannada
+     glyphs, and letting it fall through to a device serif is how a phone ends
+     up rendering boxes. */
+  --font-kn-display: "Noto Serif Kannada", "Noto Sans Kannada", serif;
+  --font-kn-body: "Noto Sans Kannada", "Noto Serif Kannada", sans-serif;
+
+  /* ---- type scale ------------------------------------------------------
+     One modular ratio (~1.25) from 11px to the hero, each step clamped so it
+     scales with the viewport but never past a ceiling. Cormorant runs small for
+     its point size, so the display steps are set roughly 10% larger than the
+     same optical size in a text face would be. */
+  --fs-eyebrow: 12px;
+  --fs-micro: 12.5px;
+  --fs-small: 14.5px;
+  --fs-body: 17px;
+  --fs-lede: clamp(18px, 1.45vw, 22px);
+  --fs-h4: clamp(19px, 1.7vw, 23px);
+  --fs-h3: clamp(24px, 2.5vw, 34px);
+  --fs-h2: clamp(36px, 4.8vw, 64px);
+  --fs-hero: clamp(50px, 8.4vw, 124px);
+
+  /* Per-step leading and tracking. Large display type needs TIGHTER tracking
+     and looser leading; small capitals need the opposite. Setting these as
+     pairs is what stops a scale from looking like one font at seven sizes. */
+  --lh-hero: 0.94;   --ls-hero: -0.022em;
+  --lh-h2: 1.02;     --ls-h2: -0.016em;
+  --lh-h3: 1.16;     --ls-h3: -0.008em;
+  --lh-body: 1.72;   --ls-body: 0.002em;
+  --lh-lede: 1.62;   --ls-lede: 0;
+  --ls-eyebrow: 0.14em;
+
+  /* ---- space ----------------------------------------------------------- */
+  --s-1: 4px;   --s-2: 8px;   --s-3: 12px;  --s-4: 16px;  --s-5: 24px;
+  --s-6: 32px;  --s-7: 48px;  --s-8: 72px;  --s-9: 112px; --s-10: 160px;
+
+  /* ---- layout ---------------------------------------------------------- */
+  --maxw: 1280px;
+  --maxw-text: 68ch;
+  --gutter: clamp(20px, 4.4vw, 64px);
+  --section-y: clamp(96px, 13vh, 176px);
+  --nav-h: 76px;
+
+  /* ---- shape ----------------------------------------------------------- */
+  --r-xs: 3px;
+  --r-sm: 6px;
+  --r-md: 12px;
+  --r-lg: 20px;
+  --r-pill: 999px;
+
+  /* ---- motion ---------------------------------------------------------- */
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);   /* entrances: fast out, long settle */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-fast: 0.2s;
+  /* §7: "press state scale(0.98) for about 100ms". Shorter than --t-fast on
+     purpose — a press has to answer the finger, not finish an animation. */
+  --t-press: 0.1s;
+  --t-med: 0.4s;
+  /* §7 fixes the sheet at 320ms, which is neither --t-fast nor --t-med. */
+  --t-sheet: 0.32s;
+  --t-slow: 0.72s;
+  /* UI-level reveals: 450-650ms, ease-out. Image/mask reveals get their own,
+     slower token: 800-900ms. The hero keeps its own longer choreography. */
+  --t-reveal: 0.56s;
+  --t-mask: 0.86s;
+
+  /* ---- elevation ------------------------------------------------------- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22), 0 10px 26px rgba(0, 0, 0, 0.16);
+  --shadow-2: 0 12px 34px rgba(0, 0, 0, 0.28), 0 40px 90px rgba(0, 0, 0, 0.24);
+  --inset-hi: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+/* ==========================================================================
+   DARK — the existing brand, refined
+   ========================================================================== */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #14090e;
+  --bg-deep: #0e0609;
+  --surface: #1d0f15;
+  --surface-2: #27141c;
+  --surface-3: #331b25;
+
+  --text: #f4ead8;
+  --text-2: #cdbba4;
+  --muted: #9d8b76;
+
+  --gold: #c9972c;
+  --gold-bright: #e8b84b;
+  --gold-deep: #8a6416;
+
+  /* Decoration and text are separate tokens. On this ground the bright metal is
+     10.43:1, so the dark theme can use one value for both. */
+  --accent: var(--gold-bright);
+  --accent-text: var(--gold-bright);
+  --accent-soft: rgba(232, 184, 75, 0.13);
+
+  --terracotta: #c2705a;
+  --forest: #4f7a63;
+
+  --line: rgba(201, 151, 44, 0.13);
+  --line-strong: rgba(201, 151, 44, 0.3);
+  --focus-ring: var(--gold-bright);
+
+  --ambient:
+    radial-gradient(ellipse 66% 46% at 84% 4%, rgba(201, 151, 44, 0.075), transparent 66%),
+    radial-gradient(ellipse 56% 42% at 4% 58%, rgba(122, 46, 62, 0.1), transparent 70%),
+    radial-gradient(ellipse 50% 38% at 72% 98%, rgba(79, 122, 99, 0.05), transparent 72%);
+  --grain-opacity: 0.038;
+  --img-filter: saturate(0.95) contrast(1.04) brightness(0.98);
+
+  /* The three annual lamps. Values ported unchanged from production
+     styles.css:1759-1762 so a lit lamp looks the same here as it does on the
+     live site. --diya-base sits inside the existing surface family. */
+  --diya-base: #2c1620;
+  --diya-base-stroke: #c9972c;
+  --diya-flame: #e8b84b;
+  --diya-flame-stroke: #e8b84b;
+  /* The glow behind a lit flame, as raw channels so the alpha can be composed. */
+  --diya-glow-rgb: 232, 184, 75;
+}
+
+/* ==========================================================================
+   LIGHT — ivory, forest green ink, muted gold
+   ========================================================================== */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f7f4ec;
+  --bg-deep: #efeade;
+  --surface: #fffdf8;
+  --surface-2: #f2ede1;
+  --surface-3: #e8e1d2;
+
+  --text: #2f2a27;
+  --text-2: #4b4440;
+  --muted: #6e655e;
+
+  --gold: #b58b49;
+  --gold-bright: #c9972c;
+  --gold-deep: #8a6416;
+
+  /* Deep forest green is the ink for display type on ivory. It is what makes
+     this theme read as a cultural institution rather than a landing page. */
+  --ink-display: #203a32;
+
+  --accent: var(--gold);
+  /* Muted gold on ivory is about 2.9:1 — under the 3:1 AA floor for large text,
+     so the TEXT accent deepens while borders and fills keep the bright metal. */
+  --accent-text: #8a6416;
+  --accent-soft: rgba(181, 139, 73, 0.12);
+
+  --terracotta: #a64f3e;
+  --forest: #203a32;
+
+  --line: rgba(32, 58, 50, 0.13);
+  --line-strong: rgba(32, 58, 50, 0.28);
+  --focus-ring: #8a6416;
+
+  --ambient:
+    radial-gradient(ellipse 62% 44% at 86% 4%, rgba(181, 139, 73, 0.11), transparent 64%),
+    radial-gradient(ellipse 54% 40% at 4% 56%, rgba(32, 58, 50, 0.07), transparent 70%),
+    radial-gradient(ellipse 48% 36% at 74% 98%, rgba(166, 79, 62, 0.06), transparent 72%);
+  --grain-opacity: 0.03;
+  --img-filter: saturate(1.03) contrast(1.01);
+
+  --shadow-1: 0 1px 2px rgba(47, 42, 39, 0.06), 0 10px 26px rgba(47, 42, 39, 0.07);
+  --shadow-2: 0 12px 34px rgba(47, 42, 39, 0.1), 0 40px 90px rgba(47, 42, 39, 0.09);
+  --inset-hi: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+
+  /* Production styles.css:1812-1815. The light-theme flame is deliberately the
+     most saturated colour in either theme: a pale gold flame on ivory would
+     disappear, which is the same legibility problem that made --accent-text
+     deepen above. A flame is allowed to be the warmest point on the page. */
+  --diya-base: #d4af37;
+  --diya-base-stroke: #a8842a;
+  --diya-flame: #ff9800;
+  --diya-flame-stroke: #e65100;
+  --diya-glow-rgb: 255, 152, 0;
+}

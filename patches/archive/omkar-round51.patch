@@ -1,0 +1,426 @@
+From 4522463f527e734582b183b68e1966b8626bfc7b Mon Sep 17 00:00:00 2001
+From: P <p@l>
+Date: Wed, 14 Oct 2026 03:35:31 +0000
+Subject: [PATCH] iOS, whole: notch-safe installable shell, an iPhone-speaking
+ bell, and a logo flight Safari can keep up with (round 51)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Combines the undelivered round 50 with the Safari stutter fix, so the
+owner applies one patch from his round-49 HEAD.
+
+The iOS shell and the bell (round 50's half):
+- index.html: viewport-fit=cover ends the safe-area letterbox in the
+  installed home-screen app; apple-mobile-web-app-title labels the
+  icon "Omkar";
+- styles.css: the sticky header grows by env(safe-area-inset-top) so it
+  never hides under the notch or Dynamic Island (--header-h is measured
+  at runtime, so the drawer and the bell panel follow for free); the
+  bell panel hangs off that variable instead of a frozen 76px; toast,
+  footer and the lightbox close button clear the home-indicator swipe
+  zones; the html ground wears the themed background so the rubber-band
+  overscroll never flashes white;
+- push.js + NotifyPanel + content.js: iPhone owners get the route that
+  actually works as the panel's state line — Share, Add to Home Screen,
+  open the icon, tap the bell again — because Safari exposes Web Push
+  only inside the installed app on iOS 16.4+; an installed but older
+  iPhone is told it needs 16.4+. English and Kannada alike.
+
+The stutter (the owner's iPhone report: "lagging, especially in the
+logo transition"):
+- the drawer's two side-effects — hide the flying mark, lock the page
+  scroll — were announced through :has(.nav-drawer) on .app and <body>.
+  Safari's :has() invalidation is document-wide: every per-frame
+  transform write of the scroll loop re-matched both selectors against
+  the whole document, mid-gesture. Chrome and Firefox invalidate
+  finely, which is why Android never felt it. Header.jsx now toggles
+  one class on <html>; the stylesheet reads the class, not the subtree;
+- tests/round51-ios-perf.test.js pins all of it: no :has() left in the
+  rules, the class carries both meanings, the mark keeps will-change:
+  transform, and the frame callback stays passive and transform-only.
+---
+ index.html                      |  8 +++-
+ src/components/Header.jsx       | 11 +++++
+ src/components/NotifyPanel.jsx  | 15 ++++++-
+ src/data/content.js             |  8 ++++
+ src/styles.css                  | 33 ++++++++++-----
+ src/utils/push.js               | 17 ++++++++
+ tests/navigation-guards.test.js |  6 ++-
+ tests/round50-ios.test.js       | 71 +++++++++++++++++++++++++++++++++
+ tests/round51-ios-perf.test.js  | 47 ++++++++++++++++++++++
+ 9 files changed, 203 insertions(+), 13 deletions(-)
+ create mode 100644 tests/round50-ios.test.js
+ create mode 100644 tests/round51-ios-perf.test.js
+
+diff --git a/index.html b/index.html
+index 6e3baab..6b6bf8a 100644
+--- a/index.html
++++ b/index.html
+@@ -2,7 +2,11 @@
+ <html lang="en">
+   <head>
+     <meta charset="UTF-8" />
+-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <!-- viewport-fit=cover (round 50): on notched iPhones the installed app
++         otherwise letterboxes inside the safe area, and WITH cover the fixed
++         header clears the notch through env(safe-area-inset-top) in
++         styles.css. Harmless everywhere else: the insets are 0. -->
++    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+     <meta name="theme-color" content="#170B10" />
+     <!-- Pre-paint theme: OS preference on first visit (user asked for
+          system-default), persisted toggle choice afterwards. Runs before
+@@ -112,6 +116,8 @@
+     <link rel="manifest" href="/manifest.webmanifest" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
++    <!-- round 50: the label under the home-screen icon on iOS -->
++    <meta name="apple-mobile-web-app-title" content="Omkar" />
+ 
+     <!-- Fonts: preconnected + render-blocking link (was a late @import inside CSS) -->
+     <link rel="preconnect" href="https://fonts.googleapis.com" />
+diff --git a/src/components/Header.jsx b/src/components/Header.jsx
+index 1105ce6..1d1e648 100644
+--- a/src/components/Header.jsx
++++ b/src/components/Header.jsx
+@@ -28,6 +28,17 @@ const Header = forwardRef(function Header(
+   // Round-10 / audit A1: below 768px the tabs collapse into a focus-
+   // trapped drawer. Lang + bell stay visible — they're used every visit.
+   const [menuOpen, setMenuOpen] = useState(false);
++
++  /* Round 51: the open drawer used to be announced to the stylesheet through
++     :has(.nav-drawer), which on Safari restyles the WHOLE document whenever
++     anything inside it changes style — including the scroll loop's per-frame
++     transform writes, which is exactly when the logo is flying. One class on
++     <html> says the same thing for free; the cleanup covers unmount. */
++  useEffect(() => {
++    const root = document.documentElement;
++    root.classList.toggle("drawer-open", menuOpen);
++    return () => root.classList.remove("drawer-open");
++  }, [menuOpen]);
+   const menuBtnRef = useRef(null);
+   const drawerRef = useRef(null);
+   const closeMenu = useCallback(() => setMenuOpen(false), []);
+diff --git a/src/components/NotifyPanel.jsx b/src/components/NotifyPanel.jsx
+index b8dfff0..ac2bcce 100644
+--- a/src/components/NotifyPanel.jsx
++++ b/src/components/NotifyPanel.jsx
+@@ -4,6 +4,7 @@ import useFocusTrap from "../hooks/useFocusTrap.js";
+ import {
+   getPushSubscription,
+   isInstalled,
++  isIos,
+   pushConfigured,
+   pushSupported,
+   subscribePush,
+@@ -130,7 +131,19 @@ export default function NotifyPanel({ t, open, onClose }) {
+             failure must never be silent again. */}
+         <div className="alerts-box">
+           {device === null ? null : !device.supported || !pushConfigured ? (
+-            <p className="alerts-note">{t.alertsUnsupported}</p>
++            <p className="alerts-note">
++              {/* Round 50: on iOS the generic "cannot receive push" line is
++                  true but useless. In a tab, the iPhone owner needs the
++                  home-screen route (Share → Add to Home Screen, then the bell
++                  again); installed but still unsupported means the iOS itself
++                  is older than 16.4. Same panel surgery as round 37: this is
++                  the state line, nothing new is added to the panel. */}
++              {isIos()
++                ? installed
++                  ? t.alertsIosOld
++                  : t.alertsIosInstallHint
++                : t.alertsUnsupported}
++            </p>
+           ) : on ? (
+             <>
+               <p className="alerts-note">{t.alertsStatusOn}</p>
+diff --git a/src/data/content.js b/src/data/content.js
+index 497adff..200b803 100644
+--- a/src/data/content.js
++++ b/src/data/content.js
+@@ -133,6 +133,10 @@ export const translations = {
+     alertsStatusOn: "Notifications are on for this device.",
+     alertsInstallHint: "First install the app: browser menu, then Add to Home Screen or Install app. This button appears once it is installed.",
+     alertsUnsupported: "This browser cannot receive push notifications.",
++    alertsIosInstallHint:
++      "iPhone and iPad: tap Share, then Add to Home Screen. Open the app from that new icon and tap the bell again — iOS delivers notifications only inside the installed app, on iOS 16.4 or newer.",
++    alertsIosOld:
++      "This iPhone's iOS is too old for web notifications — iOS 16.4 or newer is needed.",
+     alertsBusy: "One moment…",
+     alertsStoreFail: "The browser allowed it but storing the device failed — try once more.",
+     closeNotify: "Close",
+@@ -371,6 +375,10 @@ export const translations = {
+     alertsStatusOn: "ಈ ಸಾಧನದಲ್ಲಿ ಸೂಚನೆಗಳು ಚಾಲೂ ಇವೆ.",
+     alertsInstallHint: "ಮೊದಲು ಆ್ಯಪ್ ಸ್ಥಾಪಿಸಿ: ಬ್ರೌಸರ್ ಮೆನು → Add to Home Screen / Install app. ನಂತರ ಈ ಗುಂಡಿ ಕಾಣುತ್ತದೆ.",
+     alertsUnsupported: "ಈ ಬ್ರೌಸರ್ ಪುಶ್ ಸೂಚನೆಗಳನ್ನು ಪಡೆಯಲಾರದು.",
++    alertsIosInstallHint:
++      "ಐಫೋನ್ ಮತ್ತು ಐಪ್ಯಾಡ್: Share ಒತ್ತಿ, ನಂತರ Add to Home Screen ಒತ್ತಿ. ಆ ಹೊಸ ಐಕಾನ್‌ನಿಂದ ಆ್ಯಪ್ ತೆರೆದು ಮತ್ತೆ ಗಂಟೆ ಒತ್ತಿ — ಸ್ಥಾಪಿತ ಆ್ಯಪ್‌ನೊಳಗೆ ಮಾತ್ರ, iOS 16.4 ಅಥವಾ ಹೊಸದರಲ್ಲಿ ಸೂಚನೆಗಳು ಸಿಗುತ್ತವೆ.",
++    alertsIosOld:
++      "ಈ ಐಫೋನ್‌ನ iOS ವೆಬ್ ಸೂಚನೆಗಳಿಗೆ ತುಂಬಾ ಹಳೆಯದು — iOS 16.4 ಅಥವಾ ಹೊಸದು ಬೇಕು.",
+     alertsBusy: "ಒಂದು ಕ್ಷಣ…",
+     alertsStoreFail: "ಬ್ರೌಸರ್ ಒಪ್ಪಿದೆ ಆದರೆ ಸಾಧನ ದಾಖಲಾಗಲಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+     closeNotify: "ಮುಚ್ಚಿ",
+diff --git a/src/styles.css b/src/styles.css
+index f78a1e4..a4ae28d 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -66,7 +66,10 @@
+   --text-h3: clamp(1rem, 0.9rem + 0.4vw, 1.15rem);
+ }
+ 
+-html { scroll-behavior: smooth; }
++/* round 50: the rubber-band overscroll on iOS shows the html ground, so it
++   wears the same themed background as the body — no white flash above or
++   below the page on an iPhone. */
++html { scroll-behavior: smooth; background: var(--bg); }
+ 
+ body {
+   margin: 0;
+@@ -177,7 +180,12 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+-  padding: 14px 22px;
++  /* round 50: on notched iPhones the installed app runs edge-to-edge
++     (viewport-fit=cover), so the sticky header grows by the top inset and
++     never sits under the notch or the Dynamic Island. App.jsx measures
++     offsetHeight into --header-h, so the drawer and the bell panel, which
++     hang off that variable, follow for free. Desktop insets are 0. */
++  padding: calc(14px + env(safe-area-inset-top, 0px)) 22px 14px;
+   flex-wrap: wrap;
+   gap: 10px;
+ }
+@@ -868,8 +876,10 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+ .lightbox-hint { color: var(--muted); font-size: 0.65rem; }
+ .lightbox-close {
+   position: absolute;
+-  top: 16px;
+-  right: 16px;
++  /* round 50: keep the close button out of the notch / status-row corner on
++     installed iOS, where the lightbox spans the whole screen */
++  top: calc(16px + env(safe-area-inset-top, 0px));
++  right: calc(16px + env(safe-area-inset-right, 0px));
+   background: var(--panel-light);
+   border: 1px solid var(--line);
+   color: var(--ivory);
+@@ -1020,11 +1030,12 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+ .contact-emails { display: flex; flex-direction: column; gap: 4px; }
+ 
+ /* ---------------------------------------------------------------- footer */
+-.footer { text-align: center; padding: 20px; border-top: 1px solid var(--line); }
++.footer { text-align: center; padding: 20px; border-top: 1px solid var(--line); padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+ .footer p { color: var(--muted); font-size: 0.7rem; margin: 0; }/* ----------------------------------------------------------------- toast */
+ .toast {
+   position: fixed;
+-  bottom: 20px;
++  /* round 50: clear the iPhone home-indicator swipe zone */
++  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+   left: 50%;
+   transform: translateX(-50%);
+   background: var(--gold);
+@@ -1041,7 +1052,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
+ /* --------------------------------------------------------------- responsive */
+ @media (max-width: 600px) {
+   /* Round-10: header stays ONE row on phones — tabs live in the drawer. */
+-  .header { flex-wrap: nowrap; gap: 8px; padding: 10px 12px; }
++  .header { flex-wrap: nowrap; gap: 8px; padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px; }
+   .header-left { justify-content: flex-start; gap: 6px; min-width: 0; }
+   .header-left .wordmark { font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+   .header-actions { flex-wrap: nowrap; margin-left: auto; gap: 5px; }
+@@ -2783,9 +2794,13 @@ textarea.admin-input { resize: vertical; min-height: 74px; font: inherit; color:
+   background: rgba(10, 4, 7, 0.55);
+ }
+ .notify-panel {
+-  position: fixed; z-index: 1301; top: 76px; right: 12px;
++  /* round 50: hang off the measured header height, not a frozen 76px, so on
++     notched iPhones the panel lands under the (now taller) header instead of
++     under its bottom edge; the max-height leaves room for the home indicator
++     so the Enable button is never in the swipe-up zone. */
++  position: fixed; z-index: 1301; top: calc(var(--header-h, 80px) + 8px); right: 12px;
+   width: min(430px, calc(100vw - 24px));
+-  max-height: calc(100svh - 100px); overflow: auto;
++  max-height: calc(100svh - var(--header-h, 80px) - 32px); overflow: auto;
+   background: var(--panel); border: 1px solid var(--line-strong);
+   border-radius: 14px; padding: 18px 18px 20px;
+   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+diff --git a/src/utils/push.js b/src/utils/push.js
+index b40247e..0b6431c 100644
+--- a/src/utils/push.js
++++ b/src/utils/push.js
+@@ -59,6 +59,23 @@ export function isInstalled() {
+   );
+ }
+ 
++/**
++ * Round 50: is this iOS? Safari exposes Web Push only inside an installed
++ * home-screen app on iOS 16.4+, and in a plain tab the Notification object is
++ * simply absent — so the bell's state line has to say something useful
++ * instead of the generic "this browser cannot receive push". iPadOS 13+
++ * reports itself as Macintosh, hence the touch-point test.
++ */
++export function isIos() {
++  if (typeof navigator === "undefined" || typeof navigator.userAgent !== "string") {
++    return false;
++  }
++  return (
++    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
++    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
++  );
++}
++
+ export async function getPushSubscription() {
+   const reg = await navigator.serviceWorker.ready;
+   return reg.pushManager.getSubscription();
+diff --git a/tests/navigation-guards.test.js b/tests/navigation-guards.test.js
+index 9934c35..1100b8e 100644
+--- a/tests/navigation-guards.test.js
++++ b/tests/navigation-guards.test.js
+@@ -94,11 +94,13 @@ describe("the mobile menu behaves like a menu", () => {
+   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+ 
+   it("stops the page scrolling behind the open drawer", () => {
+-    expect(css).toMatch(/body:has\(\.nav-drawer\) \{ overflow: hidden; \}/);
++    // Round 51: the lock moved from a :has() selector (Safari restyles the
++    // whole document on every per-frame style write) to one class on <html>.
++    expect(css).toMatch(/html\.drawer-open body \{ overflow: hidden; \}/);
+   });
+ 
+   it("lets the drawer itself scroll on a short viewport", () => {
+-    const block = css.slice(css.indexOf(".nav-drawer {", css.indexOf("body:has(.nav-drawer)")));
++    const block = css.slice(css.indexOf(".nav-drawer {", css.indexOf("html.drawer-open body")));
+     expect(block).toContain("max-height: calc(100dvh");
+     expect(block).toContain("overflow-y: auto");
+     expect(block).toContain("overscroll-behavior: contain");
+diff --git a/tests/round50-ios.test.js b/tests/round50-ios.test.js
+new file mode 100644
+index 0000000..2113a05
+--- /dev/null
++++ b/tests/round50-ios.test.js
+@@ -0,0 +1,71 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++
++const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
++const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++const push = readFileSync(new URL("../src/utils/push.js", import.meta.url), "utf8");
++const panel = readFileSync(new URL("../src/components/NotifyPanel.jsx", import.meta.url), "utf8");
++const content = readFileSync(new URL("../src/data/content.js", import.meta.url), "utf8");
++
++describe("round 50 — the site behaves on iPhones and iPads", () => {
++  it("lets the installed app run edge-to-edge, then clears the notch in CSS", () => {
++    // viewport-fit=cover is what stops iOS letterboxing the installed app
++    // inside the safe area; the insets it unlocks are spent in styles.css.
++    expect(html).toContain("viewport-fit=cover");
++    expect(css).toContain("env(safe-area-inset-top, 0px)");
++    expect(css).toContain("env(safe-area-inset-bottom, 0px)");
++  });
++
++  it("keeps the full iOS home-screen meta set, including the icon label", () => {
++    expect(html).toContain('rel="apple-touch-icon"');
++    expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"');
++    expect(html).toContain('name="apple-mobile-web-app-status-bar-style"');
++    expect(html).toContain('name="apple-mobile-web-app-title" content="Omkar"');
++  });
++
++  it("hangs the sticky header off the top inset so it never sits under the notch", () => {
++    const header = css.slice(css.indexOf(".header {"), css.indexOf(".header-left"));
++    expect(header).toContain("calc(14px + env(safe-area-inset-top, 0px))");
++  });
++
++  it("hangs the bell panel off the measured header, not a frozen pixel top", () => {
++    const p = css.slice(css.indexOf(".notify-panel {"), css.indexOf(".notify-close"));
++    expect(p).toContain("top: calc(var(--header-h, 80px) + 8px)");
++    expect(p).not.toContain("top: 76px");
++  });
++
++  it("keeps the toast, the footer and the lightbox close out of the swipe zones", () => {
++    expect(css).toContain("bottom: calc(20px + env(safe-area-inset-bottom, 0px))");
++    expect(css).toContain("padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px))");
++    const close = css.slice(css.indexOf(".lightbox-close {"), css.indexOf(".lightbox-close:hover"));
++    expect(close).toContain("env(safe-area-inset-top, 0px)");
++    expect(close).toContain("env(safe-area-inset-right, 0px)");
++  });
++
++  it("paints the rubber-band overscroll with the themed ground, no white flash", () => {
++    expect(css).toMatch(/html \{[^}]*background: var\(--bg\)/);
++  });
++
++  it("knows iOS, including iPadOS posing as a Mac", () => {
++    expect(push).toContain("export function isIos()");
++    expect(push).toContain("maxTouchPoints > 1");
++  });
++
++  it("gives iPhone owners the home-screen route instead of a dead end", () => {
++    expect(panel).toContain("isIos()");
++    expect(panel).toContain("t.alertsIosInstallHint");
++    expect(panel).toContain("t.alertsIosOld");
++  });
++
++  it("says the iOS lines in both languages, Kannada actually in Kannada", () => {
++    for (const key of ["alertsIosInstallHint", "alertsIosOld"]) {
++      const values = [...content.matchAll(new RegExp(`${key}:\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
++      // EN block first, KN block second — the identical-names rule means the
++      // surrounding blocks both carry Kannada program titles, so judge the
++      // two values of the key itself, not the slices around them.
++      expect(values.length, key).toBe(2);
++      expect(values[0], `${key} EN`).not.toMatch(/[ಕ-೯]/);
++      expect(values[1], `${key} KN`).toMatch(/[ಕ-೯]/);
++    }
++  });
++});
+diff --git a/tests/round51-ios-perf.test.js b/tests/round51-ios-perf.test.js
+new file mode 100644
+index 0000000..a735b66
+--- /dev/null
++++ b/tests/round51-ios-perf.test.js
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++
++const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
++const header = readFileSync(new URL("../src/components/Header.jsx", import.meta.url), "utf8");
++const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
++// The stylesheet's own history lessons quote the old bad declarations in
++// comments; judge the rules, not the prose.
++const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
++
++describe("round 51 — the logo flight stays smooth on Safari", () => {
++  it("never asks Safari to evaluate :has(), whose invalidation is document-wide", () => {
++    // On Safari a :has() selector is re-matched against the whole document
++    // whenever anything in the subtree changes style. The scroll loop writes
++    // two transforms per frame, so two :has() rules on .app and <body> meant
++    // two document-wide restyles per frame — the iPhone-only stutter in the
++    // logo flight. Chrome and Firefox invalidate finely, which is why the
++    // same build felt fine on Android.
++    expect(rules).not.toContain(":has(");
++  });
++
++  it("carries the open-drawer meanings on one class on <html> instead", () => {
++    expect(css).toContain("html.drawer-open .app-logo { opacity: 0; }");
++    expect(css).toContain("html.drawer-open body { overflow: hidden; }");
++    expect(header).toContain('root.classList.toggle("drawer-open", menuOpen)');
++    expect(header).toContain('root.classList.remove("drawer-open")');
++  });
++
++  it("keeps the mark on its own compositor layer", () => {
++    const logo = rules.slice(rules.indexOf(".app-logo {"), rules.indexOf(".app-logo { transition"));
++    expect(logo).toContain("will-change: transform");
++    // the bad promise that re-rasterised the image every frame, never again
++    expect(logo).not.toContain("will-change: transform, height");
++  });
++
++  it("keeps the scroll loop passive and the per-frame writes transform-only", () => {
++    expect(app).toContain('window.addEventListener("scroll", onScroll, { passive: true })');
++    // Police the frame callback itself: one-shot measuring writes (the slot's
++    // docked width, say) happen outside it and are harmless.
++    const update = app.slice(app.indexOf("const update = () => {"), app.indexOf("const schedule = () => {"));
++    expect(update).toContain("logo.style.transform");
++    expect(update).toContain('progressRef.current.style.transform = `scaleX(');
++    for (const write of ["style.top =", "style.left =", "style.width =", "style.height ="]) {
++      expect(update, write).not.toContain(write);
++    }
++  });
++});
+-- 
+2.39.5
+

@@ -10,9 +10,14 @@ import {
   downloadIcs,
 } from "./calendar.js";
 
-/** Local-time ISO (YYYY-MM-DD) for a Date — same convention the app uses. */
-const isoOf = (d) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** The day it IS in Muscat (UTC+4), as ISO — the app's "today" everywhere
+    (daysUntil reduces `now` to the Muscat calendar day). Reading it from the
+    clock with the offset applied keeps these tests true at any hour in any
+    zone: a local-day helper drifts by one across the 20:00 UTC edge. */
+const muscatIso = (offsetDays = 0) =>
+  new Date(Date.now() + (4 + offsetDays * 24) * 3600 * 1000)
+    .toISOString()
+    .slice(0, 10);
 
 describe("toKnDigits", () => {
   it("maps ASCII digits to Kannada numerals", () => {
@@ -25,15 +30,9 @@ describe("toKnDigits", () => {
 
 describe("daysUntil", () => {
   it("is 0 for today, ±1 for neighbours", () => {
-    const today = new Date();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    expect(daysUntil(isoOf(today))).toBe(0);
-    expect(daysUntil(isoOf(tomorrow))).toBe(1);
-    expect(daysUntil(isoOf(yesterday))).toBe(-1);
+expect(daysUntil(muscatIso())).toBe(0);
+      expect(daysUntil(muscatIso(1))).toBe(1);
+      expect(daysUntil(muscatIso(-1))).toBe(-1);
   });
 });
 
@@ -98,11 +97,7 @@ describe("countdownLabel", () => {
     tomorrowLabel: "Tomorrow",
     daysToGo: "days to go",
   };
-  const shift = (n) => {
-    const d = new Date();
-    d.setDate(d.getDate() + n);
-    return isoOf(d);
-  };
+const shift = (n) => muscatIso(n);
 
   it("uses the dedicated labels for today and tomorrow", () => {
     expect(countdownLabel(shift(0), t)).toBe("Today");

@@ -1,0 +1,84 @@
+Omkar Samithi — redesign prototype: source manifest
+Generated 2026-12-15. Prototype source only. NOT a patch, NOT a diff, and
+contains no change to the authoritative repository.
+
+Archive: review/PROTOTYPE-SOURCE.zip
+SHA-256 (archive): 1f89fc2e435cbdfd29a7509c80ba0f9131e7003d4a942bead02dd611fd594f63
+Size:              1967096 bytes
+
+Verification performed on the EXTRACTED archive, not the working copy:
+  npx vite build          rc=0, 34 modules
+  dist CSS/JS hashes      identical to the working copy (index-DYPe6QCE.css,
+                          index-TDrUMmBU.js) — byte-identical output
+  diff -r vs working copy  IDENTICAL (excluding node_modules/dist/_harness)
+  zip -t                   OK
+  node_modules, dist, _harness entries in archive: 0
+
+--------------------------------------------------------------------------
+Code files (SHA-256 · bytes · lines · path)
+--------------------------------------------------------------------------
+10833d9a31dc195769962e7a76293daaab5d10b8d5a7c944c3fd78b93eac22cc       139      6  .gitignore
+44da0d565d6265e1fbcff1b9b6e89c6d338321e87f84b7aab42b5d51388b9c02      3585     58  index.html
+a14b2d58e26eeb2ad441f227829f4ccaeec74e55b77f685b0fb49576e170988d       441     10  package.json
+4513332c0f7e18aadbae0170f10625b1d8600585a7a13bb4fbf8f1069492c9ee      6205    153  src/App.jsx
+3ebb4bfcd293dd701b060cedc0815e1deab85a34e0249594ff581ad1fa76ae4d      5947    142  src/components/Footer.jsx
+64059a810e2d40a40e448a17519924e7246fee22fc7f9d88c715f38bba55a393      6966    193  src/components/Nav.jsx
+b4497d5970d847f5a79918523972f8d4ba50589f470ee989c7d2093b98643c24      1425     31  src/components/ui/Lines.jsx
+69bcd9ae81fd3d120841a6feeffdb19a2b00a78872fd6222577a4b39af037072      1212     32  src/components/ui/PageHeader.jsx
+e443471787dc9e8d32fbc1ba4cd88f4bd754be4277cff826dd2402f917d17dcd       947     37  src/components/ui/Reveal.jsx
+705dd2f0d7af00e980388c617067a2bf0ff76799c4ed811bd493d3db3494cc32       873     24  src/components/ui/SectionHead.jsx
+f65c3284c767c9cabe81f0a3982eb321643b3ce20b0e9584ce82341502cb65b6     41119    452  src/content.js
+f38ec5db4c9bec747d4fed777188066d2b8e86835113e33e718942a6764dcb57      8462    138  src/copy.js
+3a82d0a455f3c034e7d0cf7a1fbe2018d79c0265f281ab7ddf5378c83b56d19c      4096     81  src/gallery-srcset.js
+21f1d5c3d43d9060a700f724287afb1b3b2360ff5197b6ecb69ce95b6454ce9f      8483    244  src/hooks/useMotion.js
+75a936a3dcf9a5b3e0fddfeced4f1e638373de5871875bdc0bed6946a33e2fb9       399     15  src/main.jsx
+1113d0c1af8cade40c00280c9fa889d809aa753518cdccfa8dbc287005b8a27c      9927    241  src/pages/About.jsx
+8168f0b051c68c9ca3f29152c816d9fd470fa0820528c16e25b554f0e29b4d87      8070    198  src/pages/Events.jsx
+8abed15fc169a8356a07c6f41470355dd23762aab169be8ae434e461edbabfbe      5428    145  src/pages/Gallery.jsx
+42d98463979dca9db27aa4460e26e1fb75d2a544b2b46c6a5255cdae9bc195e0     19500    460  src/pages/Home.jsx
+32a4c48d0bbf839cedba35b358caf7c5e2a24c2f5be1d47971df1f375488a333      3462     81  src/router.js
+29698dbe2f8febade02b9e8b96c8323c2a5b7653ccdd962f9cc26aab045e142f     11805    304  src/styles/base.css
+98cb3a94f98cc689d11f2dff577c2757b36dea5a0ca6f0135858a6646f2baf80     23178    564  src/styles/components.css
+4afd23ad1be9958af395c596c47f83eb6903bb7697fa21bf87fc2612075fb236     12575    300  src/styles/motion.css
+bde324cc27ac10a18e0c385b4122a348adfd761eb7ba172fa49a75a726104cfa     15708    359  src/styles/pages.css
+9dee38c31c0c27b8e248f3841e1ef9dee35d9ea399ec73752ace285acc8114de     10226    196  src/styles/responsive.css
+126c7984e73edbbe5131024de2732877b113ab5fa88f4ad35d3aafb3c7a4b98b      6317    166  src/styles/tokens.css
+f8abbfc52eb14b929f8fc1558cafe9633bd569e89b5c97b6e995350620425379       683     14  vite.config.js
+
+--------------------------------------------------------------------------
+Companion deliverables
+--------------------------------------------------------------------------
+0723cab07eaad5a401ec375daa5542aea1caa5b408ecdea71eff0d39705c24af       2211     53  review/PROTOTYPE-README.md  (also README.md inside the archive)
+f2e0d5fd99379703433e05e747e399aafee20408c793fc798d881321b90f1c79    219574   4809  review/PROTOTYPE-SOURCE-CODE.md
+7c69fc21f19810aeec08e9cbab8accd2b2894755ac9369df642cedaeaa7de598     35574    702  review/REDESIGN-REPORT.md
+
+--------------------------------------------------------------------------
+Binary assets (27) — copies of your real Omkar assets, listed by name
+--------------------------------------------------------------------------
+  public/gallery/.gitkeep
+  public/gallery/Blog-10-480.webp
+  public/gallery/Blog-10.webp
+  public/gallery/Blog-6-480.webp
+  public/gallery/Blog-6.webp
+  public/gallery/F28A4999-480.webp
+  public/gallery/F28A4999-900.webp
+  public/gallery/F28A4999.webp
+  public/gallery/F28A5437-480.webp
+  public/gallery/F28A5437-900.webp
+  public/gallery/F28A5437.webp
+  public/gallery/LIR09963-480.webp
+  public/gallery/LIR09963-900.webp
+  public/gallery/LIR09963.webp
+  public/gallery/OJ2026_DSC06494-480.webp
+  public/gallery/OJ2026_DSC06494-900.webp
+  public/gallery/OJ2026_DSC06494.webp
+  public/gallery/imga-sEgru_e_BFHf-5SY-480.webp
+  public/gallery/imga-sEgru_e_BFHf-5SY.webp
+  public/gallery/imga-sEhySs0wHN7Rj2P--480.webp
+  public/gallery/imga-sEhySs0wHN7Rj2P-.webp
+  public/icon-192.png
+  public/icon-512.png
+  public/og-banner.jpg
+  public/omkar-logo-220.webp
+  public/omkar-logo-512.webp
+  public/omkar-logo.png

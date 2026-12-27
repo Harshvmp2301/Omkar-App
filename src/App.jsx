@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, lazy, Suspense } from "react";
+import { flushSync } from "react-dom";
 import { Facebook, Youtube, ExternalLink, MapPin, Mail, Instagram, BookOpen } from "lucide-react";
 import Header from "./components/Header.jsx";
 import EventsView from "./components/EventsView.jsx";
@@ -64,6 +65,14 @@ export default function OmkarSamithiApp() {
   const firstViewFocus = useRef(true);
   const resyncLogo = useRef(null); // imperative handle set by the logo effect
   const logoRef = useRef(null);
+  /* Section 5: the concentric rings that halo the mark. A SECOND fixed element
+     rather than a wrapper around the logo, because the logo's flight is a
+     transform written straight onto the <img> — nesting it would have changed
+     the box the mark is rasterised in, and the stylesheet owns that box. The
+     rings receive the identical transform string each frame, so they stay
+     concentric by construction and cost one extra style write, never a layout
+     read. */
+  const ringsRef = useRef(null);
   const slotRef = useRef(null);
   const headerRef = useRef(null);
   const progressRef = useRef(null); // the 1px scroll-progress bar in the header
@@ -122,11 +131,39 @@ export default function OmkarSamithiApp() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const setTab = useCallback((next) => {
-    setTabState(next);
-    const target = `#/${next}`;
-    if (window.location.hash !== target) window.location.hash = target;
-  }, []);
+  /* Section 10 — route changes, applied plainly and synchronously.
+
+     There used to be a View Transitions pass here: a circle opening from the
+     centre of the control you touched. It photographed well and behaved
+     badly, and the audit of the reported "lag and screen freeze" ends at it:
+
+       · while a root view transition is pending the browser keeps painting
+         the frozen BEFORE snapshot — every input and every frame of the new
+         page happens behind a still image, which is exactly a screen freeze;
+       · the AFTER snapshot is taken one frame out, at which moment the new
+         view's reveal cascade is still sitting at opacity 0 — so the "new
+         page" the transition revealed was a blank one, and the real content
+         popped in only after the animation finished;
+       · and the whole page, fixed logo and all, had to be rasterised into
+         two full-viewport textures on every single tap.
+
+     Nothing about a snapshot can fix that, because the snapshot IS the hold.
+     So the route change now happens in the click's own task (flushSync), the
+     incoming view plays its own short fade, and the section cascade provides
+     the motion. Nothing is ever held; there is no frame where the screen is
+     a photograph of itself. */
+  const setTab = useCallback(
+    (next) => {
+      if (next === tab) return;
+      flushSync(() => setTabState(next));
+      const target = `#/${next}`;
+      if (window.location.hash !== target) window.location.hash = target;
+      // Reset the scroll in the same task as the swap, so no frame ever shows
+      // the new view at the old scroll offset.
+      window.scrollTo({ top: 0, behavior: "instant" });
+    },
+    [tab],
+  );
 
   // --- document metadata follows language + active tab ---------------------
   const TAB_LABELS = {
@@ -255,6 +292,7 @@ export default function OmkarSamithiApp() {
   useLayoutEffect(() => {
     const logo = logoRef.current;
     const slot = slotRef.current;
+    const rings = ringsRef.current;
     if (!logo || !slot) return undefined;
 
     let raf = 0;
@@ -263,6 +301,28 @@ export default function OmkarSamithiApp() {
     let lastScrollAt = 0;
     let lastTransform = "";
     let lastScrollP = -1;
+    let lastRingFade = -1;
+
+    /* Section 5: the rings' fade, on its own so the transform writes below keep
+       the exact shape two contract tests police (round 51 asserts the frame
+       callback writes `logo.style.transform` and nothing that triggers layout;
+       logo.test.js asserts the `transform !== lastTransform` guard).
+
+       The rings are a hero-scale ornament: they belong to the big centred mark,
+       not to the navbar slot. So they hold at full strength while the mark
+       flies, then fade out across the LAST 20% of the flight — gone before the
+       mark is small enough for a 2px stroke around it to read as a smear.
+       Rounded to 3 places so an unchanged frame writes nothing, exactly like
+       the transform and the hairline beside it. */
+    const fadeRings = (progress) => {
+      if (!rings) return;
+      const fade = progress <= 0.8 ? 1 : Math.max(0, 1 - (progress - 0.8) / 0.2);
+      const rounded = Math.round(fade * 1000);
+      if (rounded !== lastRingFade) {
+        lastRingFade = rounded;
+        rings.style.opacity = (rounded / 1000).toFixed(3);
+      }
+    };
 
 
     // Reduced motion: no scroll-linked movement at all. The mark is centred at
@@ -359,6 +419,14 @@ export default function OmkarSamithiApp() {
       geom.size = rest.size;
       geom.startX = rest.startX;
       geom.startY = rest.startY;
+      // The rings' box is derived from the mark's own measured box, so their
+      // stroke offsets (+3.5px / +11.5px, set in CSS as insets on this box) are
+      // relative to the emblem rather than to a guessed size. One write, here,
+      // where every other measurement happens — never inside the frame loop.
+      if (rings) {
+        rings.style.width = `${(rest.size * geom.aspect).toFixed(2)}px`;
+        rings.style.height = `${rest.size.toFixed(2)}px`;
+      }
       // NOTE: neither the size nor left/top are written. The stylesheet owns
       // the mark's size and its rest position; the flight is a transform added
       // on top, so the box the image is rasterised in never changes while it
@@ -424,7 +492,16 @@ export default function OmkarSamithiApp() {
         if (snapTransform !== lastTransform) {
           lastTransform = snapTransform;
           logo.style.transform = snapTransform;
+          // The same string goes to the rings in the same frame, so they can
+          // never lag behind the emblem they halo. Both elements share one
+          // fixed anchor and are scaled about their own centres, which are the
+          // same point — that is what keeps them concentric without a single
+          // extra layout read.
+          if (rings) rings.style.transform = snapTransform;
         }
+        // Reduced motion snaps the fade as well: 1 at rest, 0 once docked, with
+        // no intermediate opacity the visitor would have to watch change.
+        fadeRings(pSnap);
         return;
       }
 
@@ -465,7 +542,9 @@ export default function OmkarSamithiApp() {
       if (transform !== lastTransform) {
         lastTransform = transform;
         logo.style.transform = transform;
+        if (rings) rings.style.transform = transform;
       }
+      fadeRings(p);
     };
 
     const schedule = () => {
@@ -699,6 +778,27 @@ export default function OmkarSamithiApp() {
         />
       </picture>
 
+      {/* Section 5 — the mark's halo: two concentric accent strokes and, behind
+          them, the ambient wash. Decorative, so it is hidden from assistive
+          tech and carries no text.
+
+          The strokes are drawn TWICE, once per theme, in two stacked copies with
+          their colours hard-set, and the theme switch cross-fades between them
+          over 400ms. A single element reading `var(--heritage-accent)` would
+          instead interpolate from antique gold to deep burgundy on the way —
+          straight through a muddy brown that belongs to neither palette. Two
+          pre-coloured copies never pass through an intermediate hue. */}
+      <div className="logo-rings" ref={ringsRef} aria-hidden="true">
+        <span className="ring-set ring-set--dark">
+          <i className="ring ring--a" />
+          <i className="ring ring--b" />
+        </span>
+        <span className="ring-set ring-set--light">
+          <i className="ring ring--a" />
+          <i className="ring ring--b" />
+        </span>
+      </div>
+
       {/* The hero belongs to the HOME tab. On the other tabs it stood between
           the visitor and the page they asked for — opening "Events" showed the
           homepage's hero and its CTAs — so those views now begin with their own
@@ -755,7 +855,7 @@ export default function OmkarSamithiApp() {
         {tab === "gallery" && <GalleryView t={t} lang={lang} />}
         {tab === "about" && (
           <>
-            <AboutView t={t} />
+            <AboutView t={t} lang={lang} />
             <ContactView t={t} lang={lang} flash={flash} />
             <Contact t={t} />
           </>

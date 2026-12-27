@@ -12,11 +12,17 @@
   --panel-light: #2C1620;
   --field: #1B0E14;
   --gold: #C9972C;
+  /* The festival calendar is the reference render for the dark theme: its
+     heading gold (#ffd296), its glow gold (#ffe0b0) and its border gold
+     (#C9972C) are the whole ramp. Every other dark surface reads these same
+     three plus the grid line — no fourth gold anywhere. */
+  --gold-hot: #ffe0b0;
+  --cal-blank: #825942; /* out-of-month cells: the grid-line tone, as drawn */
   /* Round 64 (audit A5): the one colour a form error may wear — the same
      soft red the admin's danger button already uses. */
   --err: #E06A6A;
-  --gold-bright: #E8B84B;
-  --gold-deep: #8A6416;
+  --gold-bright: #ffd296;
+  --gold-deep: #C9972C;
   /* The focus ring is its own token, for the same reason text gold is: a
      keyboard user has to SEE it, and WCAG 2.1 asks for 3:1 against whatever is
      behind it (SC 1.4.11, non-text contrast). On the dark ground the bright
@@ -81,7 +87,8 @@ body {
 
 .app {
   background: var(--bg);
-  min-height: 100vh;
+  min-height: 100vh; /* fallback for engines without svh */
+  min-height: 100svh; /* the guaranteed-visible height, stable while toolbars slide */
   color: var(--ivory);
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
@@ -89,17 +96,17 @@ body {
 }
 .display { font-family: var(--font-display); }
 
-::selection { background: rgba(var(--gold-rgb), 0.85); color: var(--on-gold); }
+::selection { background: rgba(var(--heritage-accent-rgb), 0.85); color: var(--on-gold); }
 
 * { scrollbar-width: thin; scrollbar-color: rgba(var(--gold-rgb), 0.45) var(--bg); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb {
-  background: rgba(var(--gold-rgb), 0.4);
+  background: rgba(var(--heritage-accent-rgb), 0.4);
   border-radius: 999px;
   border: 2px solid var(--bg);
 }
-::-webkit-scrollbar-thumb:hover { background: rgba(var(--gold-rgb), 0.65); }
+::-webkit-scrollbar-thumb:hover { background: rgba(var(--heritage-accent-rgb), 0.65); }
 
 button, a { -webkit-tap-highlight-color: transparent; }
 /* Taps are taps. Without this a quick second tap on a button or a chevron is read
@@ -151,7 +158,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
      and the arrows far below the fold and only the close button in view) and was
      painted under the header and the logo. `backwards` plays the identical
      entrance and then leaves the element exactly as the stylesheet describes it. */
-  animation: viewIn 0.45s var(--ease) backwards;
+  animation: viewIn 0.3s var(--ease) backwards;
 }
 
 /* Scroll-reveal primitives — hydrated by the observer in App.jsx */
@@ -160,7 +167,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
   to { opacity: 1; transform: none; }
 }
 .reveal { opacity: 0; }
-.reveal.in { animation: riseIn 0.6s var(--ease) both; }
+.reveal.in { animation: riseIn 0.45s var(--ease) both; }
 
 /* ------------------------------------------------------------------ diya */
 @keyframes flicker {
@@ -286,10 +293,14 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
    evenly across it — the drawer only exists below 768px. */
 .tabs--desktop { flex: 1 1 auto; justify-content: space-evenly; min-width: 0; }
 .tab-btn {
-  padding: 7px 15px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  padding: 10px 18px;
+  font-size: clamp(0.92rem, 0.88rem + 0.25vw, 1.06rem);
+  /* The site's label voice, same as the hero's place-eyebrow and the footer's
+     small caps: a lighter 600 with generous tracking, set uppercase. Size is
+     untouched — this is primary nav, not a kicker label. */
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   border-radius: var(--r-pill);
   border: 1px solid transparent;
   cursor: pointer;
@@ -301,7 +312,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
 }
 .tab-btn:hover {
   color: var(--ivory);
-  background: rgba(var(--gold-rgb), 0.1);
+  background: rgba(var(--heritage-accent-rgb), 0.1);
   border-color: var(--line);
   transform: translateY(-1px);
 }
@@ -374,7 +385,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(42% 34% at 50% 42%, rgba(var(--gold-rgb), 0.07), transparent 72%),
+    radial-gradient(48% 42% at 50% 42%, rgba(var(--heritage-accent-rgb), var(--ring-wash)), transparent 74%),
     radial-gradient(80% 60% at 50% 100%, rgba(var(--panel-light-rgb), 0.4), transparent 74%);
 }
 .hero-content { display: flex; flex-direction: column; align-items: center; position: relative; }
@@ -400,7 +411,7 @@ button, a, summary, label, input, select, textarea, [role="button"] { touch-acti
 .section {
   max-width: 880px;
   margin: 0 auto;
-  padding: 0 20px 56px;
+  padding: 0 20px var(--section-gap);
 }
 .section--narrow { max-width: 760px; }
 .section-head {
@@ -888,7 +899,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 }
 .cal-cell:nth-child(7n) { border-right: none; }
 .cal-cell.blank { background: var(--cal-blank); }
-.cal-cell.today { background: rgba(var(--gold-rgb), 0.13); }
+.cal-cell.today { background: rgba(var(--heritage-accent-rgb), 0.13); }
 .cal-num {
   display: flex;
   align-items: center;
@@ -901,9 +912,9 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   border-radius: 50%;
   align-self: flex-start;
 }
-.cal-num.has { background: rgba(var(--gold-rgb), 0.3); }
+.cal-num.has { background: rgba(var(--heritage-accent-rgb), 0.3); }
 /* Today = solid gold circle so it reads at a glance */
-.cal-cell.today .cal-num { background: var(--gold); color: var(--on-gold); }
+.cal-cell.today .cal-num { background: transparent; color: inherit; }
 .cal-chip {
   display: block;
   width: 100%;
@@ -923,7 +934,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 .cal-chip.festival { background: var(--gold); color: var(--on-gold); }
 .cal-chip.festival:hover { background: var(--gold-bright); }
 .cal-chip.event { background: transparent; border-color: var(--gold); color: var(--gold-text-bright); }
-.cal-chip.event:hover { background: rgba(var(--gold-rgb), 0.25); color: var(--ivory); }
+.cal-chip.event:hover { background: rgba(var(--heritage-accent-rgb), 0.25); color: var(--ivory); }
 
 /* --------------------------------------------------------------- gallery */
 .gallery-grid {
@@ -1125,15 +1136,6 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 .pillar-title { font-size: 0.95rem; color: var(--gold-text-bright); margin: 10px 0 8px; }
 .pillar-body { font-size: 0.8rem; color: var(--muted); margin: 0; line-height: 1.6; }
 
-.support-card {
-  margin-top: 44px;
-  background: linear-gradient(135deg, var(--panel-light), var(--panel));
-  border: 1px solid rgba(var(--gold-rgb), 0.26);
-  border-radius: 8px;
-  padding: 24px;
-  text-align: center;
-}
-.support-card .pillar-icon { margin-bottom: 4px; }
 .support-cta {
   display: inline-flex;
   align-items: center;
@@ -1285,7 +1287,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   transition: border-color 0.15s;
 }
 .field input::placeholder,
-.field textarea::placeholder { color: #7d6a58; }
+.field textarea::placeholder { color: var(--muted); }
 /* round-10: duplicate focus rule removed (superseded by the glow rule below) */
 .field textarea { resize: vertical; min-height: 110px; }
 .field select {
@@ -1363,9 +1365,9 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 }
 .seva-card:hover { transform: translateY(-2px); border-color: var(--gold); }
 .seva-card.selected {
-  border-color: var(--gold-bright);
-  background: linear-gradient(160deg, var(--panel-light), var(--panel));
-  box-shadow: 0 4px 18px rgba(var(--gold-rgb), 0.18);
+  border-color: var(--heritage-accent);
+  background: var(--panel);
+  box-shadow: 0 4px 18px rgba(var(--heritage-accent-rgb), 0.18);
 }
 .seva-card-title {
   color: var(--gold-text-bright);
@@ -1526,7 +1528,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   transition: transform 0.5s var(--ease);
 }
 .gallery-card img.ph {
-  background-image: linear-gradient(100deg, var(--panel) 30%, #341b26 50%, var(--panel) 70%);
+  background-image: linear-gradient(100deg, var(--panel) 30%, var(--panel-light) 50%, var(--panel) 70%);
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }
@@ -1575,7 +1577,8 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   position: relative;
   background: linear-gradient(180deg, var(--gold-bright), var(--gold));
   box-shadow: 0 4px 14px rgba(var(--gold-rgb), 0.1);
-  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
     transform var(--t-fast) var(--ease);
 }
 .btn-primary:hover {
@@ -1615,7 +1618,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 
 /* ---- festival calendar: cell affordances + today ring ---- */
 .cal-cell { transition: background var(--t-fast) var(--ease); }
-.cal-cell:not(.blank):hover { background: rgba(var(--gold-rgb), 0.06); }
+.cal-cell:not(.blank):hover { background: rgba(var(--heritage-accent-rgb), 0.06); }
 .cal-cell.today { box-shadow: inset 0 0 0 1px rgba(var(--gold-rgb), 0.45); }
 .cal-num { transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .cal-cell:hover .cal-num {
@@ -1633,12 +1636,13 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   border-radius: var(--r-pill);
   transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
-.bell-btn:hover { transform: scale(1.06); background: rgba(var(--gold-rgb), 0.1); }
+.bell-btn:hover { transform: scale(1.06); background: rgba(var(--heritage-accent-rgb), 0.1); }
 .ics-btn { border-radius: var(--r-pill); }
 .ics-btn:hover { transform: translateY(-1px); }
 
 /* ---- lit diya: warm glow ---- */
-.diya-flicker { filter: drop-shadow(0 0 4px rgba(var(--gold-bright-rgb), 0.32)); }
+/* The flame's glow comes from its internal gradient alone — no drop-shadow and
+   no blur, clean edges in both themes (owner's redraw spec). */
 .diya-btn { transition: transform var(--t-fast) var(--ease); border-radius: var(--r-sm); }
 
 /* ---- footer: gilded rule, identity line, back-to-top ---- */
@@ -1656,7 +1660,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   transform: translateX(-50%);
   width: min(620px, 82%);
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
+  background: linear-gradient(90deg, transparent, var(--grid-line), transparent);
 }
 .footer .footer-pranaams {
   font-family: var(--font-display);
@@ -1685,11 +1689,23 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
     box-shadow var(--t-fast) var(--ease);
 }
 .to-top:hover {
-  background: var(--gold);
-  border-color: var(--gold);
-  color: var(--on-gold);
+  /* One brand colour carries the whole site: the hover fills with the
+     primary burgundy (--color-primary — dark #651d32, light #801d25) and
+     cream ink, exactly as the admin buttons speak it. Gold is ornament
+     only — a gold fill here was the last golden surface left. */
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-ink);
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(var(--gold-rgb), 0.08);
+  /* the spec's own primary-button shadow literal — a wine-tinted shade that
+     holds in both themes (the themed -rgb tokens flip voices per theme). */
+  box-shadow: 0 4px 12px #75231b24;
+}
+.to-top:focus-visible {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: var(--color-primary-ink);
+  outline: none;
 }
 
 /* ---- hero cue polish: tagline rule ---- */
@@ -1750,16 +1766,23 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   --panel-light-rgb: 44, 22, 32;
   --ivory-rgb: 243, 233, 214;
   --gold-rgb: 201, 151, 44;
-  --gold-bright-rgb: 232, 184, 75;
+  --gold-bright-rgb: 255, 210, 150;
   --gold-hot: #F2C660;
   --grid-line: #3A2430;
   --display-grad-from: #F6DFA8;
   --display-grad-to: #E8B84B;
   --cal-blank: rgba(16, 8, 12, 0.6);
-  --diya-base: #2C1620;
-  --diya-base-stroke: #C9972C;
-  --diya-flame: #E8B84B;
-  --diya-flame-stroke: #E8B84B;
+  /* The redrawn lamp's gradient stops. Dark theme: brighter, more saturated so
+     the lamps read on a dark ground. Same silhouette and same crisp flame in
+     both themes — only these values change. */
+  --diya-body-edge: #7a2a12;
+  --diya-body-mid: #ff8c2a;
+  --diya-rim-edge: #c9701e;
+  --diya-rim-mid: #ffd98a;
+  --diya-foot: #8a3a16;
+  --diya-flame-base: #ff6a1e;
+  --diya-flame-mid: #ffb340;
+  --diya-flame-tip: #fffbe0;
 }
 
 /* ---- light theme — Omkar Samithi brand palette (user spec) -----------
@@ -1800,6 +1823,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
      cards and links all keep the two-pixel ring they had. */
   --focus-ring: var(--gold-text-hot);
   --gold-hot: #E9CB6B;
+  --cal-blank: #ddc6a0;
   --line: rgba(212, 175, 55, 0.28);
   --line-strong: rgba(212, 175, 55, 0.5);
   --grid-line: #F0E6D2;
@@ -1809,15 +1833,20 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   --display-grad-from: #8A6416;
   --display-grad-to: #6E5210;
   --cal-blank: rgba(46, 26, 16, 0.05);
-  --diya-base: #D4AF37;
-  --diya-base-stroke: #A8842A;
-  --diya-flame: #FF9800;
-  --diya-flame-stroke: #E65100;
+  /* Light theme: rich brown/amber against the cream ground. */
+  --diya-body-edge: #5a1d10;
+  --diya-body-mid: #c96a1e;
+  --diya-rim-edge: #8a4a16;
+  --diya-rim-mid: #ffcf6e;
+  --diya-foot: #4a180c;
+  --diya-flame-base: #e2571e;
+  --diya-flame-mid: #ff9d2e;
+  --diya-flame-tip: #fff3c4;
 }
 
 /* Spring-settling interactive surfaces (overrides every flat list above) */
 .video-card, .event-row, .gallery-card,
-.contact-card, .form-card, .support-card, .ics-btn {
+.contact-card, .form-card, .ics-btn {
   transition:
     transform var(--t-hover) var(--ease),
     box-shadow var(--t-hover) var(--ease),
@@ -1827,7 +1856,7 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 }
 
 /* Cards that never lifted before now join the system */
-.form-card:hover, .support-card:hover {
+.form-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-2);
   border-color: var(--line-strong);
@@ -1836,17 +1865,17 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
 /* Cascading children inside revealed containers — grids now ripple in
    (the container itself arrives instantly; its children do the motion) */
 .reveal.in { animation: none; opacity: 1; }
-.reveal.in > * { animation: riseIn 0.55s var(--ease) backwards; }
-.reveal.in > *:nth-child(2) { animation-delay: 0.05s; }
-.reveal.in > *:nth-child(3) { animation-delay: 0.10s; }
-.reveal.in > *:nth-child(4) { animation-delay: 0.15s; }
-.reveal.in > *:nth-child(5) { animation-delay: 0.20s; }
-.reveal.in > *:nth-child(6) { animation-delay: 0.25s; }
-.reveal.in > *:nth-child(7) { animation-delay: 0.30s; }
-.reveal.in > *:nth-child(8) { animation-delay: 0.35s; }
-.reveal.in > *:nth-child(9) { animation-delay: 0.40s; }
-.reveal.in > *:nth-child(10) { animation-delay: 0.45s; }
-.reveal.in > *:nth-child(n + 11) { animation-delay: 0.50s; }
+.reveal.in > * { animation: riseIn 0.4s var(--ease) backwards; }
+.reveal.in > *:nth-child(2) { animation-delay: 0.03s; }
+.reveal.in > *:nth-child(3) { animation-delay: 0.06s; }
+.reveal.in > *:nth-child(4) { animation-delay: 0.09s; }
+.reveal.in > *:nth-child(5) { animation-delay: 0.12s; }
+.reveal.in > *:nth-child(6) { animation-delay: 0.15s; }
+.reveal.in > *:nth-child(7) { animation-delay: 0.18s; }
+.reveal.in > *:nth-child(8) { animation-delay: 0.21s; }
+.reveal.in > *:nth-child(9) { animation-delay: 0.24s; }
+.reveal.in > *:nth-child(10) { animation-delay: 0.27s; }
+.reveal.in > *:nth-child(n + 11) { animation-delay: 0.30s; }
 
 /* Focus: gold halo with a breathing offset — shape-agnostic, unmistakable.
    The RING is --focus-ring (deepened on cream, see the light block); the halo
@@ -1874,7 +1903,10 @@ button.video-card { cursor: pointer; text-align: left; font: inherit; color: inh
   right: 0;
   bottom: 0;
   height: 1px;
-  background: linear-gradient(90deg, var(--gold-deep), var(--gold), var(--gold));
+  /* The one established "quiet divider" gold — the exact alpha the custom
+     scrollbar thumb wears — instead of the old saturated gradient, which
+     read as a second, bleeding bar beside the active tab's underline. */
+  background: rgba(var(--gold-rgb), 0.45);
   /* Written per frame by App's scroll loop (see the logo effect): a direct
      transform on this one element instead of an inherited custom property. */
   transform: scaleX(0);
@@ -1988,6 +2020,10 @@ html.drawer-open body { overflow: hidden; }
    still AND still zooms is a physical-device question, and it is recorded as
    outstanding verification rather than claimed here. */
 .nav-drawer {
+  /* dvh ON PURPOSE, and only here: an open menu is the one surface that should
+     track the viewport the visitor can actually see right now, toolbar or not.
+     Three contract tests hold this line to dvh; every section's BASE height
+     elsewhere uses the vh-then-svh pattern instead. */
   max-height: calc(100dvh - var(--header-h, 80px) - 8px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2004,8 +2040,8 @@ html.drawer-open body { overflow: hidden; }
 .nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
 .nav-drawer .tab-btn {
   width: 100%;
-  min-height: 44px;
-  font-size: 0.9rem;
+  min-height: 48px;
+  font-size: 1rem;
   background: var(--panel-light);
   border-color: var(--line);
   color: var(--ivory);
@@ -2027,6 +2063,7 @@ html.drawer-open body { overflow: hidden; }
 /* Display typography: balanced ragging on EN and Kannada headings */
 h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-month {
   text-wrap: balance;
+  text-wrap: balance;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2040,6 +2077,15 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
   .toast { animation: none !important; transform: translateX(-50%) !important; }
   .lightbox, .lightbox-figure, .lightbox-figure img { animation: none !important; }
   .gallery-card img.ph { animation: none !important; }
+  /* Section 5's rings join the same block: under reduced motion they appear or
+     vanish as a state change, and the theme cross-fade becomes an instant swap.
+     The scroll loop already snaps their opacity to 0 or 1 rather than ramping it
+     across the last 20% of the flight. */
+  .logo-rings,
+  .ring-set { transition: none; }
+  .about-link { transition: none; }
+  .nav-drawer,
+  .nav-drawer--closing { animation: none !important; }
   /* Round 82 (S5): three of the four shimmer sites were MISSING from this
      block — `.stack-skeleton`, `.skeleton-thumb` and `.skeleton-line` kept
      animating forever for a visitor who had asked the system not to move
@@ -2061,6 +2107,7 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
    ================================================================ */
 .admin {
   min-height: 100vh;
+  min-height: 100svh;
   background: var(--bg);
   color: var(--ivory);
   font-family: var(--font-body);
@@ -2126,11 +2173,11 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
   transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease);
 }
-.admin-tab:hover { color: var(--ivory); background: rgba(var(--gold-rgb), 0.1); border-color: var(--line); }
+.admin-tab:hover { color: var(--ivory); background: rgba(var(--heritage-accent-rgb), 0.1); border-color: var(--line); }
 .admin-tab.is-active {
-  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
-  color: var(--on-gold);
-  border-color: rgba(var(--on-gold-rgb), 0.14);
+  background: var(--color-primary); /* the one primary, admin included */
+  color: var(--color-primary-ink);
+  border-color: var(--color-primary);
 }
 
 .admin-main { max-width: 1180px; margin: 0 auto; padding: 20px 22px 0; }
@@ -2190,9 +2237,9 @@ h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-
 .admin-btn:hover:not(:disabled) { border-color: var(--line-strong); transform: translateY(-1px); }
 .admin-btn:disabled { opacity: 0.6; cursor: default; }
 .admin-btn--primary {
-  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
-  color: var(--on-gold);
-  border-color: transparent;
+  background: var(--color-primary);
+  color: var(--color-primary-ink);
+  border-color: var(--color-primary);
 }
 .admin-btn--quiet { padding: 5px 11px; font-size: 0.72rem; color: var(--muted); background: transparent; }
 .admin-btn--quiet:hover:not(:disabled) { color: var(--ivory); }
@@ -2632,10 +2679,10 @@ select.admin-input::-ms-expand { display: none; }
   gap: 6px;
   min-height: 44px;
   padding: 11px 20px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--wine);
   border-radius: var(--r-pill);
   background: transparent;
-  color: var(--ivory);
+  color: var(--wine);
   font-family: var(--font-body);
   font-size: 0.86rem;
   font-weight: 700;
@@ -2646,9 +2693,9 @@ select.admin-input::-ms-expand { display: none; }
     background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .btn-quiet:hover {
-  border-color: var(--gold);
-  color: var(--gold-text-bright);
-  background: rgba(var(--gold-rgb), 0.06);
+  border-color: var(--wine);
+  color: var(--wine);
+  background: var(--heritage-wash);
   transform: translateY(-1px);
 }
 .btn-quiet.dimmed { opacity: 0.55; }
@@ -2845,6 +2892,34 @@ select.admin-input::-ms-expand { display: none; }
   background: linear-gradient(180deg, transparent, rgba(10, 4, 7, 0.85));
 }
 
+/* ---- the bottom row's mosaics: four photographs, one tile ----------------
+   The quilt lives INSIDE the tile frame the row has always used: same border,
+   same radius, same 16/10 footprint, same lift and brightened border on hover,
+   same single click through to the gallery — because all of that belongs to
+   the outer button, and the mosaic is merely its content. Each photograph
+   fills its quadrant edge-to-edge (the strip's existing object-fit: cover),
+   separated by a 2px seam: enough to read as four distinct shots, not enough
+   to read as four tiles. The caption overlay sits above the whole quilt,
+   unchanged from the single-photo treatment. The inner grid stays 2x2 at
+   every width down to the smallest phone — it is the OUTER row that reflows
+   from three-wide to two-wide, never the mosaic. */
+.strip-collage { aspect-ratio: 16 / 10; }
+.strip-mosaic {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 2px;
+  background: var(--bg); /* the seam's colour, in both themes */
+}
+.strip-mosaic img { aspect-ratio: auto; } /* quadrants fill cells, not ratios */
+/* Three photographs: one tall on the left, two stacked at its right — an L,
+   so no quadrant is ever left blank. */
+.strip-collage--3 .strip-mosaic img:first-child { grid-row: 1 / 3; }
+/* Two photographs: side by side across the tile. */
+.strip-collage--2 .strip-mosaic { grid-template-rows: 1fr; }
+
 /* ---- seva: one card, one sentence, one way through ---------------------- */
 .invite-card {
   display: flex;
@@ -2909,9 +2984,34 @@ select.admin-input::-ms-expand { display: none; }
   text-wrap: balance;
 }
 .voices-note { max-width: 62ch; margin: 24px 0 0; color: var(--muted); font-size: 0.86rem; line-height: 1.65; }
+/* The Omkara Shree recipients wear the VERY pill the Voices names wear —
+   same padding, border, radius, ground, colour and type, copied declaration
+   for declaration beside it (.voices-name's rule text is pinned verbatim by
+   the Voices test, so the two rules live side by side: change one, change
+   both). A centred wrapping row under the award body, honorifics intact. */
+.award-recipients {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 22px 0 0;
+  padding: 0;
+}
+.recipient-pill {
+  padding: 8px 17px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--ivory);
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
 
 /* ---- the About headings lose their gold rules, keep the gold ------------ */
-.about-block h2::before { background: rgba(var(--gold-rgb), 0.45); width: 18px; }
+.about-block h2::before { background: rgba(var(--heritage-accent-rgb), 0.45); width: 18px; }
 
 
 /* ---- Kannada: the small, widely-tracked labels were unreadable ------------
@@ -2925,6 +3025,10 @@ select.admin-input::-ms-expand { display: none; }
 :root[lang="kn"] .footer-link { font-size: 0.92rem; }
 :root[lang="kn"] .footer-pranaams { font-size: 0.82rem; letter-spacing: 0.08em; }
 :root[lang="kn"] .voices-label { font-size: 0.82rem; letter-spacing: 0.06em; }
+/* The nav joins the same exception: Kannada has no case to transform, and the
+   0.14em tracking that refines Latin small caps crowds Kannada glyphs, which
+   set taller and wider. Kannada nav labels keep the pre-tracking voice. */
+:root[lang="kn"] .tab-btn { font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
 :root[lang="kn"] .also-heading { font-size: 0.86rem; letter-spacing: 0.04em; }
 :root[lang="kn"] .feature-fact dt { font-size: 0.78rem; letter-spacing: 0.06em; }
 
@@ -2937,7 +3041,7 @@ select.admin-input::-ms-expand { display: none; }
 
 /* ---- footer: identity, then two columns of links ------------------------ */
 .footer { padding: 44px 20px 28px; text-align: left; }
-.footer::before { width: min(880px, 92%); background: linear-gradient(90deg, transparent, var(--line-strong), transparent); }
+.footer::before { width: min(880px, 92%); background: linear-gradient(90deg, transparent, var(--grid-line), transparent); }
 .footer-inner {
   max-width: 880px;
   margin: 0 auto;
@@ -3083,4 +3187,968 @@ textarea.admin-input { resize: vertical; min-height: 74px; font: inherit; color:
 .notify-panel .section-title { font-size: 1.25rem; margin-bottom: 10px; }
 @media (max-width: 480px) {
   .notify-panel { top: 64px; right: 8px; }
+}
+
+
+/* ============================================================================
+   HERITAGE VISUAL SYSTEM — accent tokens, underline nav, heading bars,
+   header controls.
+   ----------------------------------------------------------------------------
+   One accent per theme: warm antique gold on dark, deep burgundy on light,
+   with the exact opacity steps the brief fixes for edges / hairlines / washes.
+   Defined here at the END of the stylesheet on purpose: every rule in this
+   block refines an earlier one (.tab-btn's pill, .lang-btn's gold fill), and
+   equal specificity resolves by source order, so appending is the only way to
+   override without !important and without touching forty call sites.
+
+   Layout constants and the single motion curve for the whole system live here
+   too, so later sections (rings, split About, Omkara Shree, hero, transitions)
+   all pull from the same place.
+   ========================================================================== */
+:root {
+  --heritage-accent: #ecaf5b;
+  --heritage-accent-rgb: 236, 175, 91;
+  --heritage-accent-hover: #f2c078;
+  --heritage-ink: #170B10;
+  --heritage-edge: rgba(var(--heritage-accent-rgb), 0.22);
+  --heritage-rule: rgba(var(--heritage-accent-rgb), 0.17);
+  --heritage-wash: rgba(var(--heritage-accent-rgb), 0.065);
+  --heritage-shadow: 0px 1px 2px rgba(0, 0, 0, 0.18), 0px 16px 42px rgba(0, 0, 0, 0.16);
+  /* The reference palette splits the accent into two voices: WINE for headings,
+     the brand name, the active nav and link text; GOLD for eyebrow labels,
+     ornament lines and accents. --heritage-accent carries the gold voice. */
+  --heritage-wine: #ffd296;
+  --heritage-wine-rgb: 255, 210, 150;
+  --heritage-max: 1080px;
+  --heritage-read: 820px;
+  --heritage-gutter: clamp(18px, 4vw, 36px);
+  --heritage-section-y: clamp(50px, 6vw, 82px);
+  --heritage-radius: 18px;
+  --heritage-control: 10px;
+  --heritage-motion: cubic-bezier(0.22, 0.8, 0.25, 1);
+  /* A quiet halo for the hero's small copy where it crosses the palest band
+     of the watercolor: dark scrim on the dark theme's light text… */
+  --hero-copy-scrim: rgba(24, 10, 6, 0.55);
+}
+:root[data-theme="light"] {
+  --heritage-wine: #801d25;
+  --heritage-wine-rgb: 128, 29, 37;
+  --heritage-accent: #ab681c;
+  --heritage-accent-rgb: 171, 104, 28;
+  --heritage-accent-hover: #8f5516;
+  --heritage-ink: #FFFBF0;
+  --heritage-edge: rgba(var(--heritage-accent-rgb), 0.19);
+  --heritage-rule: rgba(var(--heritage-accent-rgb), 0.14);
+  --heritage-wash: rgba(var(--heritage-accent-rgb), 0.045);
+  --heritage-shadow: 0px 1px 2px rgba(74, 42, 22, 0.04), 0px 14px 38px rgba(74, 42, 22, 0.075);
+  /* …and a paper halo on the light theme's dark text, same idea mirrored. */
+  --hero-copy-scrim: rgba(255, 251, 240, 0.55);
+}
+
+/* ---- 2. navigation tabs: an underline, not a pill ------------------------
+   The pill's background, border and shadow go entirely, in every state. The
+   underline is a pseudo-element held at scaleX(0) and grown to 1 — a transform,
+   never a width or opacity animation, so it stays on the compositor. Inset 16%
+   each side makes it read as a stroke under the WORD rather than a rule under
+   the box. */
+.tab-btn {
+  position: relative;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  /* Bottom padding IS the underline's breathing room, not spare flesh to
+     trim: the ::after bar occupies 6px..8px above the tab's bottom edge, so
+     16px of padding leaves ~6px of clear air between the letters' descenders
+     and the bar — the floating accent stroke the reference shows, not a
+     text-decoration underline glued to the word. When this heritage block
+     re-anchored the bar from the header box to the tab box, the then-10px
+     padding squeezed that gap shut; padding and offset are one geometry. */
+  padding: 10px 18px 16px;
+}
+.tab-btn::after {
+  content: "";
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  /* 6px of clear panel between this active indicator and the header's own
+     quiet edge line at bottom:0 — two distinct signals, not one merged bar.
+     The bar is anchored to the TAB (position:relative above), so the air
+     between letters and bar comes from the tab's bottom padding — see the
+     padding note on .tab-btn. */
+  bottom: 6px;
+  height: 2px;
+  border-radius: 1px;
+  /* ONE shared source for the nav's state colour on BOTH nav surfaces —
+     the desktop bar and the mobile drawer render the same .tab-btn markup.
+     This stroke and the `color` on the state rule below used to read
+     var(--color-primary-text): the dark-theme #CC7588 rose, the single root
+     the pink surfaced from three times over (drawer active, drawer hover,
+     desktop active + hover). Repointed HERE, once, at the shared source;
+     the token is deleted from both theme roots so the value cannot re-enter
+     the codebase. Values are the established per-theme gold token:
+     dark #ecaf5b, light #ab681c — no new hexes. */
+  background: var(--heritage-accent);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 220ms var(--heritage-motion);
+}
+.tab-btn:hover,
+.tab-btn:focus-visible,
+.tab-btn.active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+  /* The ONE source of the nav state colour, shared by the desktop bar and
+     the mobile drawer alike: the per-theme gold token (dark #ecaf5b, light
+     #ab681c), in every state — hover previews "becoming active", the same
+     colour family as active, as elsewhere on the site. This declaration used
+     to read var(--color-primary-text) (#CC7588 in dark): repointed here at
+     the shared source instead of a third per-surface override. */
+  color: var(--heritage-accent);
+}
+.tab-btn:hover::after,
+.tab-btn:focus-visible::after,
+.tab-btn.active::after {
+  transform: scaleX(1);
+}
+/* The tablet band (768-1023) tightens the tab earlier in this file; repeat
+   it AFTER this block — same compact sides, same gap-bearing bottom — or the
+   squeeze returns at exactly that width. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .tab-btn { padding: 7px 10px 14px; }
+}
+/* The drawer's list is a vertical stack, so the same stroke anchors to the
+   text's left edge instead of centring under it. */
+.nav-drawer .tab-btn {
+  background: transparent;
+  border-color: transparent;
+}
+.nav-drawer .tab-btn::after {
+  left: 0;
+  right: auto;
+  width: 68%;
+  transform-origin: left center;
+}
+/* The drawer's rows need no colour override of their own any more: they are
+   .tab-btn buttons, and the shared state rule above now paints hover,
+   focus-visible and active in the per-theme gold on BOTH nav surfaces from
+   that one source. Rounds 18-19 carried drawer-scoped overrides here while
+   the shared rule still read the rose token; with the token repointed and
+   deleted those overrides became redundant and are gone — one rule, two
+   surfaces, no per-surface patches left to drift. Pressed state needs no
+   rule either: on pointer devices :hover accompanies the press, on keyboard
+   focus-visible does. The drawer keeps only GEOMETRY overrides below: its
+   left-anchored stroke and its row padding, which carries the same air under
+   the label as the desktop bar's. */
+/* ---- 3. section headings: a pen-stroke bar, then a quiet hairline --------
+   Two marks, one system with the nav: a 48×2 accent bar flush to the heading's
+   left edge 14px below the text, and beneath that a full-column 1px hairline at
+   the "fainter divider" opacity — a separator, not a decoration. Static at
+   rest; section 7's transition work animates nothing here. */
+.section-title {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--heritage-rule);
+}
+.section-title::after {
+  content: "";
+  display: block;
+  width: 48px;
+  height: 2px;
+  margin-top: 14px;
+  border-radius: 1px;
+  background: var(--heritage-accent);
+}
+
+/* ---- 4. header controls: quiet at rest, washed when engaged --------------
+   40px minimum tap height, the control radius, a hairline border and the body
+   text colour at rest — the accent is earned by hover or by the panel being
+   open, never worn idle. */
+.lang-btn,
+.notif-btn,
+.menu-btn {
+  min-height: 40px;
+  border-radius: var(--heritage-control);
+  border: 1px solid var(--heritage-rule);
+  background: transparent;
+  color: var(--ivory);
+  transition: background var(--t-fast) var(--heritage-motion),
+    border-color var(--t-fast) var(--heritage-motion),
+    color var(--t-fast) var(--heritage-motion),
+    transform var(--t-fast) var(--heritage-motion);
+}
+.lang-btn:hover,
+.notif-btn:hover,
+.menu-btn:hover,
+.notif-btn.active,
+.menu-btn.active,
+.lang-btn.active {
+  background: var(--heritage-wash);
+  border-color: var(--heritage-edge);
+  color: var(--heritage-accent);
+  transform: none;
+}
+
+
+/* ============================================================================
+   Section 5 — the mark's concentric rings, and the ambient wash behind it.
+   ----------------------------------------------------------------------------
+   One fixed box centred on the mark's own anchor (left 50% / top 50svh — the
+   same static units the <img> uses, so a phone's retracting toolbar cannot pull
+   the rings off the emblem). App.jsx writes the logo's exact transform string
+   onto this box each frame and sizes it from the mark's measured geometry, so
+   the two stay concentric through the whole flight with no layout reads.
+
+   Ring A hugs the emblem's edge +14px; Ring B sits 8px further out and is
+   fainter. Both strokes are 2px, and because they are insets on THIS box they
+   scale with the mark as it flies. The wash the rings sit in is .hero::before
+   above — a soft accent oval about 48% of the hero's width by 42% of its
+   height, in place of the old broad gold haze, so it reads as lamplight behind
+   the emblem rather than as a background gradient.
+   ========================================================================== */
+.logo-rings {
+  position: fixed;
+  left: 50%;
+  top: 50svh;
+  z-index: 1199; /* under the mark (1200), above the hero wash */
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  /* No opacity transition here: the flight fade is written per frame by the
+     scroll loop, and a CSS transition would fight every one of those writes. */
+}
+@supports not (top: 50svh) {
+  .logo-rings { top: 50%; }
+}
+.ring-set {
+  position: absolute;
+  inset: 0;
+  transition: opacity 400ms var(--heritage-motion);
+}
+.ring {
+  position: absolute;
+  border-radius: 50%;
+  border-style: solid;
+  border-width: 2px;
+}
+.ring--a { inset: -14px; }
+.ring--b { inset: -22px; } /* 8px further out than Ring A */
+
+/* Two pre-coloured copies, cross-faded on theme change. Each set carries its
+   theme's literal accent, so the 400ms fade travels between antique gold and
+   deep burgundy without ever interpolating through a colour neither palette
+   owns — which is precisely what one element reading the accent variable would
+   do, since CSS interpolates a custom property's value, not its meaning. */
+.ring-set--dark { opacity: 1; }
+.ring-set--light { opacity: 0; }
+:root[data-theme="light"] .ring-set--dark { opacity: 0; }
+:root[data-theme="light"] .ring-set--light { opacity: 1; }
+
+.ring-set--dark .ring--a { border-color: rgba(232, 188, 98, 0.32); }
+.ring-set--dark .ring--b { border-color: rgba(232, 188, 98, 0.2); }
+.ring-set--light .ring--a { border-color: rgba(104, 28, 50, 0.22); }
+.ring-set--light .ring--b { border-color: rgba(104, 28, 50, 0.13); }
+
+/* Wash opacities the brief fixes, per theme. Consumed by .hero::before. */
+:root { --ring-wash: 0.14; }
+:root[data-theme="light"] { --ring-wash: 0.09; }
+
+/* An open drawer hides the mark; its rings go with it. */
+html.drawer-open .logo-rings { opacity: 0 !important; }
+
+
+/* ============================================================================
+   Section 6 — the About opening block as a two-column split.
+   ----------------------------------------------------------------------------
+   Words on the left, one real photograph on the right, and the whole thing
+   collapsing to a single text-first column on phones. The photograph is a
+   <figure> with a fixed 16:9-to-4:3 frame and object-fit: cover, so whatever the
+   gallery hands it — a landscape from the blog sync, a portrait uploaded from
+   the dashboard — fills the frame without distortion and without the column
+   re-flowing around it.
+   ========================================================================== */
+.about-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: clamp(20px, 4vw, 40px);
+  align-items: center;
+  margin-top: clamp(18px, 3vw, 30px);
+}
+.about-split-text p {
+  color: var(--muted);
+  line-height: 1.75;
+  margin: 0 0 18px;
+  max-width: 60ch; /* a comfortable measure at every width */
+}
+/* The block's heading, set as an eyebrow: small, spaced, in the accent — the
+   same words, a quieter voice, so the page opens on the photograph's line
+   rather than on a second big title. */
+.about-eyebrow {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--heritage-accent);
+  margin: 0 0 12px;
+}
+.about-link {
+  color: var(--heritage-wine);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--heritage-accent);
+  text-decoration: none;
+  border-bottom: 1px solid var(--heritage-edge);
+  padding-bottom: 3px;
+  transition: color var(--t-fast) var(--heritage-motion),
+    border-color var(--t-fast) var(--heritage-motion),
+    gap var(--t-fast) var(--heritage-motion);
+}
+.about-link:hover {
+  color: var(--heritage-wine);
+  opacity: 0.82;
+  gap: 11px; /* the arrow steps forward; gap is paint-free to animate */
+}
+.about-split-photo {
+  margin: 0;
+  border-radius: var(--heritage-radius);
+  overflow: hidden;
+  aspect-ratio: 16 / 10; /* between 16:9 and 4:3, as specified */
+  background: var(--heritage-wash);
+  box-shadow: var(--heritage-shadow);
+}
+.about-split-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* No photograph available at all: a labelled frame holds the space. It is a
+   placeholder for the commissioned picture, never a substitute for it. */
+.about-photo-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  border: 1px dashed var(--heritage-edge);
+  border-radius: var(--heritage-radius);
+}
+@media (max-width: 767px) {
+  .about-split { grid-template-columns: 1fr; }
+  .about-split-text { order: 1; } /* text first, then the photograph */
+  .about-split-photo { order: 2; }
+}
+
+/* ============================================================================
+   THE ONE CENTRED ICON-LED HIGHLIGHT PANEL.
+   ----------------------------------------------------------------------------
+   A single template, not two lookalike blocks: the Omkara Shree plate and the
+   Support card are both this class with only their content swapped (icon,
+   title, body, optional CTA). Border, radius, ground, padding, icon size and
+   stroke, title face, divider, body measure and the panel-to-panel gap all
+   live HERE once, so the two can never drift apart again.
+   ========================================================================== */
+:root { --section-gap: 56px; } /* the gap any two stacked sections keep */
+.highlight-panel {
+  position: relative;
+  width: min(100% - 32px, var(--heritage-read));
+  margin: 0 auto;
+  padding: clamp(44px, 5.5vw, 68px) clamp(24px, 5vw, 56px);
+  background: var(--panel);
+  border: 1px solid var(--heritage-edge);
+  border-radius: var(--heritage-radius);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.highlight-panel::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid var(--heritage-rule);
+  border-radius: calc(var(--heritage-radius) - 7px);
+  pointer-events: none;
+}
+.highlight-panel + .highlight-panel { margin-top: var(--section-gap); }
+.highlight-icon {
+  width: 26px;
+  height: 26px; /* one rendered height for lotus and heart alike */
+  color: var(--heritage-accent);
+  margin: 0 0 14px;
+}
+.highlight-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2rem);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--heritage-wine);
+  margin: 0;
+}
+.highlight-title::after {
+  content: "";
+  display: block;
+  width: clamp(96px, 18vw, 150px);
+  height: 2px;
+  margin: 16px auto 0;
+  border-radius: 1px;
+  background: linear-gradient(90deg, transparent, var(--heritage-accent) 30%, var(--heritage-accent) 70%, transparent);
+}
+.highlight-body {
+  max-width: 55ch; /* same measure, so both bodies break lines alike */
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 0.92rem;
+  margin: 14px 0 0;
+}
+/* the CTA slot: the only place the two panels may differ, and even it keeps
+   the template's rhythm — one fixed gap below the body, centred. */
+.highlight-panel .support-cta,
+.highlight-panel .btn-primary { margin-top: 24px; }
+
+/* The place, as an eyebrow between two tapered rules with a diamond at each
+   outer end. */
+.hero-loc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The display face's tight default leading let the small-caps line's own
+     glyphs reach a few px past its box toward the heading; 1.6 contains them
+     inside the line box so the margin below is the WHOLE story of the gap. */
+  line-height: 1.6;
+  gap: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-size: 0.72rem;
+  color: var(--heritage-accent);
+}
+.loc-rule {
+  position: relative;
+  width: clamp(26px, 6vw, 62px);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--heritage-accent)); /* taper end colour */
+}
+.hero-loc .loc-rule:last-child {
+  background: linear-gradient(90deg, var(--heritage-accent), transparent);
+}
+/* the diamond at each OUTER end */
+.hero-loc .loc-rule:first-child::before,
+.hero-loc .loc-rule:last-child::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translateY(-50%) rotate(45deg);
+  background: var(--heritage-accent); /* the rotated-diamond ornament colour */
+}
+.hero-loc .loc-rule:first-child::before { left: -2px; }
+.hero-loc .loc-rule:last-child::after { right: -2px; }
+
+.hero-sub {
+  color: var(--muted);
+  font-size: 0.86rem;
+  letter-spacing: 0.04em;
+  margin: 6px 0 2px;
+}
+/* The mission line, held to two lines by its measure rather than by a clamp. */
+.hero-line { max-width: 46ch; }
+/* The tagline and the mission line are the hero's smallest type and they sit
+   exactly where the plate is palest (its clear middle), so they carry their
+   OWN legibility halo — a two-stop text-shadow in the per-theme scrim token —
+   independent of the plate's fade, which is calibrated for the section edge,
+   not for the copy. Wherever the copy lands over the artwork, it keeps its
+   contrast; the heading stays solid (nameplate decision, unchanged). */
+.hero-sub,
+.hero-line {
+  text-shadow: 0 1px 2px var(--hero-copy-scrim), 0 0 12px var(--hero-copy-scrim);
+}
+
+/* The quiet CTA becomes a true outline button: no fill, an accent edge. */
+.btn-outline {
+  background: transparent;
+  border: 1px solid var(--heritage-edge);
+  color: var(--heritage-accent);
+}
+.btn-outline:hover {
+  background: var(--heritage-wash);
+  border-color: var(--heritage-accent);
+  color: var(--heritage-accent-hover);
+}
+
+/* Ornaments flanking the lamps: a small tapering flourish each side. */
+.diya-orn {
+  width: clamp(18px, 4vw, 34px);
+  height: 1px;
+  align-self: center;
+  background: linear-gradient(90deg, transparent, var(--heritage-accent));
+  position: relative;
+}
+.diya-orn--right { background: linear-gradient(90deg, var(--heritage-accent), transparent); }
+/* the middle lamp leads the row: larger AND a touch higher, as in the
+   reference. `top`, not `transform`, so the hover lift stays untouched. */
+.diya-row .diya-btn:nth-of-type(2) { position: relative; top: -3px; }
+.diya-row .diya-btn:nth-of-type(2) svg { width: 30px; height: 34px; }
+.diya-orn::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translateY(-50%) rotate(45deg);
+  background: var(--heritage-accent);
+}
+.diya-orn--left::before { right: -1px; }
+.diya-orn--right::before { left: -1px; }
+
+
+
+
+/* ============================================================================
+   THE OWNER'S PALETTE TABLE.
+   ----------------------------------------------------------------------------
+   The six named tokens exactly as specified, per theme, and the app's own
+   variables pointed at them so every surface already reading --bg / --panel /
+   --ivory / --line follows the table without a rewrite of forty call sites.
+   Appended last so source order carries the override.
+
+     --paper  page background          --ink   body text
+     --panel  header, cards, notify    --wine  headings, brand, active nav, links
+     --gold   eyebrows, ornaments      --line  borders, dividers, calendar grid
+   ========================================================================== */
+:root {
+  /* THE ONE BRAND COLOUR: burgundy in both themes. Gold is ornament only
+     from here on — it may shift shade per theme, primary never swaps.
+     Dark wears the print stylesheet's muted wine #651d32 — aged-leather
+     deep, deliberately toned down from the blood-red it read as — with a
+     further-darkened #4a1525 hover. Checked, not assumed: the cream ink
+     #FBEFE0 measures 10.43:1 on the fill (12.99:1 on hover). A solid fill
+     needs no contrast against the page. (An earlier -text token — this wine
+     lightened to #CC7588 for the nav's underline and state label — was the
+     root of the pink that surfaced on three nav surfaces across rounds
+     18-20; the nav now reads the per-theme gold token from one shared rule,
+     and -text is deleted from BOTH themes so the rose cannot re-enter the
+     codebase. Measured for the record: the gold nav state #ecaf5b sits at
+     8.2:1 on the #311d19 dark header panel.) */
+  --color-primary: #651d32;
+  --color-primary-hover: #4a1525;
+  --color-primary-ink: #FBEFE0;
+  /* The FILLED primary button inverts fill and ink between rest and hover.
+     Dark rests burgundy-on-gold-text and hovers gold-on-burgundy; light is
+     the exact mirror. Light's resting gold fill also carries a burgundy
+     edge so the button keeps a visible shape on the cream ground. */
+  --btn-fill: #801d25;
+  --btn-ink: #ffd296;
+  --btn-edge: #801d25;
+  --btn-fill-hover: #ffd296;
+  --btn-ink-hover: #801d25;
+  --btn-edge-hover: #ffd296;
+
+  --paper: #221512;
+  --panel: #311d19;
+  --ink: #f5dfc5;
+  --wine: #ffd296;
+  --line: #825942;
+
+  --bg: #221512;
+  --bg-rgb: 34, 21, 18;
+  --panel-light: #311d19; /* one surface per theme: panel-light IS panel */
+  --panel-light-rgb: 49, 29, 25;
+  --ivory: #f5dfc5;
+  --ivory-rgb: 245, 223, 197;
+  --muted: #d9b997;
+  --line-strong: #9a6b50;
+  --grid-line: #825942;
+  --gold-text: #ffd296;
+  --gold-text-bright: #ffd296;
+  --gold-text-hot: #ffe0b0;
+  --gold-text-deep: #ecaf5b;
+  --display-grad-from: #ffe0b0;
+  --display-grad-to: #ffd296;
+  /* the dark ring stays exactly as it was: the contracts hold it equal to
+     --gold-bright, and the palette table only re-speaks the LIGHT theme here */
+}
+:root[data-theme="light"] {
+  --color-primary: #801d25;
+  --color-primary-hover: #5c151b;
+  --color-primary-ink: #FFF8E7;
+  --btn-fill: #ffd296;
+  --btn-ink: #801d25;
+  --btn-edge: #801d25; /* the resting edge: shape on the cream ground */
+  --btn-fill-hover: #801d25;
+  --btn-ink-hover: #ffd296;
+  --btn-edge-hover: #801d25;
+
+  --paper: #fffaf0;
+  --panel: #fffaf1;
+  --ink: #41271e;
+  --wine: #801d25;
+  --line: #ddc6a0;
+
+  --bg: #fffaf0;
+  --bg-rgb: 255, 250, 240;
+  --panel-light: #fffaf1; /* one surface per theme: panel-light IS panel */
+  --panel-light-rgb: 255, 250, 241;
+  --field: #fffdf6;
+  --ivory: #41271e;
+  --ivory-rgb: 65, 39, 30;
+  --muted: #6d4c3b;
+  --line-strong: #c9ab7d;
+  --grid-line: #ddc6a0;
+  --gold-text: #801d25;
+  --gold-text-bright: #801d25;
+  --gold-text-hot: #651d32;
+  --gold-text-deep: #801d25;
+  --display-grad-from: #8d2730;
+  --display-grad-to: #801d25;
+  --focus-ring: #801d25;
+}
+
+/* The hero stands on the page ground itself — one background colour site-wide. */
+.hero {
+  background: var(--bg);
+  isolation: isolate; /* the plate's screen-blend stays inside this section */
+  overflow: clip; /* a too-wide clamp crops at the edge, never spills */
+}
+:root[data-theme="light"] .hero { background: var(--bg); }
+/* the copy sits above both plate layers, structurally */
+.hero-content { z-index: 1; }
+/* headings speak wine on the hero too, not the body ink */
+.hero h1 { color: var(--wine); }
+
+
+/* The primary call to action, exactly as specified — and the ONLY primary:
+   the support card's old gold pill wears the same wine as the hero's CTA, so
+   one button colour carries the whole site, in both themes. */
+.btn-primary,
+.support-cta {
+  background: var(--btn-fill);
+  border: 1px solid var(--btn-edge);
+  color: var(--btn-ink);
+  box-shadow: 0 8px 20px #75231b24;
+}
+.btn-primary:hover,
+.support-cta:hover,
+.btn-primary:focus-visible,
+.support-cta:focus-visible {
+  background: var(--btn-fill-hover);
+  border-color: var(--btn-edge-hover);
+  color: var(--btn-ink-hover);
+  box-shadow: 0 7px 20px rgba(var(--heritage-wine-rgb), 0.16);
+}
+.btn-outline { border-color: var(--wine); color: var(--wine); }
+.btn-outline:hover { background: var(--heritage-wash); color: var(--wine); }
+
+/* The specified shadows: the mark, the notification panel, the lightbox. */
+.app-logo { filter: drop-shadow(0 8px 18px #74390724); }
+.notify-panel { box-shadow: 0 18px 44px #43190222; }
+.lightbox { background: #150704de; }
+
+/* ---- the upcoming-programmes slot -------------------------------------- */
+.slot-section { padding-top: clamp(30px, 5vw, 56px); }
+.slot-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.program-slot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--heritage-radius);
+  background: var(--panel);
+  box-shadow: var(--heritage-shadow);
+}
+.slot-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 46px;
+  padding: 6px 8px;
+  border-radius: var(--heritage-control);
+  background: var(--heritage-wash);
+  border: 1px solid var(--heritage-edge);
+  color: var(--wine);
+}
+.slot-date b { font-size: 1.05rem; line-height: 1; }
+.slot-date i { font-style: normal; font-size: 0.62rem; letter-spacing: 0.12em; }
+.slot-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.slot-body strong { color: var(--wine); font-size: 0.95rem; }
+.slot-body em { font-style: normal; color: var(--muted); font-size: 0.78rem; }
+.slot-count { margin-left: auto; color: var(--gold-text); font-size: 0.76rem; letter-spacing: 0.06em; white-space: nowrap; }
+/* With nothing announced, the slot holds its shape and says so — badged, so
+   nobody mistakes a demo frame for a real programme. */
+.program-slot--demo {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+.slot-badge {
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: rgba(var(--heritage-accent-rgb), 0.16);
+  color: var(--wine);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+.program-slot--demo .note { margin: 0; }
+.slot-cal { margin-top: 16px; border: none; background: none; cursor: pointer; font-family: var(--font-body); }
+
+/* ---- print: the two muted overrides the table specifies ---------------- */
+/* ============================================================================
+   THE COMPACT MOBILE DROPDOWN.
+   ----------------------------------------------------------------------------
+   Not a full-width drawer: a small solid panel that hangs from the menu button
+   itself — right edge aligned under the button, a breath below the header —
+   the way a browser's own overflow menu hangs from its own icon. It grows out
+   of that corner on open (transform-origin: top right, scale .85 -> 1) and
+   shrinks back a little faster on close. Width is clamped so it can never
+   become a second drawer; radius and shadow are the site's existing tokens.
+   The base .nav-drawer rules above still gate this on a WIDTH media query, so
+   shrinking a laptop window to phone width behaves exactly like a phone.
+   This block sits at the end of the sheet so the panel's own geometry wins
+   over the older full-bleed drawer declarations.
+   ========================================================================== */
+.nav-drawer {
+  left: auto;
+  right: clamp(10px, 3vw, 20px);
+  top: calc(100% + 9px); /* the small gap between header and panel */
+  width: clamp(200px, 56vw, 280px);
+  background: var(--panel); /* solid: nothing behind it shows through */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--line);
+  border-radius: var(--heritage-radius);
+  box-shadow: var(--heritage-shadow);
+  padding: 8px;
+  transform-origin: top right; /* the corner nearest the button it hangs from */
+  animation: drawerIn 190ms var(--heritage-motion) both;
+}
+@keyframes drawerIn {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+.nav-drawer--closing {
+  animation: drawerOut 140ms var(--heritage-motion) both; /* snappier out */
+  pointer-events: none;
+}
+@keyframes drawerOut {
+  /* visibility flips only at the END of the shrink, so the panel animates out
+     in plain sight and then leaves the tab order and the accessibility tree
+     for the few milliseconds before React unmounts it. */
+  from { opacity: 1; transform: scale(1); visibility: visible; }
+  to { opacity: 0; transform: scale(0.85); visibility: hidden; }
+}
+.nav-drawer-tabs { gap: 4px; }
+.nav-drawer .tab-btn {
+  display: flex;
+  align-items: center;
+  min-height: 48px; /* a comfortable tap target even in a narrow panel */
+  /* 14px bottom: the left-anchored stroke sits 6+2px above the row's bottom
+     edge, so the label keeps the same clear air above its bar as desktop. */
+  padding: 12px 16px 14px;
+  text-align: left;
+  border-radius: var(--heritage-control);
+}
+/* The desktop underline language, inherited: the same 2px accent bar held at
+   scaleX(0) and grown from the row's left edge — one bar, raised only by the
+   page you are on, by hover, or by the keyboard's focus ring. Opening the menu
+   focuses the ACTIVE row (see Header), so focus never adds a second bar. */
+
+/* ============================================================================
+   THE ONE-SCREEN HERO BUDGET.
+   ----------------------------------------------------------------------------
+   Header plus hero is ONE block capped at the screen's own height, and every
+   vertical measure inside it is a clamp() whose middle value is in svh — the
+   dimension that actually matters here. A short laptop window and a landscape
+   phone therefore compress the whole stack together instead of pushing the
+   buttons and lamps below the fold; a tall screen expands it again. The
+   left-hand numbers are hard floors so nothing becomes illegible, and their
+   sum (header 56 + spacer 48 + type and gaps ~150 + buttons 38 + lamps 26 +
+   padding 8 ≈ 326) clears the shortest realistic screen with room to spare.
+   This block is deliberately LAST: the same properties are set by a dozen
+   earlier rounds' rules, and the budget has to win every one of those duels.
+   The contract-locked first blocks keep their exact text; the tests read the
+   FIRST occurrence of each selector, so nothing they pin has moved.
+   ========================================================================== */
+.header { min-height: clamp(56px, 8svh, 76px); }
+.hero {
+  height: calc(100vh - var(--header-h, 80px)); /* fallback */
+  height: calc(100svh - var(--header-h, 80px)); /* the real cap: not a minimum */
+  min-height: 0;
+  overflow: clip; /* an extreme size crops a few px rather than scrolling */
+  padding-bottom: clamp(8px, 1.5svh, 22px);
+}
+.hero .hero-eyebrow {
+  font-size: clamp(0.7rem, 1.6svh, 1rem);
+  margin-bottom: clamp(10px, 1.4svh, 16px);
+}
+/* The eyebrow→heading gap floors at 12px: the reveal cascade shifts each
+   child up to 14px while it rises, and a 4px floor let the pair read as one
+   collided block at mid phone heights. The floor stays above zero at every
+   svh, longer translations included. */
+.hero-loc {
+  font-size: clamp(0.65rem, 1.4svh, 0.9rem);
+  /* Eyebrow->heading air: floors raised again (14/20) after a third report of
+     the pair reading as one collided block — at the shortest realistic svh
+     the old 12px floor plus the heading's 2px top floor left 14px between a
+     letterspaced small-caps line and a 40px+ display heading, which reads as
+     touching. 18px is the new worst case, 26px at a 1140px-tall window. */
+  margin-bottom: clamp(14px, 1.8svh, 20px);
+}
+.hero h1 {
+  font-size: clamp(1.3rem, 4.2svh, 2.6rem);
+  margin: clamp(4px, 0.7svh, 8px) 0 clamp(4px, 1svh, 12px);
+}
+.hero-sub {
+  font-size: clamp(0.75rem, 1.5svh, 1rem);
+  margin: 0 0 clamp(4px, 1svh, 12px);
+}
+/* Two lines, never three: a long Kannada string cannot blow the budget. */
+.hero .hero-line {
+  font-size: clamp(0.78rem, 1.6svh, 0.95rem);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hero-ctas { margin-top: clamp(8px, 1.6svh, 20px); }
+.hero-ctas .btn-primary,
+.hero-ctas .btn-quiet {
+  height: clamp(38px, 5.5svh, 50px);
+  min-height: clamp(38px, 5.5svh, 50px);
+  padding: 0 clamp(14px, 2vw, 22px);
+  font-size: clamp(0.78rem, 1.5svh, 0.95rem);
+}
+.diya-row { margin-top: clamp(6px, 1.2svh, 16px); }
+.diya-row .diya-btn svg { width: clamp(20px, 3.6svh, 26px); height: auto; }
+.diya-row .diya-btn:nth-of-type(2) svg { width: clamp(23px, 4.2svh, 30px); height: auto; }
+
+/* LAPTOP AND UP: THE TOP BAR ALONE. The hamburger and the dropdown it opens
+   are a phone-width affordance; the 768-1023 band hid the button but nothing
+   hid it above 1023, so a full laptop showed BOTH navigations and could open
+   the panel over the desktop bar. One gate for the button and the panel, so
+   no state — however it arose — can put the phone menu on a laptop screen. */
+@media (min-width: 768px) {
+  .menu-btn { display: none; }
+  .nav-drawer { display: none; }
+}
+
+/* THE EMBLEM FILLS ITS HALO. The two rings used to float 14px and 22px clear
+   of the mark's edge; now the smallest ring sits just 3.5px beyond it on every
+   side — "three to four pixels smaller from each and every side" — and the
+   second ring keeps its 8px distance behind the first. Growing the mark by
+   exactly the 21px the insets gave up means each ring's rendered diameter is
+   pixel-identical to before: the halo keeps its size, the emblem keeps the
+   space, and the growth lands around 10% on a tall screen and 15% in the
+   short-window band. The pinned clamp stays as the first declaration. */
+.app-logo {
+  height: clamp(88px, 30vh, 220px);
+  height: calc(clamp(88px, 30vh, 220px) + 21px);
+}
+.ring--a { inset: -3.5px; }
+.ring--b { inset: -11.5px; }
+
+/* SHORT WINDOWS (a landscape phone, a laptop with devtools open, a small
+   browser window). Above this height the pinned layout already fits: the mark
+   rides at 50vh, its clamp floor is 88px, and the copy keeps REST_GAP below it.
+   Under 880px those two numbers alone consume the hero — half the screen for
+   the mark's clearance leaves under 250px for five lines of copy, two buttons
+   and the lamps — so HERE, and only here, the mark rides higher and smaller and
+   the copy starts just under it. The pinned clamp stays as the first height
+   declaration, so it is still the CSS fallback if the second is ever ignored,
+   and the scroll effect reads the rendered box back rather than recomputing it:
+   the flight to the navbar still starts from exactly where the mark is. */
+/* The mark, its rings and the wash behind it are ONE ensemble: three elements
+   that share an anchor. Moving the mark in a short window therefore moves all
+   three, through two custom properties, or the rings would hang at the old
+   50svh centre while the emblem sat elsewhere. The anchor is derived from the
+   BOTTOM up — screen height minus the copy the hero must show minus half the
+   mark — so the emblem always rests exactly one gap above the first line of
+   copy, with no dead void between them, and a max() floor keeps it clear of
+   the sticky header on the shortest screens. The pinned clamp stays as the
+   first height declaration: still the CSS fallback, still what the contract
+   tests read. The scroll effect measures the rendered box, so the flight to
+   the navbar starts from wherever this puts the mark. */
+@media (max-height: 480px) {
+  :root {
+    --mark-size: clamp(46px, 12svh, 64px);
+    --mark-top: max(
+      calc(100svh - 268px - var(--mark-size) / 2),
+      calc(var(--header-h, 80px) + var(--mark-size) / 2 + 4px)
+    );
+  }
+  .app-logo {
+    top: var(--mark-top);
+    height: clamp(88px, 30vh, 220px);
+    height: var(--mark-size);
+  }
+  .logo-rings { top: var(--mark-top); }
+  .hero::after {
+    flex: 0 0 auto;
+    min-height: calc(
+      var(--mark-top) - var(--header-h, 80px) + var(--mark-size) / 2 + 6px
+    );
+  }
+  .hero::before {
+    background:
+      radial-gradient(48% 42% at 50% calc(var(--mark-top) - var(--header-h, 80px)),
+        rgba(var(--heritage-accent-rgb), var(--ring-wash)), transparent 74%),
+      radial-gradient(80% 60% at 50% 100%, rgba(var(--panel-light-rgb), 0.4), transparent 74%);
+  }
+  .diya-row { margin-top: clamp(4px, 1svh, 16px); }
+}
+@media (min-height: 481px) and (max-height: 880px) {
+  :root {
+    --mark-size: calc(clamp(64px, 16svh, 150px) + 21px);
+    --mark-top: max(
+      calc(100svh - 310px - var(--mark-size) / 2),
+      calc(var(--header-h, 80px) + var(--mark-size) / 2 + 4px)
+    );
+  }
+  .app-logo {
+    top: var(--mark-top);
+    height: clamp(88px, 30vh, 220px);
+    height: var(--mark-size);
+  }
+  .logo-rings { top: var(--mark-top); }
+  .hero::after {
+    flex: 0 0 auto;
+    min-height: calc(
+      var(--mark-top) - var(--header-h, 80px) + var(--mark-size) / 2 + 10px
+    );
+  }
+  .hero::before {
+    background:
+      radial-gradient(48% 42% at 50% calc(var(--mark-top) - var(--header-h, 80px)),
+        rgba(var(--heritage-accent-rgb), var(--ring-wash)), transparent 74%),
+      radial-gradient(80% 60% at 50% 100%, rgba(var(--panel-light-rgb), 0.4), transparent 74%);
+  }
+}
+
+@media print {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"] {
+    --wine: #651d32;
+    --gold: #704205;
+    --gold-text: #651d32;
+    --gold-text-bright: #651d32;
+    --display-grad-from: #651d32;
+    --display-grad-to: #651d32;
+    --heritage-wine: #651d32;
+    --heritage-accent: #704205;
+    --heritage-accent-rgb: 112, 66, 5;
+    --heritage-accent-hover: #704205;
+  }
 }

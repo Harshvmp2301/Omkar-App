@@ -1,0 +1,27 @@
+# Charter A Phase 2 (hygiene) — file moves, not text edits
+# 19 discontinued delivery patches moved OUT of the deployed directory.
+# Source of truth for the move being safe: TRANSFER-NOTES.md:10 and AUDIT-2026-10-16.md.
+#
+# MOVED (byte-identical, sha256 verified) public/ -> patches/archive/:
+#   omkar-round39.patch                    11815 B  1348b47aa0e54e59
+#   omkar-round40.patch                    35820 B  8a231ff7f505c17f
+#   omkar-round41.patch                    10165 B  9e054cc153fd29c1
+#   omkar-round42.patch                     4259 B  7342015d30d38357
+#   omkar-round43.patch                  4128691 B  a76aa8847cf4b26f
+#   omkar-round44.patch                   178848 B  a9c264a32ab33d0e
+#   omkar-round45.patch                   578039 B  2bec6ae2487a766f
+#   omkar-round46.patch                     4620 B  1bffee512b782d03
+#   omkar-round47.patch                     1903 B  c7d48dca3224aa7b
+#   omkar-round48.patch                     5278 B  7c0e94eccef2f2c7
+#   omkar-round49.patch                     4201 B  b00e1f9dfd0ef125
+#   omkar-round50.patch                    16236 B  43e4272922e682ca
+#   omkar-round51.patch                    22501 B  ac731a4c9b1bdbbe
+#   omkar-round52.patch                    22639 B  2fd5fa865837c16a
+#   omkar-round53.patch                     4594 B  7cb95e336d8d53ee
+#   omkar-round54.patch                    40494 B  1886f361e9c13d94
+#   omkar-round55.patch                    13318 B  bf5ff47c3dba5b4f
+#   omkar-round56.patch                    19858 B  f17e08cb3c85f2a1
+#   omkar-round57.patch                    12454 B  46958b3662defff8
+#
+# public/  7.1 MB -> 2.2M
+# dist/    7.7 MB -> 2.8M   (deployed weight -64%)

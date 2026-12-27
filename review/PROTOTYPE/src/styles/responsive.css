@@ -1,0 +1,251 @@
+/* ==========================================================================
+   Responsive
+   --------------------------------------------------------------------------
+   Every breakpoint is chosen from what actually breaks, and each rule says why.
+   Checked across 360 / 390 / 430 / 768 / 1024 / 1440 / 1920.
+
+   The mobile composition is designed, not shrunk: the hero becomes a vertical
+   sequence, the sticky split gives up its sticky plane (a full-width sticky
+   image on a phone hides the copy it is supposed to illustrate), and event rows
+   put their action on its own line so the touch target stays honest.
+   ========================================================================== */
+
+/* ---- 1240px: the hero's two columns run out of room ----------------------
+   A 640px text measure and a 4:5 panel cannot both fit, so the composition
+   stacks. The plaque stays mounted on the image down to 1025px, because that
+   overlap is what ties the two columns together. */
+@media (max-width: 1240px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s-8); }
+  .hero-copy { max-width: 720px; }
+  .hero { min-height: auto; padding-bottom: clamp(56px, 8vh, 96px); }
+  .hero-frame { aspect-ratio: 16 / 11; max-height: 560px; }
+  /* The scroll hint only makes sense when the hero owns the viewport. */
+  .hero-scroll { display: none; }
+  .sec-head { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+  .sec-head-link { justify-self: start; padding-bottom: 0; }
+}
+
+/* ---- 1024px: navigation collapses to the drawer -------------------------- */
+@media (max-width: 1024px) {
+  .nav-tabs { display: none; }
+  .nav-burger { display: inline-flex; }
+
+  /* Sticky is switched OFF, not merely narrowed. On a phone-width column a
+     sticky image occupies most of the viewport and hides the very copy it is
+     supposed to illustrate, so the planes become a normal sequence. */
+  .sticky-split { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
+  .sticky-plane { position: static; }
+  .sticky-stack { aspect-ratio: 16 / 10; }
+  /* Without sticky there is nothing to swap between, so all three frames would
+     stack on top of each other. They become a plain sequence instead. */
+  .sticky-frame {
+    position: relative;
+    opacity: 1; transform: none; pointer-events: auto;
+    aspect-ratio: 16 / 10;
+    margin-bottom: var(--s-5);
+  }
+  .pillar-block { opacity: 1; }
+  .sticky-scroll { gap: var(--s-6); padding-block: 0; }
+  /* Below this width the section becomes a plain sequence: each pillar block
+     shows its own inline figure, and the sticky plane is removed from the layout
+     (and therefore from the accessibility tree) rather than left stacked. */
+  .sticky-split { display: block; }
+  .sticky-plane { display: none; }
+  .pillar-figure {
+    display: block;
+    margin-bottom: var(--s-5);
+    aspect-ratio: 16 / 10;
+    border-radius: var(--r-md);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-1), var(--inset-hi);
+  }
+  .pillar-figure img { width: 100%; height: 100%; object-fit: cover; filter: var(--img-filter); }
+  /* The hairline rule between pillars stays — it is what separates them once the
+     sticky device is gone. */
+  .pillar-block { position: relative; padding-top: var(--s-5); border-top: 1px solid var(--line); }
+
+  .featured { grid-template-columns: minmax(0, 1fr); }
+  .featured-media { min-height: 240px; aspect-ratio: 16 / 9; }
+  /* The three playlists stay in three columns down to 769px rather than going to
+     two: three items in two columns strands the third card on a row of its own
+     with an empty cell beside it. Three columns at 760px gives ~220px cards,
+     which is enough for a kicker, a playlist name and a link; below that they go
+     straight to one column. */
+  .gal { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gal-wide { grid-column: auto; aspect-ratio: 1 / 1; }
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .strip-lead { grid-column: span 2; grid-row: auto; aspect-ratio: 16 / 9; }
+  /* A full-width lead followed by five singles is an odd count in two columns,
+     which strands the last tile beside an empty cell. Letting the closing tile
+     take the full width fills the row and gives the strip a proper ending
+     instead of a ragged one. */
+  .strip-tile:last-child { grid-column: span 2; aspect-ratio: 16 / 9; }
+  .contact-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); }
+  /* Four columns still fit at 1024: the brand no longer occupies a column, so
+     each of the four is ~215px wide, which is more than the longest label needs.
+     Two columns here cost 250px of footer height for nothing. The switch to two
+     happens at 900px, where a label like "Omkar Jnanamrutha" would start to wrap
+     and a wrapped 44px row is taller than the column it saves. */
+  .footer-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-4) clamp(16px, 2.2vw, 26px); }
+  .footer-wordmark { height: clamp(52px, 9vh, 80px); }
+  .page-head-index { display: none; }
+}
+
+/* ---- 1240px: the last of the footer's 70vh budget comes out of spacing ------
+   DEFECT FIX: this block was written without its @media wrapper. The 1024 block
+   closes above, so these five declarations sat at the TOP LEVEL of the stylesheet
+   — later than every other footer rule, and therefore winning at every width. At
+   1440 the wordmark measured 54px against the 99px its own rule specifies, which
+   is not the "very large wordmark" §6 asks for; the footer passed its height cap
+   by accidentally being smaller than designed. Caught by reading the computed
+   height in a browser and finding it did not match the clamp() in the source.
+
+   Scoped properly, the trims apply from 1240px down, and 1440 gets its full
+   wordmark back: measured 593px = 65.9vh against a 630px cap. */
+@media (max-width: 1240px) {
+  /* 70vh is a hard cap, and at these widths the four columns already sit in ONE
+     row — the tallest is Connect at five 44px links, which is a floor no amount of
+     styling removes. So the 42px that had to come out came out of spacing: band
+     padding, the column-title gap and the wordmark box. Measured 1024×768 went
+     from 580px (75.5vh) to inside its 538px cap, and 1240×800 from 602px (75.3vh)
+     to inside 560px. Nothing was hidden and no target shrank. */
+  .footer-brand { padding-bottom: 6px; margin-bottom: 8px; }
+  .footer-col-title { margin-bottom: var(--s-3); }
+  .footer-venue { padding-bottom: 6px; }
+  /* 5.4vh, not 6vh: at 1024×768 the footer measured 533px against a 538px cap.
+     Five pixels of slack on FALLBACK fonts is not enough to be confident the real
+     faces clear it, and the wordmark is the only part of the footer that is
+     decoration rather than content — 185px of type in a 42px box still reads as
+     very large and clipped. Takes 1024 to ~10px of slack and 1240 to ~29px. */
+  .footer-wordmark { height: clamp(36px, 5.4vh, 52px); padding-top: 4px; }
+  .footer-base { padding-block: 4px 6px; }
+}
+
+/* ---- 900px: the footer goes to two columns --------------------------------
+   Below this the four-column grid gives each list under 180px and the programme
+   names wrap, which makes rows taller than the columns they saved. Two columns
+   keeps every label on one line and every target a full 44px. Placed after the
+   1024 block so it wins the cascade at 900 and below. */
+@media (max-width: 900px) {
+  .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4) var(--s-6); }
+  .footer-wordmark { height: clamp(46px, 7vh, 68px); }
+}
+
+/* ---- 768px: phones in landscape, small tablets --------------------------- */
+@media (max-width: 768px) {
+  :root { --nav-h: 64px; --section-y: clamp(72px, 10vh, 108px); --fs-body: 16.5px; }
+
+  .hero { padding-top: calc(var(--nav-h) + 28px); }
+  /* A phone hero is a vertical composition: eyebrow → headline → brand line →
+     CTAs → facts → image. The headline drops to a scale at which the authored
+     line breaks still hold without a widow. */
+  .hero-title { font-size: clamp(40px, 11vw, 60px); line-height: 1; letter-spacing: -0.024em; }
+  .hero-frame { aspect-ratio: 4 / 3; }
+  /* The plaque would collide with the caption at this width, so it stops
+     overlapping and becomes a standalone mark under the image. */
+  .hero-plaque { position: static; margin-top: var(--s-4); width: fit-content; }
+  /* The plaque is a parallax plane while it is absolutely positioned. Once it
+     joins the normal flow a translate would drag it across the copy below, so
+     the parallax is pinned off here. This rule is class+attribute, so it beats
+     the bare `[data-parallax]` selector in motion.css regardless of order. */
+  .hero-plaque[data-parallax] { transform: none; }
+  .hero-meta { gap: var(--s-5) var(--s-6); margin-top: var(--s-6); }
+  .hero-meta dd { font-size: 18px; }
+
+  .page-head h1 { font-size: clamp(34px, 9.4vw, 52px); }
+
+  .fest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stacks { grid-template-columns: minmax(0, 1fr); }
+  .stack { min-height: 0; }
+  .names { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); }
+  .about-figure { aspect-ratio: 16 / 9; }
+
+  /* Date leads, details follow, action drops to its own full-width line. */
+  .event-row { grid-template-columns: 84px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-5); }
+  .event-side { grid-column: 1 / -1; }
+  .event-when .d { font-size: 32px; }
+  .date-block .d { font-size: 46px; }
+
+  .support { flex-direction: column; align-items: stretch; }
+  .support .btn { width: 100%; }
+}
+
+/* ---- 520px: small phones -------------------------------------------------
+   CTAs stack full width, the footer becomes one column, and the last two
+   horizontal-overflow risks get explicit treatment. */
+@media (max-width: 520px) {
+  .hero-ctas, .featured-actions, .form-actions { flex-direction: column; align-items: stretch; }
+  .hero-ctas .btn, .featured-actions .btn, .form-actions .btn { width: 100%; }
+  /* A full-width button with `white-space: nowrap` overflows the viewport as soon
+     as the label is long — and the Kannada labels are consistently longer than
+     the English ones. Let them wrap to two lines instead. */
+  .btn { white-space: normal; text-align: center; }
+  .form-note { max-width: none; }
+  .hero-meta { flex-direction: column; gap: var(--s-4); }
+  /* Two columns here, inherited from the 900px block. One column would be
+     shorter — it stacked all four to 1014px, so the footer alone was 189vh,
+     taller than the whole screen — but two is the floor that keeps every link a
+     real 44px target. The rest of this block buys back what it can: the brand
+     wraps instead of forcing a third line, and the base band shares a row. */
+  .footer-brand { flex-wrap: wrap; }
+  /* Left as a wrapping ROW, not a column. Three stacked rows measured 152px on a
+     phone — a third of the whole footer's budget for a copyright line, a preview
+     notice and a back-to-top button. Wrapping lets the notice sit beside the
+     copyright and costs about 50px. */
+  .footer-base { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+  /* A long unbroken token — an email address, a venue string — is the classic
+     source of mobile overflow. Break it inside its container. */
+  .footer-col ul a, .footer-mail, .fact, .contact-mail, .event-sub { overflow-wrap: anywhere; }
+  .event-row { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+  .event-when { flex-direction: row; align-items: baseline; gap: 10px; }
+  .event-side { grid-column: auto; }
+  .lightbox { padding: var(--s-5) var(--s-4); }
+  .lightbox-close { top: var(--s-4); right: var(--s-4); height: 44px; min-width: 44px; padding-inline: 14px; }
+  .lightbox img { max-height: 60vh; }
+  .gal { gap: var(--s-2); }
+  .strip { gap: var(--s-2); }
+}
+
+/* ---- 380px: the narrowest target ----------------------------------------- */
+@media (max-width: 380px) {
+  :root { --gutter: 18px; }
+  .hero-title { font-size: clamp(34px, 9.6vw, 44px); }
+  .page-head h1 { font-size: clamp(30px, 8.6vw, 40px); }
+  /* The tagline would wrap and push the bar's contents, so it goes. */
+  .brand-sub { display: none; }
+  .brand-name { font-size: 17px; }
+  .hero-plaque { padding: 12px 16px 12px 12px; }
+  .hero-plaque img { width: 46px; height: 46px; }
+  .hero-plaque b { font-size: 17px; }
+  .sec-head h2, .list-title { font-size: clamp(26px, 8vw, 34px); }
+  .fest { grid-template-columns: minmax(0, 1fr); }
+  .name-group li { font-size: 18px; }
+}
+
+/* ---- very wide screens: 1440 / 1920 --------------------------------------
+   The column is capped and centred. Type scales with vw only up to a ceiling,
+   so a 1920px display does not get absurdly large text — the extra width
+   becomes margin instead. */
+@media (min-width: 1600px) {
+  :root { --maxw: 1360px; --gutter: 72px; }
+}
+
+/* ---- short viewports: a phone held sideways ------------------------------ */
+@media (max-height: 620px) and (orientation: landscape) {
+  :root { --section-y: 64px; --nav-h: 60px; }
+  .hero { min-height: auto; padding-top: calc(var(--nav-h) + 24px); }
+  .hero-frame { aspect-ratio: 16 / 8; max-height: 320px; }
+  .page-head { padding-top: calc(var(--nav-h) + 32px); }
+  .sticky-frame, .sticky-stack { aspect-ratio: 16 / 9; }
+}
+
+/* ---- safe areas: notched phones ------------------------------------------
+   The nav and the footer are the two places content can sit under a notch or a
+   home indicator. */
+@supports (padding: env(safe-area-inset-top)) {
+  .nav-inner { padding-top: env(safe-area-inset-top); }
+  .nav { height: calc(var(--nav-h) + env(safe-area-inset-top)); }
+  .drawer { inset: calc(var(--nav-h) + env(safe-area-inset-top)) 0 auto 0; }
+  .hero, .page-head { padding-top: calc(var(--nav-h) + env(safe-area-inset-top) + var(--s-6)); }
+}

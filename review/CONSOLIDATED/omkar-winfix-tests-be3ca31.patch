@@ -1,0 +1,391 @@
+From be3ca31426f5c7bf1f164634ad12e32fa78caae4 Mon Sep 17 00:00:00 2001
+From: Omkar App Delivery <delivery@omkar.local>
+Date: Sat, 5 Dec 2026 11:59:33 +0000
+Subject: [PATCH] tests: fix three Windows portability defects found on the
+ owner's machine
+
+The consolidated patch was verified only on Linux with LF line endings. Run on
+Windows (PowerShell 5.1, C:\Users\Dell\Omkar-App-repo, core.autocrlf=true) the
+node tier reported 3 failed files and 1009 tests instead of 68 files and 1046.
+Build, lint and the DOM tier matched exactly, so the failures were confined to
+tests, and to two distinct classes.
+
+Class 1 - path built from a URL pathname (Windows-only, 37 tests silenced)
+
+tests/manifest-icons.test.js:21 and tests/repo-hygiene.test.js:37 both did:
+
+    const root = join(new URL("..", import.meta.url).pathname);
+
+On Windows that pathname is "/C:/Users/...", so join() produced
+"C:\C:\Users\..." and every read threw ENOENT. vitest then reported each suite
+as ZERO tests - a silence, not a failure - which is why 14 + 23 = 37 tests were
+missing from the owner's total (1046 - 37 = 1009, exactly what they saw).
+
+fileURLToPath() is the documented conversion, and this repository already used
+it at tests/round39-webpush-vector.test.js:18 before these two files deviated
+from the house style. Both now use it.
+
+Class 2 - assertions written against LF (CRLF checkout, 1 test failed)
+
+tests/deferred-defects.test.js extracted fenced SQL with /```sql\n([\s\S]*?)```/
+which matched nothing when config/README.md has CRLF, so the "never tells the
+reader to select the command itself" test had zero blocks to inspect and failed
+with "expected 0 to be greater than 0". Unlike class 1 this was reproducible on
+Linux: converting 162 text files to CRLF reproduced the identical failure.
+
+The read helpers in csp-coverage, ci-workflow, repo-hygiene, deferred-defects
+and manifest-icons now fold CRLF to LF on read - the pattern
+navigation-guards.test.js:99 and round80-behaviour.test.jsx:34 already used.
+This also clears two latent sites, repo-hygiene.test.js:146 and :189, whose
+.split("\n") had never been reached because the suite died at the directory
+walk first. Binary reads are deliberately not folded.
+
+New guard
+
+tests/portability-guards.test.js sweeps every test file in tests/ and src/ for
+the forbidden URL-pathname construction (with comments stripped, so a file may
+explain the rule without tripping it), asserts the five read helpers fold CRLF,
+and pins the fence regression by asserting the readme still yields SQL blocks
+when its line endings are CRLF while the LF-only form yields none. It asserts
+the sweep found files at all, so a glob matching nothing cannot pass vacuously.
+
+Mutation-tested 9/9: reintroducing .pathname in either file, dropping the CRLF
+fold from any of the five helpers, making the file sweep vacuous, and reverting
+the fence fix to LF-only are each caught.
+
+Verified: node 69 files / 1056 tests, DOM 12 / 123, eslint 0, node --check on
+public/sw.js, vite build - all green on an LF tree and on a tree with all 162
+text files converted to CRLF. No implementation code is touched.
+
+Process note recorded in the guard: the CRLF gate in .github/workflows/ci.yml
+was validated when the suite had 988 tests and later phases added test files
+without re-running it. That gate would have caught class 2 on the next push.
+---
+ tests/ci-workflow.test.js        |   8 +-
+ tests/csp-coverage.test.js       |   8 +-
+ tests/deferred-defects.test.js   |   8 +-
+ tests/manifest-icons.test.js     |  18 ++++-
+ tests/portability-guards.test.js | 135 +++++++++++++++++++++++++++++++
+ tests/repo-hygiene.test.js       |  27 +++++--
+ 6 files changed, 193 insertions(+), 11 deletions(-)
+ create mode 100644 tests/portability-guards.test.js
+
+diff --git a/tests/ci-workflow.test.js b/tests/ci-workflow.test.js
+index 2a5ca44..fe6325a 100644
+--- a/tests/ci-workflow.test.js
++++ b/tests/ci-workflow.test.js
+@@ -22,7 +22,13 @@ import yaml from "js-yaml";
+    repository's branch-protection settings are all outside reach. These tests
+    assert that the configuration says what it is meant to say. */
+ 
+-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
++   Without it a `core.autocrlf=true` checkout breaks every assertion that
++   spans a line boundary - and a fence-delimited block regex then matches
++   nothing at all, which is how one test in this phase came to fail on the
++   owner's machine and in a CRLF tree here. */
++const read = (p) =>
++  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+ 
+ const ciText = read(".github/workflows/ci.yml");
+ const deployText = read(".github/workflows/deploy-vercel.yml");
+diff --git a/tests/csp-coverage.test.js b/tests/csp-coverage.test.js
+index 741a9eb..56cd602 100644
+--- a/tests/csp-coverage.test.js
++++ b/tests/csp-coverage.test.js
+@@ -24,7 +24,13 @@ import { readFileSync } from "node:fs";
+    are string-and-set assertions about a header value. Whether Vercel serves
+    the header, and whether a real engine accepts it, needs a deployed request. */
+ 
+-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
++   Without it a `core.autocrlf=true` checkout breaks every assertion that
++   spans a line boundary - and a fence-delimited block regex then matches
++   nothing at all, which is how one test in this phase came to fail on the
++   owner's machine and in a CRLF tree here. */
++const read = (p) =>
++  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+ 
+ const vercelText = read("vercel.json");
+ const vercel = JSON.parse(vercelText);
+diff --git a/tests/deferred-defects.test.js b/tests/deferred-defects.test.js
+index fd6ff45..bb5440c 100644
+--- a/tests/deferred-defects.test.js
++++ b/tests/deferred-defects.test.js
+@@ -20,7 +20,13 @@ import { translations } from "../src/data/content.js";
+    because "the word try appears somewhere near pollFeed" is not the invariant.
+    The invariant is that the call is INSIDE the try. */
+ 
+-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++/* CRLF folded to LF on read, the house pattern (navigation-guards.test.js:99).
++   Without it a `core.autocrlf=true` checkout breaks every assertion that
++   spans a line boundary - and a fence-delimited block regex then matches
++   nothing at all, which is how one test in this phase came to fail on the
++   owner's machine and in a CRLF tree here. */
++const read = (p) =>
++  readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+ const sender = read("supabase/functions/push-send/index.ts");
+ const readme = read("config/README.md");
+ 
+diff --git a/tests/manifest-icons.test.js b/tests/manifest-icons.test.js
+index d6fda7a..279f5d2 100644
+--- a/tests/manifest-icons.test.js
++++ b/tests/manifest-icons.test.js
+@@ -1,6 +1,7 @@
+ import { describe, it, expect } from "vitest";
+ import { readFileSync, existsSync } from "node:fs";
+ import { join } from "node:path";
++import { fileURLToPath } from "node:url";
+ 
+ /* Charter B (B5) — the manifest must describe the artwork it actually ships.
+ 
+@@ -18,10 +19,21 @@ import { join } from "node:path";
+    suite fails the moment artwork is replaced without the manifest following —
+    in either direction. */
+ 
+-const root = join(new URL("..", import.meta.url).pathname);
++/* WINDOWS PORTABILITY FIX. Deriving this path from the URL object's pathname
++   property yields "/C:/Users/..." on Windows, and join() then produced
++   "C:\C:\Users\...", so every read below threw ENOENT and vitest reported this
++   whole suite as ZERO tests rather than as a failure. fileURLToPath is the
++   documented conversion, and it is what this repository already used
++   (tests/round39-webpush-vector.test.js:18) before this file deviated from it.
++   tests/portability-guards.test.js now fails the build if the variant returns.
++
++   Text read here also folds CRLF to LF, because a core.autocrlf=true checkout
++   puts CRLF in every file; binary reads are deliberately left untouched. */
++const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
++const root = fileURLToPath(new URL("..", import.meta.url));
+ const PUBLIC = join(root, "public");
+ const manifestPath = join(PUBLIC, "manifest.webmanifest");
+-const manifestText = readFileSync(manifestPath, "utf8");
++const manifestText = readText(manifestPath);
+ 
+ /** The manifest must be JSON, and must be JSON without comments or trailing
+     commas: browsers parse it strictly and a stray comma silently costs the
+@@ -158,7 +170,7 @@ describe("charter B (B5) — the set still covers what an installer needs", () =
+ });
+ 
+ describe("charter B (B5) — the icons index.html points at exist too", () => {
+-  const html = readFileSync(join(root, "index.html"), "utf8");
++  const html = readText(join(root, "index.html"));
+ 
+   it("resolves every local icon reference in the document head", () => {
+     const refs = [...html.matchAll(/(?:href|content)="\/([^"]+\.(?:png|ico|jpg|webp))"/g)].map(
+diff --git a/tests/portability-guards.test.js b/tests/portability-guards.test.js
+new file mode 100644
+index 0000000..a9ec067
+--- /dev/null
++++ b/tests/portability-guards.test.js
+@@ -0,0 +1,135 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync, readdirSync } from "node:fs";
++import { join } from "node:path";
++import { fileURLToPath } from "node:url";
++
++/* WINDOWS PORTABILITY GUARDS — added after the owner's machine found two
++   defects that this sandbox could not.
++
++   Both were delivered in work that passed every gate here, and both are the
++   kind of thing a Linux-only sandbox will never surface:
++
++   1. Deriving a filesystem path from a URL object's pathname property returns
++      "/C:/Users/..." on Windows. Joining that yields "C:\C:\Users\...", so
++      every read in the file threw ENOENT and vitest reported the suite as ZERO
++      tests — not a failure, a silence. Two files did this:
++      tests/manifest-icons.test.js (Charter B, B5) and
++      tests/repo-hygiene.test.js (Charter A Phase 2). The repository already had
++      the correct pattern — tests/round39-webpush-vector.test.js:18 uses
++      fileURLToPath(new URL("..", import.meta.url)) — so the defect was
++      inventing a variant instead of copying the house style.
++
++   2. A core.autocrlf=true checkout puts CRLF in every text file. An assertion
++      written against a bare line feed then fails, or — worse — a block-delimited
++      regex matches nothing and the test passes vacuously. One test in
++      tests/deferred-defects.test.js did fail loudly, and only because it
++      asserted sqlBlocks.length > 0 before using the blocks. That guard turned a
++      silent hole into an error worth reporting.
++
++   Class 2 was reproducible here and was reproduced: converting 162 text files to
++   CRLF made that one test fail with the exact message the owner saw, and made
++   these guards pass only after the four read helpers folded CRLF on read.
++   Class 1 is not reproducible on Linux at all, which is why it needs a static
++   guard rather than a test run.
++
++   Note the process failure behind class 2, recorded so it is not repeated: the
++   CRLF gate in .github/workflows/ci.yml was validated when the suite had 988
++   tests, and a later phase added test files without re-running it. The gate
++   would have caught this on the next push — the fix is to run your own gate
++   after every phase, not only when you add it. */
++
++const root = fileURLToPath(new URL("..", import.meta.url));
++
++/** Every test file in the repository, recursively. */
++function testFiles(dir) {
++  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
++    const p = join(dir, e.name);
++    if (e.isDirectory()) return e.name === "node_modules" ? [] : testFiles(p);
++    return /\.test\.(js|jsx|ts|tsx)$/.test(e.name) ? [p] : [];
++  });
++}
++
++const all = [...testFiles(join(root, "tests")), ...testFiles(join(root, "src"))];
++const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
++
++/** Code with block and line comments removed. A file may mention the forbidden
++    construction in prose explaining why it is forbidden; only its executable
++    text matters. This guard file is itself the reason: its first version failed
++    on its own regex literal and its own comment. */
++function codeOf(p) {
++  return readText(p)
++    .replace(/\/\*[\s\S]*?\*\//g, "")
++    .replace(/^\s*\/\/.*$/gm, "")
++    .replace(/\/\/[^\r\n"']*$/gm, "");
++}
++
++/* Assembled from parts so this file's own source never contains the literal
++   text it forbids. Matches `import.meta.url).pathname`. */
++const FORBIDDEN = new RegExp(["import", "\\.meta\\.url", "\\)", "\\.pathname"].join(""));
++
++describe("portability — no test may build a filesystem path from a URL pathname", () => {
++  it("finds test files to check, so the sweep cannot pass vacuously", () => {
++    // Without this, a glob that silently matched nothing would report success.
++    expect(all.length).toBeGreaterThan(50);
++  });
++
++  it("none of them derives a filesystem path from a URL pathname", () => {
++    const offenders = all
++      .filter((f) => FORBIDDEN.test(codeOf(f)))
++      .map((f) => f.slice(root.length + 1));
++    expect(offenders).toEqual([]);
++  });
++
++  it.each(["tests/manifest-icons.test.js", "tests/repo-hygiene.test.js"])(
++    "%s uses the house fileURLToPath conversion",
++    (f) => {
++      const src = readText(join(root, f));
++      expect(src, `${f} lost the house conversion`).toContain(
++        'fileURLToPath(new URL("..", import.meta.url))'
++      );
++      expect(codeOf(join(root, f)), `${f} still builds a path from a URL`).not.toMatch(FORBIDDEN);
++    }
++  );
++});
++
++describe("portability — text read for assertions must survive a CRLF checkout", () => {
++  /* These five own a read helper that feeds text assertions, including regexes
++     that span line boundaries and code-fence block extraction. Each folds CRLF
++     on read, the pattern navigation-guards.test.js:99 and
++     round80-behaviour.test.jsx:34 already used. Binary reads (the PNG icon
++     bytes in manifest-icons, the private-key scan in repo-hygiene) are
++     deliberately excluded — folding would corrupt them. */
++  const READERS = [
++    "tests/csp-coverage.test.js",
++    "tests/ci-workflow.test.js",
++    "tests/repo-hygiene.test.js",
++    "tests/deferred-defects.test.js",
++    "tests/manifest-icons.test.js",
++  ];
++
++  it.each(READERS)("%s folds CRLF to LF on read", (f) => {
++    const src = readText(join(root, f));
++    expect(src, `${f} reads text without normalising line endings`).toContain(
++      '.replace(/\\r\\n/g, "\\n")'
++    );
++  });
++
++  it("the fence-block extraction that failed is not LF-only any more", () => {
++    // Regression pin for the exact defect: a /```sql\n(...)```/ pattern matched
++    // nothing on a CRLF file, so the "never tells the reader to select the
++    // command" test had zero blocks to inspect. Assert the readme still yields
++    // blocks when its line endings are CRLF, which is what the owner's checkout
++    // has on a core.autocrlf=true clone.
++    const readme = readFileSync(join(root, "config", "README.md"), "utf8");
++    const asCrlf = readme.replace(/\r?\n/g, "\r\n");
++    const fence = /```sql\r?\n([\s\S]*?)```/g;
++    const blocks = [...asCrlf.matchAll(fence)].map((m) => m[1]);
++    expect(blocks.length).toBeGreaterThan(0);
++
++    // And the LF-only form is precisely what broke, kept here so the fix cannot
++    // be quietly reverted to something that works on one platform only.
++    const lfOnly = /```sql\n([\s\S]*?)```/g;
++    expect([...asCrlf.matchAll(lfOnly)]).toHaveLength(0);
++    expect([...readme.replace(/\r\n/g, "\n").matchAll(lfOnly)].length).toBeGreaterThan(0);
++  });
++});
+diff --git a/tests/repo-hygiene.test.js b/tests/repo-hygiene.test.js
+index f443e81..81ab8ea 100644
+--- a/tests/repo-hygiene.test.js
++++ b/tests/repo-hygiene.test.js
+@@ -1,6 +1,7 @@
+ import { describe, it, expect } from "vitest";
+ import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+ import { join } from "node:path";
++import { fileURLToPath } from "node:url";
+ 
+ /* Charter A Phase 2 (repository hygiene) — what ships, and what must not.
+ 
+@@ -34,7 +35,23 @@ import { join } from "node:path";
+    and variable NAMES such as `process.env.CRON_SECRET` appearing in prose and
+    in test assertions. Nothing was redacted because nothing needed to be. */
+ 
+-const root = join(new URL("..", import.meta.url).pathname);
++/* WINDOWS PORTABILITY FIX. Deriving this path from the URL object's pathname
++   property yields "/C:/Users/..." on Windows, and join() then produced
++   "C:\C:\Users\...", so every read below threw ENOENT and vitest reported this
++   whole suite as ZERO tests rather than as a failure. fileURLToPath is the
++   documented conversion, and it is what this repository already used
++   (tests/round39-webpush-vector.test.js:18) before this file deviated from it.
++   tests/portability-guards.test.js now fails the build if the variant returns.
++
++   Text read here also folds CRLF to LF, because a core.autocrlf=true checkout
++   puts CRLF in every file; binary reads are deliberately left untouched. */
++const root = fileURLToPath(new URL("..", import.meta.url));
++
++/* Read as text with CRLF folded to LF, the pattern navigation-guards.test.js
++   and round80-behaviour.test.jsx already use. A `core.autocrlf=true`
++   checkout puts CRLF in every text file, and an assertion written against
++   LF then fails - or worse, matches nothing and passes vacuously. */
++const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+ const PUBLIC = join(root, "public");
+ const ARCHIVE = join(root, "patches", "archive");
+ 
+@@ -86,7 +103,7 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
+   it("is not contradicted by the deployment config", () => {
+     // vercel.json's output directory is what gets served. If it ever pointed at
+     // the repository root or at patches/, the archive would be public again.
+-    const vercel = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8"));
++    const vercel = JSON.parse(readText(join(root, "vercel.json")));
+     expect(vercel.outputDirectory).toBe("dist");
+     expect(vercelText(vercel)).not.toContain("patches/");
+   });
+@@ -95,7 +112,7 @@ describe("charter A phase 2 (hygiene) — the deployed surface carries no delive
+     // vite.config.js injects a dev-only download chip, and its allow-list is
+     // pinned by tests/transfer-download.test.js. Hygiene work must not disturb
+     // the mechanism the owner actually uses.
+-    const config = readFileSync(join(root, "vite.config.js"), "utf8");
++    const config = readText(join(root, "vite.config.js"));
+     expect(config).toContain('const ALLOW = ["omkar-ux-redesign.patch", "TRANSFER-NOTES.md"];');
+     // Both are named by the allow-list, but only the patch is tracked in the
+     // authoritative repository; TRANSFER-NOTES.md is a sandbox runbook, so its
+@@ -131,7 +148,7 @@ describe("charter A phase 2 (hygiene) — no credential can ride along in public
+ });
+ 
+ describe("charter A phase 2 (hygiene) — the ignore rules still cover what must never be tracked", () => {
+-  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
++  const ignore = readText(join(root, ".gitignore"));
+ 
+   /** Actual ignore rules: comments and blanks stripped, whitespace trimmed. */
+   const rules = ignore
+@@ -176,7 +193,7 @@ describe("charter A phase 2 (hygiene) — the ignore rules still cover what must
+ });
+ 
+ describe("charter A phase 2 (hygiene) — deferred defect 11: scratch that must never be added", () => {
+-  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
++  const ignore = readText(join(root, ".gitignore"));
+   const rules = ignore
+     .split("\n")
+     .map((l) => l.trim())
+-- 
+2.39.5
+

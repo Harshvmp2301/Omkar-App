@@ -1,0 +1,278 @@
+From 6c88fa180a62153c52b5901ba25922cebfe091da Mon Sep 17 00:00:00 2001
+From: P <p@l>
+Date: Sat, 17 Oct 2026 12:59:28 +0000
+Subject: [PATCH] The gallery takes the photographs, not the furniture (round
+ 57)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The owner's ruling after the first live blog sync: the header logo, a
+sidebar widget image, the profile photo (which on this blog is the Omkar
+logo again) and the 72px comment avatars were all being pulled in as
+"photographs" — the logo showing up in the gallery and low-quality avatar
+tiles among the real pictures.
+
+The fix is not a denylist of URLs; it is reading the page correctly:
+
+- new postBodyHtml() cuts each post page down to the slice between
+  class="post-body entry-content" and the post-footer — the ONLY part of
+  the page whose images are the post's own. Header, sidebar, profile and
+  comments all live outside it and can never enter the table again. With
+  either marker missing the slice is empty and the run falls back to the
+  feed content and entry thumbnail rather than guessing;
+- a second sieve (JUNK_URL) drops comment avatars (/w72-h72-p-k-no-nu/)
+  and bare tiny sizes (=s60, /s60/) even if a template ever hid one inside
+  a body. Feed thumbnails (/s72-c/, /s72-w640-h426-c/) deliberately pass —
+  they are real pictures at thumbnail size;
+- no cleanup SQL is needed: the junk rows already in the table are not
+  re-seen by the next sync, and the per-host prune deletes whatever a run
+  did not re-see. One re-trigger and they are gone.
+---
+ api/gallery-sync.js                  |  46 +++++++++-
+ tests/round55-gallery-source.test.js |   8 +-
+ tests/round57-post-body.test.js      | 125 +++++++++++++++++++++++++++
+ 3 files changed, 174 insertions(+), 5 deletions(-)
+ create mode 100644 tests/round57-post-body.test.js
+
+diff --git a/api/gallery-sync.js b/api/gallery-sync.js
+index f009db7..b24ae3a 100644
+--- a/api/gallery-sync.js
++++ b/api/gallery-sync.js
+@@ -53,6 +53,17 @@ const PAGE_CONCURRENCY = 6;
+ const IMAGE_HOSTS =
+   /(^|\.)((blogger|lh3|lh4|lh5|lh6)\.googleusercontent\.com|bp\.blogspot\.com|blogspot\.com)$/i;
+ 
++/**
++ * Blogger furniture that must never become a gallery photograph, even if a
++ * template ever hides one inside the post body: comment avatars
++ * (`/w72-h72-p-k-no-nu/`) and tiny bare header/widget sizes (`=s60` at the
++ * end of a URL, `/s60/` as a path segment — two digits, nothing after).
++ * The feed entry thumbnails deliberately do NOT match: `/s72-c/` and
++ * `/s72-w640-h426-c/` carry a suffix after the size, and those are real
++ * content pictures at thumbnail size.
++ */
++const JUNK_URL = /\/w\d+-h\d+-p-k-no-nu\/|[=/]s\d{1,2}([/?#]|$)/i;
++
+ /** s1600 / w400-h300-c / =s640 → the same picture at `size` pixels. */
+ function atSize(src, size) {
+   const out = String(src);
+@@ -87,6 +98,30 @@ export function extractImageUrls(html) {
+   return found;
+ }
+ 
++/**
++ * The post's OWN HTML — the only part of the page whose photographs belong
++ * in the gallery. The owner's ruling (round 57): the blog's header logo
++ * (`Header1_headerimg`), sidebar widgets (`Image1_img`), the profile photo
++ * (`class="profile-img"` — on this blog, the Omkar logo again) and the 72px
++ * comment avatars were all being pulled in as "photographs". Every one of
++ * them lives OUTSIDE the post body. Blogger wraps each post in
++ * `class="post-body entry-content"` and closes it before the
++ * `class="post-footer…"` block, so the body is the slice between those two
++ * markers. With either marker missing this returns "" — the run then falls
++ * back to the feed content and the entry thumbnail rather than guessing and
++ * dragging page furniture into the table.
++ */
++export function postBodyHtml(pageHtml) {
++  const page = String(pageHtml || "");
++  const startM = page.match(
++    /class=["'][^"']*(?:post-body|entry-content)[^"']*["']/
++  );
++  if (!startM) return "";
++  const start = startM.index;
++  const footerM = page.slice(start).match(/class=["'][^"']*post-footer/);
++  return footerM ? page.slice(start, start + footerM.index) : page.slice(start);
++}
++
+ /** One page of the keyless feed. Plain fetch: this runs on a server. */
+ async function fetchFeedPage(host, startIndex) {
+   const url =
+@@ -144,8 +179,10 @@ async function inChunks(items, size, fn) {
+ /**
+  * Posts → the rows the table stores, newest post first, order kept.
+  * Round 55: images come from each post's PAGE first (the feed body is
+- * empty on modern Blogger), then the feed body, then the entry
+- * thumbnail — de-duplicated across the whole blog by full-size URL.
++ * empty on modern Blogger) — and since round 57 only from INSIDE the post
++ * body, never from the page's header, sidebar, profile or comments
++ * furniture — then the feed body, then the entry thumbnail, de-duplicated
++ * across the whole blog by full-size URL.
+  * `fetchPage` is injectable so tests never touch the network.
+  */
+ export async function postsToImageRows(
+@@ -165,10 +202,13 @@ export async function postsToImageRows(
+     }
+     const urls = [];
+     for (const src of [
+-      ...extractImageUrls(pageHtml),
++      ...extractImageUrls(postBodyHtml(pageHtml)),
+       ...extractImageUrls(post.html),
+       ...(post.thumb ? [post.thumb] : []),
+     ]) {
++      // Second sieve: an avatar or a widget thumbnail must not become a
++      // gallery photograph even if a template ever hides one in the body.
++      if (JUNK_URL.test(src)) continue;
+       const full = atSize(src, 1600);
+       if (!urls.some((u) => u.full === full)) urls.push({ src, full });
+     }
+diff --git a/tests/round55-gallery-source.test.js b/tests/round55-gallery-source.test.js
+index 20eeb82..61e7d97 100644
+--- a/tests/round55-gallery-source.test.js
++++ b/tests/round55-gallery-source.test.js
+@@ -17,7 +17,9 @@ describe("round 55 — one blog, and the images come from the post pages", () =>
+   it("reads each post page, because modern feed entries carry no body", () => {
+     expect(sync).toContain("export async function fetchPostPageHtml(url)");
+     expect(sync).toContain("const PAGE_CONCURRENCY = 6");
+-    expect(sync).toContain("extractImageUrls(pageHtml)");
++    // since round 57 the page's images are read from the POST BODY only —
++    // never from the header, sidebar, profile or comments furniture
++    expect(sync).toContain("extractImageUrls(postBodyHtml(pageHtml))");
+     // the entry thumbnail stays as a last-resort source
+     expect(sync).toContain("entry.media$thumbnail");
+   });
+@@ -40,7 +42,9 @@ describe("round 55 — one blog, and the images come from the post pages", () =>
+       "omkarsamithi.blogspot.com",
+       "2026-10-15T00:00:00.000Z",
+       async () =>
+-        '<img src="https://blogger.googleusercontent.com/img/aaa/w640-h426/page.jpg">'
++        '<div class="post-body entry-content">' +
++        '<img src="https://blogger.googleusercontent.com/img/aaa/w640-h426/page.jpg">' +
++        "</div>"
+     );
+     expect(rows.map((r) => r.pos)).toEqual([0, 1, 2]);
+     expect(rows[0].url).toContain("/s1600/page.jpg");
+diff --git a/tests/round57-post-body.test.js b/tests/round57-post-body.test.js
+new file mode 100644
+index 0000000..91f725e
+--- /dev/null
++++ b/tests/round57-post-body.test.js
+@@ -0,0 +1,125 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++import {
++  extractImageUrls,
++  postBodyHtml,
++  postsToImageRows,
++} from "../api/gallery-sync.js";
++
++const sync = readFileSync(new URL("../api/gallery-sync.js", import.meta.url), "utf8");
++
++/* A faithful miniature of the real post page the owner reported (round 57):
++   the blog's header logo, a sidebar widget and the profile photo — which on
++   this blog is the Omkar logo itself — sit BEFORE the body; the body holds
++   two real photographs; the footer and the comments (two 72px avatars) come
++   AFTER it. Nothing but the two real photographs may reach the table. */
++const HEADER_IMG =
++  "https://blogger.googleusercontent.com/img/a/AVvXsEhG-header=s60";
++const SIDEBAR_IMG =
++  "https://blogger.googleusercontent.com/img/a/AVvXsEiC-sidebar=s600";
++const PROFILE_IMG =
++  "https://blogger.googleusercontent.com/img/b/R29vZ2xl/PROF/s220/Omkar%20Logo%20Final%20Transparent.png";
++const REAL_1 =
++  "https://blogger.googleusercontent.com/img/b/R29vZ2xl/REAL1/w640-h426/DSC02368.JPG";
++const REAL_2 =
++  "https://blogger.googleusercontent.com/img/b/R29vZ2xl/REAL2/w640-h426/DSC02369.JPG";
++const AVATAR_1 =
++  "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AV1/w72-h72-p-k-no-nu/DSC_8083.JPG";
++const AVATAR_2 =
++  "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AV2/w72-h72-p-k-no-nu/ON2018128.jpg";
++
++const PAGE = [
++  `<img alt="Omkar Samithi" id="Header1_headerimg" src="${HEADER_IMG}" style="display: block">`,
++  `<img id="Image1_img" src="${SIDEBAR_IMG}" width="300">`,
++  `<img alt="My photo" class="profile-img" src="${PROFILE_IMG}" height="80" width="80">`,
++  '<div class="post-body entry-content" id="post-body-1">',
++  `<img src="${REAL_1}">`,
++  "<p>ನೆರೆದಿದ್ದ ಕಲಾಭಿಮಾನಿಗಳೆಲ್ಲರೂ ಮುಖದಲ್ಲಿ ತೃಪ್ತಿಯ ಮಂದಹಾಸ…</p>",
++  `<img src="${REAL_2}">`,
++  "</div>",
++  '<div class="post-footer">',
++  `<img src="${AVATAR_1}" border="0">`,
++  `<img src="${AVATAR_2}" border="0">`,
++  "</div>",
++].join("\n");
++
++describe("round 57 — only the post body's photographs are gallery material", () => {
++  it("cuts the page down to the post body", () => {
++    expect(extractImageUrls(postBodyHtml(PAGE))).toEqual([REAL_1, REAL_2]);
++  });
++
++  it("refuses to guess when the markers are missing", () => {
++    expect(postBodyHtml("")).toBe("");
++    expect(postBodyHtml("<html><body>no markers here</body></html>")).toBe("");
++  });
++
++  it("keeps working when the end marker is missing", () => {
++    const noFooter = PAGE.slice(0, PAGE.indexOf('<div class="post-footer">'));
++    expect(extractImageUrls(postBodyHtml(noFooter))).toEqual([REAL_1, REAL_2]);
++  });
++
++  it("stores the body's photographs and nothing else", async () => {
++    const thumb =
++      "https://blogger.googleusercontent.com/img/b/R29vZ2xl/TH/s72-w640-h426-c/DSC02368.JPG";
++    const rows = await postsToImageRows(
++      [
++        {
++          title: "ಓಂಕಾರ ನಾದಾಮೃತ ೨೦೨೬",
++          url: "https://omkarsamithi.blogspot.com/2026/10/blog-post.html",
++          published: "2026-10-02T00:00:00Z",
++          html: "",
++          thumb,
++        },
++      ],
++      "omkarsamithi.blogspot.com",
++      "2026-10-17T00:00:00.000Z",
++      async () => PAGE
++    );
++    const urls = rows.map((r) => r.url);
++    // the two real photographs, normalized to full size…
++    expect(urls[0]).toContain("/s1600/DSC02368.JPG");
++    expect(urls[1]).toContain("/s1600/DSC02369.JPG");
++    // …and the feed thumbnail (its s72-w640-h426-c form is a real picture,
++    // so the junk sieve must let it through)
++    expect(urls).toContain(thumb);
++    expect(rows).toHaveLength(3);
++    // no logo, no widget, no profile, no avatar — by any of their signatures
++    for (const u of urls) {
++      expect(u).not.toContain("header=s60");
++      expect(u).not.toContain("sidebar=s600");
++      expect(u).not.toContain("s220");
++      expect(u).not.toContain("w72-h72-p-k-no-nu");
++      expect(u).not.toContain("Logo");
++    }
++    expect(rows[0].thumb_url).toContain("/s480/DSC02368.JPG");
++  });
++
++  it("sieves an avatar hidden INSIDE the body too", async () => {
++    const trapped = PAGE.replace(
++      `<img src="${REAL_2}">`,
++      `<img src="${AVATAR_2}"><img src="${REAL_2}">`
++    );
++    const rows = await postsToImageRows(
++      [
++        {
++          title: "Post",
++          url: "https://omkarsamithi.blogspot.com/2026/10/x.html",
++          published: "2026-10-02T00:00:00Z",
++          html: "",
++          thumb: "",
++        },
++      ],
++      "omkarsamithi.blogspot.com",
++      "2026-10-17T00:00:00.000Z",
++      async () => trapped
++    );
++    expect(rows).toHaveLength(2);
++    expect(rows.some((r) => r.url.includes("w72-h72-p-k-no-nu"))).toBe(false);
++  });
++
++  it("is wired into the sync", () => {
++    expect(sync).toContain("export function postBodyHtml(pageHtml)");
++    expect(sync).toContain("extractImageUrls(postBodyHtml(pageHtml))");
++    expect(sync).toContain("if (JUNK_URL.test(src)) continue;");
++  });
++});
+-- 
+2.39.5
+

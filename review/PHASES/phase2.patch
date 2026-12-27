@@ -1,0 +1,738 @@
+From 940b8c0c5fefac564935df2fc450fb1f0d164c8d Mon Sep 17 00:00:00 2001
+From: Omkar App Delivery <delivery@omkar.local>
+Date: Sun, 6 Dec 2026 11:26:35 +0000
+Subject: [PATCH 2/4] phase 2: gate the arena preview path, pin the deploy CLI,
+ tighten the CSP
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. AN ARENA PUSH NOW VERIFIES BEFORE ITS PREVIEW DEPLOYS
+
+   deploy-vercel.yml has three triggers and had two gate jobs. ci-gate is gated
+   to `workflow_run` on main, dispatch-verify to `workflow_dispatch` — so an
+   `arena/**` push skipped BOTH, and the deploy job's `always()` (which exists so
+   skipped dependencies do not block a deploy) let it straight through. A preview
+   is not production, but it is a public URL handed to a reviewer, built from the
+   least-reviewed branch in the repo, and it could come from a commit that did not
+   compile.
+
+   New `arena-verify` job: same five steps as dispatch-verify (npm ci, lint,
+   tests, build, `node --check public/sw.js`), same `timeout-minutes: 20`, and
+   deploy's `needs` and `if` gained a third explicit `needs.arena-verify.result
+   == 'success'` clause. The three triggers and three gates now pair off exactly
+   one to one and there is no ungated route left. Still a preview: DEPLOY_REF is
+   the arena branch name, never main, so --prod is not passed.
+
+   Why a third job rather than widening ci.yml: ci.yml's workflow name `CI` and
+   job id `verify` are load-bearing — the deploy gate matches on the name and
+   branch protection matches on the check — and adding `arena/**` to its push
+   trigger would have produced a second required-status-check run per push and
+   dragged the production `workflow_run` listener into scope for branches it must
+   never see. Adding a job here is the additive change: no existing name, id or
+   `if` moved. THIS IS USER-VISIBLE in the Actions tab: an arena push now runs
+   four jobs instead of two, takes longer, and a red lint/test/build means no
+   preview URL at all — which is the point.
+
+2. THE VERCEL CLI IS PINNED
+
+   `npm install -g vercel@latest` → `vercel@66.6.0`, published 2026-11-20, i.e.
+   15 days before this change. That is the NEWEST stable satisfying the
+   two-week soak: 67.0.0 is 2026-11-25, 68.0.0 is 2026-11-27 and every 68.x
+   through the current 68.6.0 landed 2026-11-27..2026-12-03, all inside the
+   window; `-snapshot-` prereleases excluded. Version, publish date, the lookup
+   command and the reasoning are in a comment at the install step, and
+   tests/ci-workflow.test.js now fails if it drifts back to `@latest`, if the pin
+   is not an exact `major.minor.patch`, or if the stated date and stated version
+   stop appearing together.
+
+   Accepted consequence, recorded in the comment: this is two majors behind what
+   `@latest` resolves to today, so the deploy output's shape reverts to the
+   pre-68 layout. The round-79 URL extraction already tolerates both (last
+   standalone https:// line, falling back to any *.vercel.app URL in the output),
+   so the pin does not resurrect the bug that round fixed. The workflow's own
+   round-79 comment is the proof `@latest` was never hypothetical: CLI 68 started
+   appending hint lines after the deployment URLs and broke "last line is the
+   URL".
+
+3. CSP: ONE DEAD PERMISSION REMOVED, ONE HEADER ADDED
+
+   `https://www.googleapis.com` came out of script-src. It had been there since
+   round 56, when the blog's feed was loaded as JSONP — as a <script>. The JSONP
+   feed is long retired. The search that proves it: index.html has exactly one
+   <script src> and it is the local module entry (/src/main.jsx); exactly one
+   script is created dynamically and its .src is
+   googletagmanager.com/gtag/js?id=G-NKV9DZ5W9B (index.html:41-43); there is no
+   <iframe, no youtube.com/iframe_api and no YT.Player anywhere in index.html,
+   src/ or public/. The only remaining uses of the host are fetch() — three sites
+   in src/utils/youtube.js and one server-side in
+   supabase/functions/push-send/index.ts, which no browser policy governs at all.
+   So googleapis belongs in connect-src, where it already was and where it stays.
+   The script-src entry was permission for a compromised or injected inline
+   script to pull and run code from that host, buying nothing.
+
+   script-src keeps 'self', its four sha256 hashes and
+   https://www.googletagmanager.com, which is the one host the page really loads
+   a script from. round79's hash recomputation is untouched.
+
+   Added `Permissions-Policy: camera=(), microphone=(), geolocation=(),
+   payment=(), usb=()` on the catch-all route. `feature=()` denies every origin
+   including this one; `feature=*` or `feature=(self)` would not, and reads
+   almost the same at a glance, so the tests assert the exact value. Measured
+   before adding: zero hits for geolocation, getCurrentPosition, mediaDevices,
+   camera, microphone, PaymentRequest and usb across src/, index.html, public/
+   and api/; the single `payment` hit is prose in src/data/content.js:172 ("No
+   payment is taken on this site"), which makes the denial accurate rather than
+   merely harmless. The only permission-adjacent API in use is
+   navigator.clipboard for the copy button, governed by clipboard-write, which is
+   deliberately not among the five. The footer's directions links are ordinary
+   https:// map URLs and need no permission from this origin.
+
+TESTS. tests/csp-coverage.test.js gains two suites. The script-src one DERIVES
+the allowed hosts from the scripts index.html can load and asserts set equality
+in both directions, so a host the page needs and is missing fails just as a host
+nothing loads fails — that is what stops dead permission accumulating round after
+round. The Permissions-Policy suite derives the `navigator.<api>` set from the
+shipped source and fails if any API it actually calls appears in the denied
+list, then asserts the list has exactly five entries so the derivation cannot go
+vacuous.
+
+tests/round56-strip-scale-csp.test.js PINNED THE DEFECT — it demanded
+`scriptSrc` contain googleapis — so its assertion was inverted and its comment
+rewritten to say why the host moved rather than silently changing the test.
+
+tests/ci-workflow.test.js: `deployJob.needs` is now the three-element list, the
+arena clause is asserted, and two new suites compare arena-verify against
+dispatch-verify by EQUALITY (step names, actions used and run scripts) so the two
+gates cannot drift, and pin the CLI version, its exact-version shape and its
+stated publish date. The date assertion reads the comment with each line's `#`
+and indentation stripped and the prose re-joined, because a YAML comment wraps at
+the column limit and demanding the words on one line would fail a reflowed
+comment that says exactly the same thing.
+
+Mutations checked, each caught: googleapis back into script-src (4 tests),
+Permissions-Policy deleted (6), Permissions-Policy written as `(self)` (1), CLI
+back to `@latest` (2), arena clause removed from deploy's `if` (1).
+
+README.md: the deployment table gains a "checks that run first" column and says
+every route is gated; a CSP section documents the four hashes, the
+directive-matches-the-fetch rule and the five denied permissions; the local-CLI
+paragraph now says plainly that the pin is CI-only and does not change what
+`npm run deploy` uses. Two inaccuracies fixed while in there: the workflow does
+not run "on every push" (three triggers), and the table claimed any branch got a
+preview when `branches: ['arena/**']` is the whole trigger list.
+---
+ .github/workflows/deploy-vercel.yml   |  97 +++++++++++++++--
+ README.md                             |  71 +++++++++++--
+ tests/ci-workflow.test.js             | 134 +++++++++++++++++++++++-
+ tests/csp-coverage.test.js            | 144 ++++++++++++++++++++++++++
+ tests/round56-strip-scale-csp.test.js |  24 ++++-
+ vercel.json                           |   6 +-
+ 6 files changed, 446 insertions(+), 30 deletions(-)
+
+diff --git a/.github/workflows/deploy-vercel.yml b/.github/workflows/deploy-vercel.yml
+index d9f263f..23724ae 100644
+--- a/.github/workflows/deploy-vercel.yml
++++ b/.github/workflows/deploy-vercel.yml
+@@ -10,7 +10,12 @@ name: Deploy to Vercel
+ #                         only when every gate condition below holds.
+ #                         Failed, cancelled or timed-out CI ⇒ gate skipped
+ #                         ⇒ deploy refuses to run.
+-#   push to arena/**    → preview deployment, ungated, exactly as before.
++#   push to arena/**    → preview deployment, but GATED now (phase 2): the
++#                         arena-verify job runs the same lint → tests → build →
++#                         service-worker-syntax checks ci.yml runs for main, and
++#                         the preview deploys only if it reported success. It is
++#                         still a PREVIEW: DEPLOY_REF is the arena branch, never
++#                         "main", so --prod is not passed.
+ #   manual dispatch     → runs its own verify job (lint → tests → build)
+ #                         first; deploy needs that job's success.
+ #
+@@ -38,11 +43,22 @@ name: Deploy to Vercel
+ #
+ # Skipped-dependency semantics (important): GitHub implicitly ANDs
+ # `success()` into a job `if` that names no status function, and `success()`
+-# is FALSE when any `needs` job was skipped. Arena pushes skip BOTH gate
+-# jobs, so the deploy job must carry an explicit `always()` and then gate
+-# itself on exact `needs.*.result` values — otherwise previews would never
+-# deploy. `always()` is safe here because every privileged path still
+-# requires an explicit `== 'success'` result below.
++# is FALSE when any `needs` job was skipped. Each of the three triggers skips
++# the two gate jobs that belong to the other triggers, so the deploy job must
++# carry an explicit `always()` and then gate itself on exact `needs.*.result`
++# values — otherwise nothing would ever deploy. `always()` is safe here because
++# every path, including the arena preview path since phase 2, requires an
++# explicit `== 'success'` result below. There is no ungated route left: the
++# three triggers and the three gate jobs now pair off exactly one to one.
++#
++# Why a THIRD verify job rather than reusing ci.yml: ci.yml's `on:` is
++# `push: branches: [main]` and `pull_request`, so it does not fire for an arena
++# branch push, and its job id `verify` plus workflow name `CI` are load-bearing
++# (the deploy gate matches on the name, and branch protection matches on the
++# check). Widening ci.yml's trigger instead would have made every arena push
++# produce a second required-status-check run and would have put the production
++# gate's `workflow_run` listener in scope for branches it must never see.
++# Adding a job here is the additive change: no existing name, id or `if` moves.
+ #
+ # One-time setup: add a VERCEL_TOKEN repository secret
+ # (Settings → Secrets and variables → Actions), created at
+@@ -138,6 +154,47 @@ jobs:
+       - name: Service worker syntax
+         run: node --check public/sw.js
+ 
++  # ── Arena preview path ────────────────────────────────────────────────
++  # Phase 2. An arena push used to deploy a preview with nothing verified
++  # behind it: both gate jobs above are skipped for this trigger, and the
++  # deploy job's `always()` let it straight through. A preview is not
++  # production, but it is a public URL built from an unreviewed branch, and it
++  # is the URL a reviewer is handed — so it now runs the same checks ci.yml
++  # runs for main, on the same github.sha the deploy job checks out.
++  arena-verify:
++    name: Arena preview verification (lint + tests + build)
++    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')
++    runs-on: ubuntu-latest
++    # Same work as ci.yml's verify job, so the same ceiling. A timeout reports
++    # 'failure', which the deploy gate below refuses — a hung verify can never
++    # become a preview.
++    timeout-minutes: 20
++    steps:
++      - uses: actions/checkout@v5
++
++      - uses: actions/setup-node@v5
++        with:
++          node-version: 22
++          cache: npm
++
++      - name: Install (locked)
++        run: npm ci
++
++      - name: Lint
++        run: npm run lint
++
++      - name: Unit tests
++        run: npm test
++
++      - name: Production build
++        run: npm run build
++
++      # Same reason as dispatch-verify: public/sw.js is copied into dist
++      # verbatim and never parsed, so a syntax error passes lint and build and
++      # ships a worker that silently fails to register.
++      - name: Service worker syntax
++        run: node --check public/sw.js
++
+   # ── Deploy ────────────────────────────────────────────────────────────
+   # `always()` defeats the implicit success() that would skip this job when
+   # both gate jobs are skipped (arena pushes). Each privileged path then
+@@ -146,11 +203,11 @@ jobs:
+   # satisfy it.
+   deploy:
+     name: Build & deploy
+-    needs: [ci-gate, dispatch-verify]
++    needs: [ci-gate, dispatch-verify, arena-verify]
+     if: >
+       always() &&
+       (
+-        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/')) ||
++        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/arena/') && needs.arena-verify.result == 'success') ||
+         (github.event_name == 'workflow_run' && needs.ci-gate.result == 'success') ||
+         (github.event_name == 'workflow_dispatch' && needs.dispatch-verify.result == 'success')
+       )
+@@ -185,8 +242,30 @@ jobs:
+         with:
+           node-version: 22
+ 
++      # Phase 2: PINNED, and the pin is deliberate.
++      #
++      # `vercel@latest` meant an upstream publish could change what this
++      # workflow does between two commits of this repository, with no diff here
++      # and no way to reproduce a past deploy. The round-79 comment further down
++      # is the proof it is not hypothetical: Vercel CLI 68 started appending
++      # hint lines after the deployment URLs, which broke the "last line is the
++      # URL" assumption and needed a fix in this file.
++      #
++      # Version chosen: 66.6.0, published 2026-11-20 (npm registry, `npm view
++      # vercel time`), i.e. 15 days before this change on 2026-12-05 — past the
++      # two-week soak the owner asked for. It is the NEWEST stable release that
++      # satisfies that: 67.0.0 is 2026-11-25 and 68.0.0 is 2026-11-27, and every
++      # 68.x through the current 68.6.0 was published 2026-11-27..2026-12-03,
++      # all inside the window. Snapshots (68.7.0-snapshot-*) are excluded.
++      #
++      # Consequence to accept knowingly: this is two majors BEHIND the 68.6.0
++      # that `@latest` resolves to today, so the deploy output's shape reverts
++      # to the pre-68 layout. The URL extraction below already tolerates both —
++      # it takes the last standalone https:// line and falls back to the first
++      # *.vercel.app URL anywhere in the output — so it is not the round-79
++      # assumption coming back. Bump this pin deliberately, one commit at a time.
+       - name: Install Vercel CLI
+-        run: npm install -g vercel@latest
++        run: npm install -g vercel@66.6.0
+ 
+       - name: Verify Vercel token
+         run: |
+diff --git a/README.md b/README.md
+index b358c6f..494415a 100644
+--- a/README.md
++++ b/README.md
+@@ -194,15 +194,56 @@ photos are still saved as `.jpg` — hotlinks go away either way. The same
+ 
+ The app is configured for **auto-deployment to Vercel**. Production is **https://omkarsamithi.com** — the old `omkar-app.vercel.app` address permanently redirects to it (`redirects` in `vercel.json`), so the apex domain is the one canonical host for search engines, link previews, analytics and the PWA.
+ 
+-**How it works** — [`.github/workflows/deploy-vercel.yml`](.github/workflows/deploy-vercel.yml) runs on every push:
+-
+-| Push target | Deployment |
+-|---|---|
+-| `main` | 🟢 **Production** → `omkarsamithi.com` |
+-| `arena/**` (or any other branch) | 🟡 Preview deployment |
+-| manual (`workflow_dispatch`) | Runs from the Actions tab |
+-
+-Build settings live in [`vercel.json`](vercel.json) (framework: Vite → `npm run build` → `dist/`, plus cache-control headers for the service worker and security headers), so Vercel's native Git integration works out of the box too if you prefer connecting the repo in the dashboard instead of using Actions.
++**How it works** — [`.github/workflows/deploy-vercel.yml`](.github/workflows/deploy-vercel.yml) has three triggers: a push to `arena/**`, the completion of the `CI` workflow on `main`, and a manual run:
++
++| Push target | Checks that run first | Deployment |
++|---|---|---|
++| `main` | the whole `CI` workflow (`ci.yml`), via `workflow_run` | 🟢 **Production** → `omkarsamithi.com` |
++| `arena/**` | the same lint → tests → build → service-worker-syntax checks, in the `arena-verify` job | 🟡 Preview deployment |
++| manual (`workflow_dispatch`) | re-verified in-workflow (`dispatch-verify`) | Runs from the Actions tab |
++
++Every route is gated: a push that fails lint, tests or the build produces **no
++deployment at all**. The `arena-verify` job is the newest of the three — an
++`arena/**` push used to skip both production gates (their `if` conditions belong
++to the other two triggers) and the deploy job's `always()` let it straight
++through, so a public preview URL could be built from a branch that did not even
++compile. It is still a *preview*: `DEPLOY_REF` is the arena branch name, never
++`main`, so `--prod` is not passed.
++
++The trigger list is `branches: ['arena/**']` exactly — a push to some other
++branch (`feature/x`, `fix/y`) runs no preview deployment. That was always true;
++this table used to say "or any other branch" and was wrong.
++
++Build settings live in [`vercel.json`](vercel.json) (framework: Vite → `npm run build` → `dist/`, plus cache-control headers for the service worker and the security headers), so Vercel's native Git integration works out of the box too if you prefer connecting the repo in the dashboard instead of using Actions.
++
++The security headers on the catch-all route are `Content-Security-Policy`,
++`Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`,
++`Referrer-Policy` and `Permissions-Policy`. Two things about the CSP are worth
++knowing before editing it:
++
++- **`script-src` carries four `sha256-` hashes**, one per executable inline
++  `<script>` in `index.html`, and no `'unsafe-inline'`. Editing an inline script
++  invalidates its hash and the page stops running it.
++  `tests/round79-csp-seo.test.jsx` recomputes the hashes from `index.html`, so
++  the two files cannot drift silently — but that test tells you *after* the
++  fact, so re-derive the hashes as part of the edit. The `application/ld+json`
++  block is data, not script, and must not be hashed.
++- **A host belongs in the directive that matches how it is reached.**
++  `https://www.googleapis.com` is the YouTube Data API and the site reaches it
++  with `fetch()`, so it sits in `connect-src`. It used to sit in `script-src` as
++  well, left over from when the blog feed was loaded as JSONP, and that entry
++  was pure dead permission: a compromised inline script could have pulled and
++  run code from it. `tests/csp-coverage.test.js` now derives the `script-src`
++  host list from the scripts `index.html` actually loads, so a stale entry fails
++  the suite instead of accumulating.
++
++`Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`
++switches off five browser APIs this site never calls — there is no
++`navigator.geolocation`, `mediaDevices`, `PaymentRequest` or USB access anywhere
++in `src/`, `index.html` or `public/`. The footer's directions links are ordinary
++`https://` map URLs and need no permission from this origin, and the
++copy-to-clipboard button uses `navigator.clipboard`, which is governed by
++`clipboard-write` and is deliberately *not* among the five denied.
+ 
+ **One-time setup** (only needed for the GitHub Actions route):
+ 
+@@ -220,6 +261,14 @@ npm run deploy          # production (vercel deploy --prod)
+ npm run deploy:preview  # preview deployment
+ ```
+ 
++These use whatever Vercel CLI you have installed locally, and are **not**
++affected by the version pinned in the workflow. CI installs `vercel@66.6.0`
++(published 2026-11-20) rather than `vercel@latest`, so an upstream publish can
++no longer change what a deploy does between two commits of this repository —
++the pin, its publish date and the reasoning are in a comment next to the install
++step, and `tests/ci-workflow.test.js` fails if it drifts back to `@latest` or if
++the stated date stops matching the stated version.
++
+ ## Project structure
+ 
+ ```
+@@ -258,9 +307,9 @@ tests/                      # vitest suite: every round's rulings, pinned
+ public/
+ ├── manifest.webmanifest    # PWA manifest
+ └── sw.js                   # offline-capable service worker
+-vercel.json                 # Vercel build config (Vite → dist/)
++vercel.json                 # Vercel build config (Vite → dist/), cache rules and every security header
+ .github/workflows/
+-└── deploy-vercel.yml       # auto-deploy pipeline (main → prod, branches → preview)
++└── deploy-vercel.yml       # auto-deploy pipeline (main → prod, arena/** → preview, both verified first)
+ ```
+ 
+ ## Content updates
+diff --git a/tests/ci-workflow.test.js b/tests/ci-workflow.test.js
+index fe6325a..9b2463e 100644
+--- a/tests/ci-workflow.test.js
++++ b/tests/ci-workflow.test.js
+@@ -181,14 +181,22 @@ describe("charter A phase 2 (CI/CD) — production still deploys only when verif
+   });
+ 
+   it("deploys only behind a gate that reported exactly success", () => {
+-    expect(deployJob.needs).toEqual(["ci-gate", "dispatch-verify"]);
+-    // `always()` is what lets an arena push skip both gates and still deploy a
+-    // preview; the two privileged paths must therefore name 'success' exactly.
++    // Three triggers, three gate jobs, paired one-to-one since phase 2: an arena
++    // push skips the two production gates, a workflow_run skips the other two.
++    expect(deployJob.needs).toEqual([
++      "ci-gate",
++      "dispatch-verify",
++      "arena-verify",
++    ]);
++    // `always()` is what lets a job whose siblings were SKIPPED still run; it is
++    // also what would let an ungated path through, so every one of the three
++    // clauses must name 'success' explicitly. There is no clause left that does
++    // not — which is exactly what the arena suite below pins.
+     expect(deployJob.if).toContain("always()");
+     expect(deployJob.if).toContain("needs.ci-gate.result == 'success'");
+     expect(deployJob.if).toContain("needs.dispatch-verify.result == 'success'");
++    expect(deployJob.if).toContain("needs.arena-verify.result == 'success'");
+   });
+-
+   it("passes --prod if and only if the deployment ref is main", () => {
+     const script = runScripts(deployJob);
+     expect(script).toContain('if [ "$DEPLOY_REF" = "main" ]; then EXTRA="--prod"; fi');
+@@ -209,3 +217,121 @@ describe("charter A phase 2 (CI/CD) — production still deploys only when verif
+     expect(script).not.toMatch(/echo\s+"\$\{?VERCEL_TOKEN\}?"/);
+   });
+ });
++
++/* ---- phase 2: the arena preview path is no longer ungated ------------------
++
++   Before this, an arena push deployed a public preview URL with nothing
++   verified behind it. Both gate jobs are `if`-gated to the OTHER triggers, so
++   they were skipped, and the deploy job's `always()` — which exists precisely
++   so skipped dependencies do not block a deploy — let it straight through. The
++   fix is a third gate job that runs the same checks ci.yml runs for main, and a
++   third explicit `== 'success'` in the deploy job's `if`. */
++
++describe("charter A phase 2 (CI/CD) — an arena push verifies before its preview deploys", () => {
++  const arena = deploy.jobs["arena-verify"];
++
++  it("has the job at all, gated to an arena branch push only", () => {
++    expect(arena, "no arena-verify job").toBeTruthy();
++    expect(arena.if).toContain("github.event_name == 'push'");
++    expect(arena.if).toContain("refs/heads/arena/");
++    // A push to main must not run it twice: the workflow_run gate already covers
++    // main, and ci.yml runs the same checks for it.
++    expect(arena.if).not.toContain("workflow_run");
++    expect(arena.if).not.toContain("workflow_dispatch");
++  });
++
++  it("runs the same checks the production paths run, in the same order", () => {
++    /* Equality against dispatch-verify rather than a restated list, so the two
++       gates cannot silently drift: adding a check to one and not the other
++       fails here. Compared on step names AND on the actions used, because the
++       names are what a human reads in the run summary and the actions are what
++       actually executes. */
++    const prod = deploy.jobs["dispatch-verify"];
++    expect(stepNames(arena)).toEqual(stepNames(prod));
++    expect(arena.steps.map((s) => s.uses).filter(Boolean)).toEqual(
++      prod.steps.map((s) => s.uses).filter(Boolean)
++    );
++    expect(runScripts(arena)).toEqual(runScripts(prod));
++    expect(runScripts(arena)).toContain("npm ci");
++    expect(runScripts(arena)).toContain("npm run lint");
++    expect(runScripts(arena)).toContain("npm test");
++    expect(runScripts(arena)).toContain("npm run build");
++    // The one check lint and build both miss, for the same reason it is on both
++    // other gates: public/sw.js is copied into dist verbatim and never parsed.
++    expect(runScripts(arena)).toContain("node --check public/sw.js");
++  });
++
++  it("verifies the commit the preview deploys, not a branch tip", () => {
++    // deploy checks out github.event.workflow_run.head_sha || github.sha; for an
++    // arena push that resolves to github.sha, which is what this job ran on.
++    expect(deployText).toContain("github.event.workflow_run.head_sha || github.sha");
++  });
++
++  it("cannot hang the pipeline into a deploy", () => {
++    // A timed-out job reports 'failure', and the deploy gate requires 'success',
++    // so a hung verify can never become a preview. The ceiling must be a number
++    // (the repo-wide check above asserts it exists for every job in both files).
++    expect(typeof arena["timeout-minutes"]).toBe("number");
++    expect(arena["timeout-minutes"]).toBe(deploy.jobs["dispatch-verify"]["timeout-minutes"]);
++  });
++
++  it("stays a preview: an arena ref never becomes --prod", () => {
++    const deployRef = deployText.match(/DEPLOY_REF\s*=\s*"?([^"\n]+)/);
++    expect(deployRef, "no DEPLOY_REF").toBeTruthy();
++    expect(runScripts(deploy.jobs.deploy)).toContain(
++      'if [ "$DEPLOY_REF" = "main" ]; then EXTRA="--prod"; fi'
++    );
++  });
++});
++
++/* ---- phase 2: the Vercel CLI is pinned ------------------------------------ */
++
++describe("charter A phase 2 (CI/CD) — the deploy tool cannot change underneath a commit", () => {
++  const installs = [...deployText.matchAll(/npm install -g (\S+)/g)].map((m) => m[1]);
++
++  it("pins an exact version, and never resolves @latest", () => {
++    expect(installs.length, "the workflow installs no global CLI").toBeGreaterThan(0);
++    for (const spec of installs) {
++      expect(spec).not.toContain("@latest");
++      expect(spec, `${spec} is not an exact version`).toMatch(/^vercel@\d+\.\d+\.\d+$/);
++    }
++  });
++
++  it("states the pinned version's publish date in a comment, as required", () => {
++    /* The date is not decoration: the pin's whole justification is "published at
++       least two weeks before this change", and that is only checkable if the
++       date is written down next to the version. Both the version and the date
++       are asserted together so a bump that forgets to re-check the age fails. */
++    const pin = installs.find((s) => s.startsWith("vercel@"));
++    expect(deployText).toContain(pin);
++    /* The comment ABOVE the install step, with each line's `#` and indentation
++       stripped and the result re-joined on single spaces — because prose in a
++       YAML comment wraps at the column limit, and an assertion that demanded the
++       words on one line would fail on a reflowed comment that says exactly the
++       same thing. Matching the reflowed text is matching the sentence. */
++    const before = deployText.slice(
++      Math.max(0, deployText.indexOf(pin) - 2500),
++      deployText.indexOf(pin)
++    );
++    const prose = before
++      .split("\n")
++      .map((line) => line.replace(/^\s*(?:-\s+)?#\s?/, ""))
++      .join(" ")
++      .replace(/\s+/g, " ");
++    expect(prose).toMatch(/published \d{4}-\d{2}-\d{2}/);
++    expect(prose).toMatch(/npm view vercel time/);
++    // and the date written down must be the date of the version actually pinned
++    expect(prose).toContain(pin.replace("vercel@", ""));
++  });
++
++  it("keeps the URL extraction tolerant of both output layouts", () => {
++    /* The reason 68.x mattered at all: round 79 fixed a "last line is the URL"
++       assumption after CLI 68 started appending hint lines. Pinning to 66.6.0
++       returns to the older layout, so the fix must not be undone by the pin —
++       the extraction still takes the last standalone https:// line and still
++       falls back to any *.vercel.app URL in the output. */
++    const script = runScripts(deploy.jobs.deploy);
++    expect(script).toContain("vercel.app");
++    expect(script).toMatch(/https:\/\/[^\s"']*/);
++  });
++});
+diff --git a/tests/csp-coverage.test.js b/tests/csp-coverage.test.js
+index 56cd602..a47fb18 100644
+--- a/tests/csp-coverage.test.js
++++ b/tests/csp-coverage.test.js
+@@ -229,3 +229,147 @@ describe("charter A phase 2 (CSP) — the hardening that must not regress", () =
+     expect(catchAll.source).toBe("/(.*)");
+   });
+ });
++
++/* ---- phase 2: script-src is DERIVED from the scripts the page can load -----
++
++   The same idea as the img-src and connect-src suites above, applied to the
++   directive that had never been checked this way. script-src is the one place
++   where a stale entry is actively dangerous rather than merely untidy: an
++   over-broad host there means a compromised or injected inline script can pull
++   and run code from that host.
++
++   `https://www.googleapis.com` had sat in script-src since round 56, when the
++   blog's feed was loaded as JSONP — that is, as a <script>. The JSONP feed is
++   long retired. The YouTube Data API is now reached with fetch() from three
++   sites in src/utils/youtube.js, and server-side from
++   supabase/functions/push-send/index.ts, which no browser policy governs at
++   all. The entry was therefore dead permission.
++
++   The search that proved it, and that this suite now keeps proving: index.html
++   has exactly one <script src> and it is the local module entry; exactly one
++   script is created dynamically, and its .src is googletagmanager.com/gtag/js;
++   and there is no iframe, no youtube.com/iframe_api and no YT.Player anywhere
++   in index.html, src/ or public/. */
++
++/** Every external URL the page loads AS A SCRIPT, derived from index.html. */
++const scriptUrls = [
++  ...html.matchAll(/<script[^>]*\ssrc=["']([^"']+)["']/g),
++  ...html.matchAll(/^\s*(?:\w+\.)?src\s*=\s*["'](https?:\/\/[^"']+)["']/gm),
++]
++  .map((m) => m[1])
++  .filter((u) => /^https?:\/\//.test(u));
++
++const scriptHosts = [...new Set(scriptUrls.map((u) => new URL(u).origin))];
++const scriptSrcHosts = directives["script-src"].filter((s) =>
++  s.startsWith("https://")
++);
++const scriptSrcHashes = directives["script-src"].filter((s) =>
++  s.startsWith("'sha256-")
++);
++
++describe("phase 2 — script-src names exactly the hosts the page loads scripts from", () => {
++  it("finds one external script, and it is the analytics loader", () => {
++    expect(scriptUrls).toHaveLength(1);
++    expect(scriptHosts).toEqual(["https://www.googletagmanager.com"]);
++  });
++
++  it("carries no external script host that nothing loads", () => {
++    /* Both directions in one assertion: a host the page needs must be allowed,
++       and a host the page never loads must not be. The second half is what
++       catches dead permission accumulating round after round. */
++    expect(scriptSrcHosts).toEqual(scriptHosts);
++  });
++
++  it("reaches the YouTube API through connect-src, not script-src", () => {
++    expect(youtube).toContain("https://www.googleapis.com/youtube/v3/");
++    expect(connectHosts).toContain("https://www.googleapis.com");
++    expect(scriptSrcHosts).not.toContain("https://www.googleapis.com");
++  });
++
++  it("embeds no video, so no player script and no frame host is owed", () => {
++    // If a YouTube iframe player is ever added this fails, and whoever adds it
++    // has to make a deliberate decision about script-src AND frame-src rather
++    // than inheriting a permission that was left behind by a retired JSONP feed.
++    for (const text of [html, youtube]) {
++      expect(text).not.toContain("youtube.com/iframe_api");
++      expect(text).not.toContain("YT.Player");
++    }
++    expect(html).not.toContain("<iframe");
++  });
++
++  it("keeps the four inline-script hashes the string edit could have disturbed", () => {
++    /* Removing a host means editing inside one very long header value, and the
++       four sha256 entries live in the same directive. round79 recomputes those
++       hashes from index.html, so this is a cheap local guard that the edit was
++       surgical: 'self' + 4 hashes + exactly 1 host. */
++    expect(directives["script-src"]).toContain("'self'");
++    expect(scriptSrcHashes).toHaveLength(4);
++    expect(scriptSrcHosts).toHaveLength(1);
++    expect(directives["script-src"]).not.toContain("'unsafe-inline'");
++  });
++});
++
++/* ---- phase 2: Permissions-Policy ------------------------------------------
++
++   Five browser APIs this site never touches, switched off for every origin
++   including this one. Cheap, and it removes the ability of any future injected
++   script to reach a camera, a microphone, a position, a payment handler or a
++   USB device from inside this origin. */
++
++const permissionsHeader = catchAll.headers.find(
++  (h) => h.key === "Permissions-Policy"
++);
++const permissions = permissionsHeader ? permissionsHeader.value : "";
++const features = Object.fromEntries(
++  permissions
++    .split(",")
++    .map((f) => f.trim())
++    .filter(Boolean)
++    .map((f) => {
++      const [name, allow] = f.split("=");
++      return [String(name).trim(), String(allow || "").trim()];
++    })
++);
++
++describe("phase 2 — the browser APIs this site never uses are switched off", () => {
++  it("sends the header on the catch-all route, not just on one path", () => {
++    expect(permissionsHeader, "no Permissions-Policy on /(.*)").toBeTruthy();
++  });
++
++  it.each(["camera", "microphone", "geolocation", "payment", "usb"])(
++    "denies %s with an empty allowlist",
++    (feature) => {
++      // `feature=()` denies every origin including this one. `feature=*` or
++      // `feature=(self)` would not, and reads almost the same at a glance —
++      // so the exact value is asserted, not the feature's presence.
++      expect(features[feature], `${feature} missing from the header`).toBe("()");
++    }
++  );
++
++  it("denies nothing the shipped source actually calls", () => {
++    /* Derived rather than restated: every `navigator.<api>` the shipped source
++       touches must still be permitted. The five denials above overlap none of
++       them — navigator.serviceWorker, navigator.clipboard, navigator.language,
++       navigator.standalone, navigator.userAgent and navigator.maxTouchPoints
++       are governed by other permissions or by none.
++
++       clipboard-write is the one worth naming out loud, because the
++       copy-to-clipboard button is a real feature and it is NOT among the five,
++       so it keeps working. geolocation=() is safe for the same reason the
++       footer's directions links are safe: they are ordinary https:// map URLs,
++       which need no permission from this origin at all. */
++    const shipped = [
++      html,
++      read("src/utils/push.js"),
++      read("src/utils/supabase.js"),
++      read("public/sw.js"),
++    ].join("\n");
++    const used = [...shipped.matchAll(/navigator\.([A-Za-z]+)/g)].map((m) => m[1]);
++    expect(used.length, "the derivation found no navigator API at all").toBeGreaterThan(0);
++    for (const api of used) {
++      expect(features[api], `navigator.${api} is used but denied`).toBeUndefined();
++    }
++    // and the check is not vacuous: the header really does carry five entries
++    expect(Object.keys(features)).toHaveLength(5);
++  });
++});
+diff --git a/tests/round56-strip-scale-csp.test.js b/tests/round56-strip-scale-csp.test.js
+index e97cd30..37579d4 100644
+--- a/tests/round56-strip-scale-csp.test.js
++++ b/tests/round56-strip-scale-csp.test.js
+@@ -14,13 +14,27 @@ const view = read("src/components/GalleryView.jsx");
+ const styles = read("src/styles.css");
+ 
+ describe("round 56 — the CSP allows the feeds it must never silently kill", () => {
+-  it("names only the feeds the page still dials (round 70)", () => {
+-    // The blog's JSONP feed is retired with the blog itself: the CSP no
+-    // longer names its host. The YouTube Data API host stays — the shelves
+-    // and the uploads feed dial it from the page.
++  it("names only the feeds the page still dials (round 70, phase 2)", () => {
++    /* The blog's JSONP feed is retired with the blog itself, so the CSP no
++       longer names its host. The YouTube Data API host stays — the shelves and
++       the uploads feed dial it from the page — but phase 2 moved it to the
++       directive that matches how it is actually reached.
++
++       This assertion used to demand googleapis in script-src, and the comment
++       above it said the host "stays" there. That was true while the feed was
++       JSONP, i.e. loaded as a <script>. Nothing loads it as a script now:
++       src/utils/youtube.js reaches the API with fetch() at three sites,
++       index.html has exactly one external script and it is gtag/js from
++       googletagmanager.com, and there is no iframe and no YouTube IFrame API
++       anywhere in the repository. So the host belongs in connect-src — where it
++       already was, and where the next test still asserts it — and its script-src
++       entry was dead permission that would have let a compromised inline script
++       pull and run anything from that host. The derivation that keeps this true
++       lives in tests/csp-coverage.test.js. */
+     const scriptSrc = vercel.match(/script-src [^;]+/)[0];
+     expect(scriptSrc).not.toContain("omkarsamithi.blogspot.com");
+-    expect(scriptSrc).toContain("https://www.googleapis.com");
++    expect(scriptSrc).not.toContain("https://www.googleapis.com");
++    expect(scriptSrc).toContain("https://www.googletagmanager.com");
+     // gallery photographs still come from the blog CDN, so img-src keeps it
+     expect(vercel).toContain("https://bp.blogspot.com");
+   });
+diff --git a/vercel.json b/vercel.json
+index 9811423..903659c 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -52,7 +52,7 @@
+       "headers": [
+         {
+           "key": "Content-Security-Policy",
+-          "value": "default-src 'self'; script-src 'self' 'sha256-LT0r/4sHNfIIRkKe+IbVA1501hzuXy37xpdu92VjWj4=' 'sha256-SoANY8gQZWuPndsp4FYGoas1YTmktPEdWMRyTkJYEWM=' 'sha256-K4hzIAfOvps1UsrNVgLfAdXqVdPprXgOExR14ycDGVo=' 'sha256-h42nYIe19PjRhMtAPRJC6kZ+u+SsVnGuHnDX3tNSaM4=' https://www.googletagmanager.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://*.blogspot.com https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com https://formspree.io https://script.google.com https://script.googleusercontent.com https://api.sheetdb.io; worker-src 'self'; manifest-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
++          "value": "default-src 'self'; script-src 'self' 'sha256-LT0r/4sHNfIIRkKe+IbVA1501hzuXy37xpdu92VjWj4=' 'sha256-SoANY8gQZWuPndsp4FYGoas1YTmktPEdWMRyTkJYEWM=' 'sha256-K4hzIAfOvps1UsrNVgLfAdXqVdPprXgOExR14ycDGVo=' 'sha256-h42nYIe19PjRhMtAPRJC6kZ+u+SsVnGuHnDX3tNSaM4=' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://*.blogspot.com https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com https://formspree.io https://script.google.com https://script.googleusercontent.com https://api.sheetdb.io; worker-src 'self'; manifest-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+         },
+         {
+           "key": "Strict-Transport-Security",
+@@ -69,6 +69,10 @@
+         {
+           "key": "Referrer-Policy",
+           "value": "strict-origin-when-cross-origin"
++        },
++        {
++          "key": "Permissions-Policy",
++          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+         }
+       ]
+     }
+-- 
+2.39.5
+

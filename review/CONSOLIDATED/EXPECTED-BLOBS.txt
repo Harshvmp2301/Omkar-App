@@ -1,0 +1,51 @@
+# Latest authorised state — 29 files (26 consolidated + tests/portability-guards.test.js
+#                                     + package.json and package-lock.json, added 2026-12-05)
+#
+# package.json / package-lock.json / vercel.json expect the npm-native result:
+#   npm pkg set engines.node=22.x   (npm appends engines AFTER devDependencies)
+#   npm install --package-lock-only (mirrors engines into the lockfile root entry)
+# A hand-edit that inserts engines elsewhere is equally valid JSON but hashes differently;
+# in that case verify by content, not by blob:
+#   node -p "JSON.stringify(require('./package.json').engines)"   -> {"node":"22.x"}
+#   node -p "require('./vercel.json').installCommand"             -> npm ci
+# Baseline dc288c0 + Charter B (B1-B7) + Charter A Phase 2 + deferred defects 2, 9, 11, 12
+#          + Windows test-portability fix (commit be3ca31)
+# Tip tree hash: NOT PUBLISHED — the owner's tree carries files this sandbox has never seen
+#                (their pre-bump package-lock.json was bf22286..., mine was c10b079...), so a
+#                whole-tree hash from my reconstruction is not a property of their repository.
+#                Per-file blob hashes below ARE portable. Verify with git rev-parse HEAD:<path>.
+#
+# THESE ARE GIT BLOB HASHES (`git rev-parse HEAD:<path>`) — the portable manifest.
+# Git normalises CRLF to LF on commit when core.autocrlf=true, so these values are
+# identical on Windows and Linux. Use verify-latest.ps1 / verify-latest.sh; they
+# compare exactly these and nothing else.
+# Format: <blob-sha1> <path>
+b17d7e2bf4f3570ace276c25d1ae8844dde230ab .github/workflows/ci.yml
+d9f263fc3764dda856ae8db1715fdf669a389954 .github/workflows/deploy-vercel.yml
+e5fd10cbf8de6f653d52fd914b23c6420ec6d126 .gitignore
+0c88e5affc727cdb6e1188d2d5a126f43a0c4671 config/README.md
+08bac5ca8b14e07ff213f683819abcaa2d089fb6 public/manifest.webmanifest
+742e34fef9613f465f17796887ddfb9b0f7afabd public/sw.js
+b6382c1c2ab286a809fee402a8728405ac081c2f src/admin/views/PushAdmin.jsx
+90e9df2fb3940a07f66117355f8ee89a04de56be src/components/Header.jsx
+e8e4f05fc4a8a1b1a1e995b78fb13203a70c3beb src/components/NotifyPanel.jsx
+bc285ab8450d613832f3f22a6dd586a96e41bb02 src/data/content.js
+7d589bd0542c871f9f4ba729b566a5cf7e631ebc src/styles.css
+13fa102c9cda1f35742a2f547d8411fbce110d22 src/utils/push-text.js
+3710f10472ffe5de7cc87326a0c0be69ea025e58 src/utils/push.js
+6b7012845dddb2e17e07b3f41b1e1fe5b309c10c supabase/functions/push-send/index.ts
+fe6325ae4ceadd443825e752e8c86e5339a4a15f tests/ci-workflow.test.js
+56cd602556700c58605adc774edbad2fad215324 tests/csp-coverage.test.js
+bb5440c7e84c755d520b00d4ac49330d655db6ff tests/deferred-defects.test.js
+9f8c12834de011ae3568287814a262b36f5c24ee tests/dom/drawer-scroll-lock.test.jsx
+b76f469a9bb2e042fcb43d3e85f75898f747a9a1 tests/dom/notify-panel-recovery.test.jsx
+279f5d2f7b93cdf45a9ffb2f789b72a02490948a tests/manifest-icons.test.js
+29d4cd98db70b44ffd64ba5edf2a4c41504ad734 tests/notification-navigation.test.js
+a9ec0672a7bd401fad1aca15a772444bbdb058d6 tests/portability-guards.test.js
+f8ebabc2bad6519368e1b6ccc41bd8a149edf234 tests/push-client-recovery.test.js
+81ab8eacdcbd856a8a1d8934ac5086c13ff2629f tests/repo-hygiene.test.js
+0d1589a84ba1934b3e8bddb27284a1a176842a16 tests/round82-safari.test.js
+723182592a5752299ffdd4883212ae5ca8a3eb26 tests/round82-sw-caching.test.js
+98114230f4eabd6590334f0fd12168be079c812f vercel.json
+3c5773aa1b00b079f8046a39a2fa606670cdc060 package.json
+8ede062887e0d186251c815bfee33ab1e9c0613c package-lock.json

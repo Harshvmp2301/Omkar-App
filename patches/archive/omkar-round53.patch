@@ -1,0 +1,106 @@
+From 6a6c11834e12bea3ecc2cc6fa1c4f6a44abffda6 Mon Sep 17 00:00:00 2001
+From: P <p@l>
+Date: Wed, 14 Oct 2026 03:54:48 +0000
+Subject: [PATCH] The Samithi's own address becomes an admin address (round 53)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The dashboard gate is, and stays, the database: a row in public.admins,
+read through RLS. Adding an admin is one insert in the Supabase SQL
+editor — the owner runs it, no code and no redeploy involved. What this
+patch carries is the repo half of the same decision:
+
+- config/apps-script.gs: ADMIN_EMAIL was the fill-me-in placeholder from
+  day one; form notifications now go to omkarsamithi@gmail.com. The
+  deployed Apps Script project needs the same one-line change plus a
+  new deployment version (the README step list says so);
+- config/README.md: step 3 no longer asks for a change that is made;
+- tests/round53-admin.test.js: guards the address, the readme, and —
+  the point that matters forever — that the security boundary stays
+  the database allowlist, never the VITE_ADMIN_EMAILS hint.
+
+Applies on top of round 49 or round 52 alike: none of these three files
+moves in any other open patch.
+---
+ config/README.md            |  4 +++-
+ config/apps-script.gs       |  5 +++--
+ tests/round53-admin.test.js | 35 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 41 insertions(+), 3 deletions(-)
+ create mode 100644 tests/round53-admin.test.js
+
+diff --git a/config/README.md b/config/README.md
+index 301c978..397e873 100644
+--- a/config/README.md
++++ b/config/README.md
+@@ -74,7 +74,9 @@ Setup, about five minutes:
+ 
+ 1. Go to [script.google.com](https://script.google.com) → **New project**.
+ 2. Delete the sample code and paste the whole of `config/apps-script.gs`.
+-3. Change `ADMIN_EMAIL` at the top to the Samithi's email address.
++3. `ADMIN_EMAIL` at the top is already the Samithi's address
++   (`omkarsamithi@gmail.com`, set in round 53); change it only if form
++   notifications should go somewhere else.
+ 4. **Deploy → New deployment → Web app.**
+    - *Execute as:* **Me**
+    - *Who has access:* **Anyone**
+diff --git a/config/apps-script.gs b/config/apps-script.gs
+index 7b02f36..c9b7365 100644
+--- a/config/apps-script.gs
++++ b/config/apps-script.gs
+@@ -29,8 +29,9 @@
+  * donations.)
+  */
+ 
+-// ⬇️ CHANGE THIS to the Samithi's email address
+-var ADMIN_EMAIL = 'REPLACE-WITH-ADMIN-EMAIL@gmail.com';
++// The Samithi's own address (round 53): form notifications land here.
++// This line was a fill-me-in placeholder since day one; now it is real.
++var ADMIN_EMAIL = 'omkarsamithi@gmail.com';
+ 
+ // The Sheet is created automatically on first use; leave this name alone or
+ // rename it to whatever you like.
+diff --git a/tests/round53-admin.test.js b/tests/round53-admin.test.js
+new file mode 100644
+index 0000000..91c1869
+--- /dev/null
++++ b/tests/round53-admin.test.js
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++
++const gs = readFileSync(new URL("../config/apps-script.gs", import.meta.url), "utf8");
++const readme = readFileSync(new URL("../config/README.md", import.meta.url), "utf8");
++const client = readFileSync(new URL("../src/admin/client.js", import.meta.url), "utf8");
++const migration = readFileSync(
++  new URL("../supabase/migrations/0001_init.sql", import.meta.url),
++  "utf8"
++);
++
++describe("round 53 — the Samithi's own address is an admin address", () => {
++  it("sends form notifications to the Samithi, not to a placeholder", () => {
++    expect(gs).toContain("var ADMIN_EMAIL = 'omkarsamithi@gmail.com';");
++    expect(gs).not.toContain("REPLACE-WITH-ADMIN-EMAIL");
++  });
++
++  it("keeps the readme honest about the address being set", () => {
++    expect(readme).toContain("omkarsamithi@gmail.com");
++    expect(readme).not.toContain("Change `ADMIN_EMAIL` at the top to the Samithi's email address.");
++  });
++
++  it("keeps the security boundary where it belongs: the database allowlist", () => {
++    // The dashboard gate is a row in public.admins, read through RLS. The
++    // VITE_ADMIN_EMAILS env var is only a friendlier pre-round-trip hint;
++    // if anyone ever makes it the boundary, adding an admin would become a
++    // redeploy instead of one database row.
++    expect(client).toContain('.from("admins")');
++    expect(client).toContain("It is NOT the security boundary");
++  });
++
++  it("keeps the add-an-admin insert idempotent in the migration's example", () => {
++    expect(migration).toContain("on conflict (email) do nothing");
++  });
++});
+-- 
+2.39.5
+

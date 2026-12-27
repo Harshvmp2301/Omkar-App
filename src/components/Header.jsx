@@ -27,6 +27,32 @@ const Header = forwardRef(function Header(
   // Round-10 / audit A1: below 768px the tabs collapse into a focus-
   // trapped drawer. Lang + bell stay visible — they're used every visit.
   const [menuOpen, setMenuOpen] = useState(false);
+  /* The compact dropdown animates OUT as well as in, growing from the button
+     on open and shrinking back on close. React unmounts the panel on close,
+     which would kill any exit animation, so the panel stays mounted for one
+     short closing phase and then unmounts. Under reduced motion the phase is
+     skipped entirely — show/hide is instant, as specified. */
+  const [menuClosing, setMenuClosing] = useState(false);
+  const closeTimer = useRef(0);
+  const beginClose = useCallback(() => {
+    setMenuOpen(false);
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setMenuClosing(false);
+      return;
+    }
+    setMenuClosing(true);
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setMenuClosing(false), 150);
+  }, []);
+  useEffect(
+    () => () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+    },
+    [],
+  );
 
   /* Round 51: the open drawer used to be announced to the stylesheet through
      :has(.nav-drawer), which on Safari restyles the WHOLE document whenever
@@ -66,14 +92,27 @@ const Header = forwardRef(function Header(
   }, [menuOpen]);
   const menuBtnRef = useRef(null);
   const drawerRef = useRef(null);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
-  useFocusTrap(drawerRef, menuOpen, { onEscape: closeMenu, restoreRef: menuBtnRef });
+  // The row for the page the visitor is on. Opening the menu focuses THIS row
+  // instead of the first one, so the focused row and the active row are the
+  // same row — one underline, not two.
+  const activeTabRef = useRef(null);
+  const closeMenu = beginClose;
+  useFocusTrap(drawerRef, menuOpen, {
+    onEscape: closeMenu,
+    restoreRef: menuBtnRef,
+    initialFocus: activeTabRef,
+  });
 
   // Crossing into desktop while the drawer is open → snap it shut.
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 768px)");
     const onChange = () => {
-      if (mq.matches) setMenuOpen(false);
+      if (!mq.matches) return;
+      // Crossing to laptop width the phone menu ceases to exist: drop any
+      // closing phase too, so nothing is left mounted for even a frame.
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+      setMenuClosing(false);
+      setMenuOpen(false);
     };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
@@ -84,11 +123,11 @@ const Header = forwardRef(function Header(
     if (!menuOpen) return undefined;
     const onDown = (e) => {
       if (drawerRef.current?.contains(e.target) || menuBtnRef.current?.contains(e.target)) return;
-      setMenuOpen(false);
+      beginClose(); // the page stays: let the panel shrink back to the button
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
-  }, [menuOpen]);
+  }, [menuOpen, beginClose]);
 
   /* Charter B (B7): hold the page still behind the open drawer WITHOUT taking
      pinch-zoom away — which is exactly what the stylesheet's old
@@ -168,6 +207,11 @@ const Header = forwardRef(function Header(
   };
 
   const goTo = (id) => {
+    // Navigate AND close in one action — and close it INSTANTLY: the page is
+    // leaving, so an exit animation would only compete with the route
+    // transition for the same frames and read as a pause before the new view.
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    setMenuClosing(false);
     setMenuOpen(false);
     onTab(id);
   };
@@ -210,6 +254,13 @@ const Header = forwardRef(function Header(
         className={`tab-btn ${tab === tb.id ? "active" : ""}`}
         onClick={() => goTo(tb.id)}
         aria-current={tab === tb.id ? "page" : undefined}
+        ref={
+          tab === tb.id
+            ? (el) => {
+                activeTabRef.current = el;
+              }
+            : undefined
+        }
       >
         {tb.label}
       </button>
@@ -273,15 +324,31 @@ const Header = forwardRef(function Header(
           aria-expanded={menuOpen}
           aria-controls="nav-drawer"
           aria-label={menuOpen ? t.closeMenu : t.openMenu}
-          onClick={() => setMenuOpen((o) => !o)}
+          onClick={() => {
+            if (menuOpen) {
+              beginClose();
+            } else {
+              if (closeTimer.current) clearTimeout(closeTimer.current);
+              setMenuClosing(false);
+              setMenuOpen(true);
+            }
+          }}
         >
           {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
         </button>
       </div>
 
-      {/* Mobile drawer: focus-trapped, Escape/tap-outside close, slide-down. */}
-      {menuOpen && (
-        <nav className="nav-drawer" id="nav-drawer" ref={drawerRef} aria-label={t.appName}>
+      {/* Mobile dropdown: focus-trapped, Escape/tap-outside close, and it grows
+          out of the menu button that opened it. During the closing phase it
+          stays mounted but leaves the accessibility tree and ignores pointers. */}
+      {(menuOpen || menuClosing) && (
+        <nav
+          className={`nav-drawer${menuOpen ? "" : " nav-drawer--closing"}`}
+          id="nav-drawer"
+          ref={drawerRef}
+          aria-label={t.appName}
+          aria-hidden={menuOpen ? undefined : true}
+        >
           <div className="nav-drawer-tabs">{tabButtons()}</div>
         </nav>
       )}

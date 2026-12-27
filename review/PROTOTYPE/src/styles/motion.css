@@ -1,0 +1,396 @@
+/* ==========================================================================
+   Motion
+   --------------------------------------------------------------------------
+   One reveal primitive, five variants, and a handful of purposeful effects.
+   No animation library, no scroll-jacking, and no unconditional rAF loop.
+
+   Everything animates transform, opacity, clip-path or filter. Nothing here
+   animates a box property, so no entrance can reflow the page around it — which
+   is also what keeps the layout stable enough to avoid cumulative layout shift.
+
+   RHYTHM. Not everything moves. Roughly one element in three carries an
+   entrance; the rest simply exist. A page where every block animates has no
+   hierarchy of attention, and reads as nervous rather than composed.
+   ========================================================================== */
+
+/* ---- the reveal ----------------------------------------------------------
+   `data-reveal` marks an element; the observer adds `.is-in`. Variants are a
+   second attribute value, so a component declares its entrance in markup and
+   never touches JS timing. */
+/* FAIL-SAFE. The hidden state exists ONLY once JavaScript has put `motion-ok`
+   on <html> (an inline script in index.html, before first paint). No JS, or a
+   script that died early, means no class, which means everything is simply
+   visible. An animation system must never be able to hide content. */
+html.motion-ok [data-reveal] {
+  opacity: 0;
+  transition:
+    opacity var(--t-reveal) var(--ease-out),
+    transform var(--t-mask) var(--ease-expo),
+    clip-path var(--t-mask) var(--ease-expo),
+    filter var(--t-reveal) var(--ease-out);
+}
+
+/* Three directional variants, and every one is used somewhere in the four pages
+   — a motion system shipping variants nothing calls is dead code wearing a
+   design-system costume.
+
+   `left` and `right` exist for two-column compositions where the direction is
+   MEANINGFUL: the pillar copy enters from the right because the sticky image
+   plane sits on the left, and the contact form enters from the right to meet the
+   About copy. Direction that describes the layout reads as composed; direction
+   chosen at random reads as decoration.
+
+   There is deliberately NO blur variant. filter: blur() costs a separate layer
+   per element and re-rasterises it for the whole animation. */
+html.motion-ok [data-reveal="up"]    { transform: translate3d(0, 30px, 0); }
+html.motion-ok [data-reveal="left"]  { transform: translate3d(-34px, 0, 0); }
+html.motion-ok [data-reveal="right"] { transform: translate3d(34px, 0, 0); }
+
+/* Image mask: the frame wipes open from the bottom while the photograph inside
+   settles from a slight overscale. Two layers moving at different rates is what
+   reads as "composed" rather than "faded in". */
+/* The line-mask variant must NOT fade its container, or the whole heading
+   dissolves while the lines are still rising — two effects fighting. Only the
+   inner lines move. */
+[data-reveal="lines"] { opacity: 1; transform: none; filter: none; }
+
+html.motion-ok [data-reveal="mask"] {
+  opacity: 1;
+  clip-path: inset(0 0 100% 0);
+  transform: none;
+}
+html.motion-ok [data-reveal="mask"] img {
+  transform: scale(1.14);
+  transition: transform var(--t-mask) var(--ease-expo);
+}
+
+/* THE END STATE MUST OUTRANK THE START STATE.
+
+   The hidden rule above is `html.motion-ok [data-reveal]` — (0,1,2): one element,
+   one class, one attribute. This rule was `[data-reveal].is-in` — (0,1,1) — so it
+   LOST on specificity no matter where it sat in the file. The observer added
+   `.is-in` correctly, the transition property was correct, and the computed
+   opacity stayed 0. A real browser walking the whole page measured 32 of the 40
+   reveal elements on the homepage still at opacity 0 after being scrolled past
+   and settled: every heading, lede, pillar, card and footer column below the
+   fold was invisible.
+
+   It hid from every other tier. `prefers-reduced-motion` pins `opacity: 1
+   !important`, so the reduced-motion pass looked perfect. JSDOM does not compute
+   styles at all, so all 24 reveal unit tests passed. The SSR harness proves
+   structure, not paint. Only Chromium, scrolling, reading computed styles, found
+   it — which is exactly why this validation tier exists.
+
+   The prefix raises the end state to (0,1,2) as well, and being declared later
+   it wins. Ungated — no `motion-ok`, no JS — nothing is hidden in the first
+   place, so there is nothing for this rule to override and it stays inert. */
+html.motion-ok [data-reveal].is-in {
+  opacity: 1;
+  transform: none;
+  filter: none;
+  clip-path: inset(0 0 0 0);
+}
+html.motion-ok [data-reveal="mask"].is-in img { transform: scale(1); }
+
+/* On a phone a 34px horizontal entrance shift is not a nuance, it is overflow:
+   measured at 390 the shifted pillar column put the document's scrollWidth at
+   404, so the page could be dragged sideways by 14px for as long as any element
+   below the fold was still waiting to reveal. Direction that describes a
+   two-column layout is worth having at widths where the columns exist; below
+   768px there is one column, so the entrance comes up instead of in. Same
+   specificity as the gated rules above, declared after them. */
+@media (max-width: 768px) {
+  html.motion-ok [data-reveal="left"],
+  html.motion-ok [data-reveal="right"] { transform: translate3d(0, 24px, 0); }
+}
+
+/* ---- stagger -------------------------------------------------------------
+   The index is a custom property set inline by the component, not an
+   :nth-child rule, so a list of any length staggers correctly and a reordered
+   list does not need new CSS. */
+[data-stagger] > [data-reveal] {
+  transition-delay: calc(var(--i, 0) * var(--stagger, 85ms));
+}
+[data-stagger] { --stagger: 64ms; }
+[data-stagger="fast"] { --stagger: 56ms; }
+
+/* ---- line-mask headlines -------------------------------------------------
+   The signature text entrance. Each art-directed line sits in a clipped box and
+   rises out of it. Lines are authored as an array by the component rather than
+   split by measurement, because measuring text to find line breaks needs a
+   layout read per resize and gets Kannada wrong; an authored break is both
+   cheaper and better art direction.
+
+   The padding/margin pair is what stops the clip cutting descenders and the
+   italic overhang on the accent word. */
+.lines { display: block; }
+.line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.09em;
+  margin-bottom: -0.09em;
+}
+.line-i {
+  display: block;
+  transform: none;
+}
+/* Fail-safe, same rule as [data-reveal]: the shifted-below-the-clip state
+   exists only under html.motion-ok. Without JS the heading is simply set, and
+   the clip box shows every line instead of an empty mask. */
+html.motion-ok .line-i {
+  transform: translate3d(0, 112%, 0);
+  transition: transform var(--t-reveal) var(--ease-expo);
+  transition-delay: calc(var(--i, 0) * 64ms);
+}
+.lines.is-in .line-i { transform: none; }
+
+/* Kannada lines need more room in the clip box: the tall vowel signs sit above
+   and below the baseline and would be cut by a Latin-sized mask. */
+[lang="kn"] .line, .line[lang="kn"] { padding-bottom: 0.2em; margin-bottom: -0.2em; }
+
+/* ---- parallax ------------------------------------------------------------
+   `--py` is written by useParallax in pixels. Applied to an INNER wrapper so it
+   can never collide with a reveal transform on the outer element. */
+[data-parallax] {
+  transform: translate3d(0, calc(var(--py, 0) * 1px), 0);
+  will-change: transform;
+}
+
+/* ---- reading progress ----------------------------------------------------
+   A hairline under the nav. Scaled, not widened — width would relayout. */
+.nav-progress {
+  position: absolute;
+  left: 0; right: 0; bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold-deep), var(--accent), var(--gold-deep));
+  transform: scaleX(var(--p, 0));
+  transform-origin: left center;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* ---- page transitions ----------------------------------------------------
+   Deliberately fast, because a transition that makes navigation feel delayed is
+   worse than no transition at all: 140ms out, 420ms in. The 420ms sits on an
+   expo curve, which front-loads nearly all of the travel into the first ~120ms,
+   so it reads as immediate and then settles rather than as waiting.
+
+   NO BLUR. These run on <main> — the largest layer on the page — and a filter on
+   a layer that size is re-rasterised for the entire animation. On a phone that
+   is the difference between a transition and a stutter, and opacity plus a small
+   rise already reads as a page change. Only opacity and transform animate, so
+   both directions stay compositor-side. */
+@keyframes page-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes page-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translate3d(0, -8px, 0); }
+}
+/* The incoming page is the `.page` div, which remounts on every route change;
+   the outgoing one is <main>, which stays mounted across the swap and carries
+   `.is-leaving`. Keeping the exit on the parent means one layer animates out
+   instead of every section animating out separately. */
+.page { animation: page-in 0.42s var(--ease-expo) both; }
+.main.is-leaving { animation: page-out 0.14s var(--ease-out) both; }
+
+/* ---- hero entrance -------------------------------------------------------
+   Runs once on load, not on an observer: the hero is above the fold, so waiting
+   for an intersection would only delay the first impression. */
+@keyframes hero-rise {
+  from { opacity: 0; transform: translate3d(0, 30px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+.hero-stagger > * { animation: hero-rise 1s var(--ease-expo) both; }
+.hero-stagger > *:nth-child(1) { animation-delay: 0.08s; }
+.hero-stagger > *:nth-child(2) { animation-delay: 0.18s; }
+.hero-stagger > *:nth-child(3) { animation-delay: 0.28s; }
+.hero-stagger > *:nth-child(4) { animation-delay: 0.38s; }
+.hero-stagger > *:nth-child(5) { animation-delay: 0.48s; }
+.hero-stagger > *:nth-child(6) { animation-delay: 0.58s; }
+
+@keyframes hero-frame {
+  from { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.985); clip-path: inset(0 0 100% 0); }
+  to   { opacity: 1; transform: none; clip-path: inset(0 0 0 0); }
+}
+.hero-visual { animation: hero-frame 1.3s var(--ease-expo) 0.3s both; }
+
+@keyframes hero-img {
+  from { transform: scale(1.18); }
+  to   { transform: scale(1); }
+}
+.hero-frame img { animation: hero-img 1.9s var(--ease-expo) 0.35s both; }
+
+/* The accent word's rule draws itself after the headline has landed. */
+@keyframes rule-draw {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+.accent-word::after {
+  transform-origin: left center;
+  animation: rule-draw 1.2s var(--ease-expo) 0.95s both;
+}
+
+/* ---- button micro-interaction --------------------------------------------
+   A fill that sweeps in from the left on hover. It is a pseudo-element scaled
+   on the X axis, so the button's own box never changes and neighbouring layout
+   cannot shift. */
+.btn { position: relative; overflow: hidden; isolation: isolate; }
+.btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--btn-sweep, rgba(255, 255, 255, 0.16));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.5s var(--ease-expo);
+}
+.btn:active { transform: scale(0.985); }
+
+/* ---- press ----------------------------------------------------------------
+   §5B/§7: feedback within 100ms of input, and press states use a TRANSITION
+   rather than a keyframe so the effect reverses mid-flight — let go halfway
+   through and the element springs back from where it actually is instead of
+   restarting. `:active` is deliberately NOT inside `@media (hover: hover)`:
+   it is the touch equivalent the gated hover effects need, and it is the only
+   one of the three input states a phone can produce at all. */
+.tool-btn, .diya-btn, .year-btn, .ics-btn, .to-top, .lightbox-close,
+.nav-link, .link-arrow, .gal-item, .strip-tile, .event-row, .fest-item,
+/* DEFECT FIX: `.nav-indicator` does not belong in this list, and listing it cost
+   the indicator its glide. This rule sets transition-duration to --t-press (0.1s)
+   and motion.css loads after components.css, so it beat the indicator's own
+   `transition: transform 0.3s var(--ease-expo)` at equal specificity. Measured in
+   a real browser the indicator ran at 0.1s and had already reached its destination
+   120ms into what §7 specifies as 280-320ms. It is also not a control: it is
+   aria-hidden with pointer-events:none, so it can never be pressed.
+
+   `.footer-jump` joins instead — it is a real control, and without it the footer's
+   two jump buttons were the only clickable things in the columns with no press
+   feedback beside their sibling links. */
+.stack, .footer-col ul a, .seg-btn, .footer-jump {
+  transition-property: transform, opacity, color, background-color, border-color, box-shadow;
+  transition-duration: var(--t-press);
+  transition-timing-function: var(--ease-out);
+}
+:is(.tool-btn, .diya-btn, .year-btn, .ics-btn, .to-top, .lightbox-close,
+    .nav-link, .link-arrow, .gal-item, .strip-tile, .event-row, .fest-item,
+    .stack, .seg-btn, .footer-col ul a, .footer-jump):active {
+  transform: scale(0.98);
+}
+
+/* ---- nav underline indicator --------------------------------------------- */
+.nav-link { position: relative; }
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -2px;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.45s var(--ease-expo);
+}
+.nav-link[aria-current="page"]::after { transform: scaleX(1); }
+
+/* ---- card hover ---------------------------------------------------------- */
+.card-lift {
+  transition:
+    transform 0.5s var(--ease-expo),
+    border-color var(--t-med) var(--ease-out),
+    box-shadow 0.5s var(--ease-expo),
+    background-color var(--t-med) var(--ease-out);
+}
+
+/* ---- the ambient ground --------------------------------------------------
+   Two fixed layers. Neither is animated: a moving full-screen layer would be
+   recomposited every frame for no gain. */
+.ground-wash, .ground-grain { position: fixed; inset: 0; pointer-events: none; }
+.ground-wash { z-index: 0; background: var(--ambient); }
+.ground-grain {
+  z-index: 1;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .7 0 0 0 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+/* ==========================================================================
+   Reduced motion — everything above, switched off at the source
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  /* Reveals must land on their END state, not stay at opacity 0. This is the
+     single most important rule in the file: a reduced-motion visitor must never
+     be shown a blank page. */
+  [data-reveal], [data-reveal].is-in {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    clip-path: none !important;
+    transition: none !important;
+  }
+  [data-reveal="mask"] img,
+  [data-reveal="mask"].is-in img { transform: none !important; transition: none !important; }
+
+  .line-i { transform: none !important; transition: none !important; }
+  .lines.is-in .line-i { transform: none !important; }
+
+  [data-parallax] { transform: none !important; }
+
+  .page, .main.is-leaving,
+  .hero-stagger > *, .hero-visual, .hero-frame img {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    clip-path: none !important;
+  }
+  .accent-word::after { animation: none !important; transform: scaleX(1) !important; }
+
+  .nav-progress { transition: none !important; }
+
+  /* A lit lamp stays lit and fully opaque — the flicker stops, the flame does
+     not. Removing the animation leaves it at the keyframes' 0% frame, which is
+     opacity 1 and scaleY(1), so the static representation is the correct one
+     with nothing extra to declare. The glow is not an animation, so it stays. */
+  .diya-flicker,
+  .diya-row.is-inview .diya-flicker { animation: none !important; }
+
+  /* The scroll hint's 100% keyframe is opacity 0, so the blanket
+     animation-duration override at the end of this block would leave it
+     invisible. Pin it to a static hairline instead — the affordance should still
+     be present, it should simply not move. */
+  .hero-scroll-line {
+    animation: none !important;
+    transform: scaleY(1) !important;
+    opacity: 0.55 !important;
+  }
+
+  html { scroll-behavior: auto; }
+
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- hover, gated ---------------------------------------------------------
+   §5B/§7: hover-only effects live under `@media (hover: hover)`. On a phone a
+   hover rule fires on tap and then STICKS — the element stays lifted after the
+   finger leaves, which reads as a bug. None of these 29 rules were gated. The
+   declarations are unchanged; only the condition around them is new. */
+@media (hover: hover) {
+  .btn:hover::before { transform: scaleX(1); }
+  .nav-link:hover::after { transform: scaleX(0.5); }
+  .card-lift:hover { transform: translate3d(0, -5px, 0); box-shadow: var(--shadow-2); }
+}
+
+/* ---- the keyboard and touch equivalents ------------------------------------
+   §7 requires every hover effect to have a touch equivalent, and a gated hover
+   leaves a keyboard user with nothing. These sit OUTSIDE the media query: focus
+   is not a pointer capability. Same declarations, so the two paths agree. */
+.btn:focus-visible::before { transform: scaleX(1); }
+.nav-link:focus-visible::after { transform: scaleX(0.5); }
+.card-lift:focus-visible { transform: translate3d(0, -5px, 0); box-shadow: var(--shadow-2); }

@@ -1,0 +1,135 @@
+From 0452e2a4f9af69e4753867ebc0cedb9749b241b6 Mon Sep 17 00:00:00 2001
+From: packager <a@b.c>
+Date: Tue, 13 Oct 2026 19:03:32 +0000
+Subject: [PATCH] The PWA installs again: relative manifest URLs and www 308s
+ to the apex (round 46)
+
+Chrome refused the install with 'this app cannot be downloaded' on
+www visits: round 41 wrote the manifest's start_url, scope and icon
+URLs absolute at the apex, and a manifest's scope must contain the
+installing page's own origin - which www is not.
+
+  - start_url, scope and all four icon srcs are relative now; they
+    resolve against the manifest's own URL, so the manifest is valid
+    on whatever host serves it;
+  - vercel.json 308s www.omkarsamithi.com to the apex, the same
+    host-conditional pattern round 41 used for the vercel.app host,
+    so one origin owns the install, the cookies and the analytics;
+  - tests/round46-pwa.test.js pins relative start_url/scope/icons and
+    the www redirect.
+
+No service-worker bump: the manifest is fetched by the browser, not
+precached, and the shell bytes are unchanged.
+---
+ public/manifest.webmanifest | 12 ++++++------
+ tests/round46-pwa.test.js   | 31 +++++++++++++++++++++++++++++++
+ vercel.json                 | 11 +++++++++++
+ 3 files changed, 48 insertions(+), 6 deletions(-)
+ create mode 100644 tests/round46-pwa.test.js
+
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+index 6a4ff69..68d5eab 100644
+--- a/public/manifest.webmanifest
++++ b/public/manifest.webmanifest
+@@ -2,33 +2,33 @@
+   "name": "Omkar Samithi",
+   "short_name": "Omkar",
+   "description": "Bilingual community platform for Oman Karnataka Aradhana Samithi, Muscat",
+-  "start_url": "https://omkarsamithi.com/",
+-  "scope": "https://omkarsamithi.com/",
++  "start_url": "/",
++  "scope": "/",
+   "display": "standalone",
+   "background_color": "#170B10",
+   "theme_color": "#170B10",
+   "lang": "en",
+   "icons": [
+     {
+-      "src": "https://omkarsamithi.com/icon-192.png",
++      "src": "icon-192.png",
+       "sizes": "192x192",
+       "type": "image/png",
+       "purpose": "any"
+     },
+     {
+-      "src": "https://omkarsamithi.com/icon-512.png",
++      "src": "icon-512.png",
+       "sizes": "512x512",
+       "type": "image/png",
+       "purpose": "any"
+     },
+     {
+-      "src": "https://omkarsamithi.com/icon-maskable-512.png",
++      "src": "icon-maskable-512.png",
+       "sizes": "512x512",
+       "type": "image/png",
+       "purpose": "maskable"
+     },
+     {
+-      "src": "https://omkarsamithi.com/omkar-logo.png",
++      "src": "omkar-logo.png",
+       "sizes": "any",
+       "type": "image/png",
+       "purpose": "any"
+diff --git a/tests/round46-pwa.test.js b/tests/round46-pwa.test.js
+new file mode 100644
+index 0000000..19d55c4
+--- /dev/null
++++ b/tests/round46-pwa.test.js
+@@ -0,0 +1,31 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++
++const manifest = JSON.parse(
++  readFileSync(new URL("../public/manifest.webmanifest", import.meta.url), "utf8")
++);
++const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
++
++describe("round 46 — the PWA installs from whichever host serves it", () => {
++  it("keeps start_url and scope relative, so scope always contains the page", () => {
++    // A manifest's scope must contain the installing page's origin. Absolute
++    // apex URLs made www visits fail Chrome's installability check with
++    // "this app cannot be downloaded"; relative URLs resolve against the
++    // manifest's own URL and are valid on every host.
++    expect(manifest.start_url).toBe("/");
++    expect(manifest.scope).toBe("/");
++  });
++
++  it("keeps every icon relative too", () => {
++    for (const icon of manifest.icons) {
++      expect(icon.src, icon.src).not.toMatch(/^https?:/);
++    }
++    expect(manifest.icons.length).toBe(4);
++    expect(manifest.icons.some((i) => i.purpose === "maskable")).toBe(true);
++  });
++
++  it("308s www to the apex so one origin owns the install", () => {
++    expect(vercel).toContain('"value": "www.omkarsamithi.com"');
++    expect(vercel).toContain('"destination": "https://omkarsamithi.com/:path*"');
++  });
++});
+diff --git a/vercel.json b/vercel.json
+index c4b9c46..3e2a5de 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -74,6 +74,17 @@
+     }
+   ],
+   "redirects": [
++    {
++      "source": "/:path*",
++      "has": [
++        {
++          "type": "host",
++          "value": "www.omkarsamithi.com"
++        }
++      ],
++      "destination": "https://omkarsamithi.com/:path*",
++      "permanent": true
++    },
+     {
+       "source": "/:path*",
+       "has": [
+-- 
+2.39.5
+

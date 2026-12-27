@@ -1,0 +1,1460 @@
+From bee001d745a49f5901cb8aba438f91f18317d289 Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.local>
+Date: Sat, 5 Dec 2026 09:13:04 +0000
+Subject: [PATCH] =?UTF-8?q?Charter=20A=20Phase=202=20=E2=80=94=20CSP,=20CI?=
+ =?UTF-8?q?/CD,=20repository=20hygiene,=20and=20four=20authorised=20deferr?=
+ =?UTF-8?q?ed=20defects?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Applies on top of Charter B Phase 1 (B1-B7). Parent state = dc288c0 + Charter B.
+Owner-selected deferred items: 2, 9, 11, 12. Items 1, 3, 4, 5, 6, 7, 8, 10 were
+declined and are untouched.
+
+CSP (vercel.json)
+  img-src widened to lh4/lh5/lh6.googleusercontent.com and
+  https://*.blogspot.com, matching the allow-list api/gallery-sync.js:54 already
+  used. Before this, the live cron (jobid 12) could store a gallery image the
+  client then refused to paint. connect-src gained the four VITE_FORM_ENDPOINT
+  webhook providers that src/utils/submitForm.js documents; without them,
+  enabling the form silently fell back to mailto while looking configured.
+  frame-ancestors 'self' added, the CSP3 equivalent of the legacy
+  X-Frame-Options. The four script-src sha256 hashes, object-src, base-uri,
+  form-action, worker-src and manifest-src are unchanged; style-src keeps
+  'unsafe-inline' as a recorded decision (React inline styles plus App.jsx's
+  --header-h writer).
+
+CI/CD (.github/workflows/ci.yml, deploy-vercel.yml) — additive only
+  permissions contents:read; cancel-in-progress on pull requests only, because
+  cancelling a main run would give that commit a 'cancelled' conclusion and the
+  production gate requires 'success'; timeout ceilings on every job;
+  node --check public/sw.js in both verify paths, since Vite copies sw.js
+  verbatim and never parses it; and a line-ending gate that re-runs the suite
+  against a CRLF working tree. The workflow name "CI" and the job id "verify"
+  are load-bearing — deploy-vercel.yml's gate matches on the name, and branch
+  protection matches on the job — so neither moves. dispatch-verify's display
+  name is likewise left stale rather than renamed.
+
+Repository hygiene
+  19 discontinued delivery patches moved out of public/ into patches/archive/:
+  public/ 7.1 MB to 2.2 MB, dist/ 7.7 MB to 2.8 MB. They were never tracked in
+  the authoritative repository, so nothing needs untracking; the saving is in
+  what the build copies. TRANSFER-NOTES.md:10 had already declared the series
+  DISCONTINUED and "history only", and AUDIT-2026-10-16.md records a live 404 on
+  that path. A secret scan of all 19 found zero JWT-shaped strings.
+  .gitignore gains superseded/ and r70work/ (item 11): both were untracked AND
+  unignored, so one git add -A would have committed 6.2 MB of superseded
+  patches permanently. tools/, scripts/, diagnostics/ and patches/ are
+  deliberately NOT ignored, because an ignore rule on an already-tracked path
+  hides its future changes from git status.
+
+Deferred defect 2 — a feed outage can no longer abort delivery (High)
+  pollFeed was awaited bare, ahead of the drain, and it throws. One unreachable
+  third-party feed aborted the handler before a single queued row was read,
+  including announcements an admin had typed and pressed Send on. Both polls now
+  run through one guarded call site inside a loop over ["blog","video"], and the
+  failure is reported as feedErrors in the reply. Skipping a poll is safe:
+  push_feed_state.last_id advances only after the insert loop succeeds, so the
+  next run re-reads the same items and the (kind, dedupe) index absorbs any row
+  inserted before the failure. feedErrorMessage extracts .message, because
+  String(e) on a Supabase error prints [object Object].
+
+Deferred defect 12 — a blog post is no longer announced as a video
+  feedPush(kind, title) accepted kind and ignored it, so every announcement said
+  "New video" — and the feed that actually fires is the blog one, since
+  push_feed_state holds a blog row and no video row. Now branched. The video
+  wording is byte-identical to before because it must keep matching
+  translations.*.remindVideo, which tests/push-text.test.js pins. The blog
+  wording is NEW PROSE and wants a native Kannada reader before it is trusted on
+  a subscriber's phone.
+
+Deferred defect 9 — config/README.md §6 token read-back
+  The Edge Function's CRON_TOKEN is write-only, so a lost value survives only
+  inside cron.job.command, in plaintext. The obvious query prints a live secret
+  into the result grid and the query history; the section now gives a
+  fingerprint comparison (length plus left(md5(token),8)) that answers same or
+  different without revealing either side, with its limits stated.
+
+Tests
+  4 new files, 60 new tests. Two of them were fixed for portability after a
+  replay from a fresh checkout failed: csp-coverage cross-checked the Supabase
+  project ref against TRANSFER-NOTES.md, and repo-hygiene required
+  patches/archive/ to exist, and NEITHER file is tracked in this repository. A
+  test that only passes in the sandbox that produced it is not a test of the
+  repository, so the CSP cross-check now reads two tracked sources
+  (tests/round45-csp-ga.test.js, tests/migration-0004.test.js) and the archive
+  assertions are conditional on the directory existing while the invariant that
+  matters - nothing under public/ is a patch, and the archive is never inside
+  public/ - stays unconditional. Gates after this commit: node 68 files / 1046
+  tests, DOM 12 files / 123 tests shuffled, eslint 0 problems,
+  node --check public/sw.js 0, vite build OK with all four chunk hashes
+  unchanged from before this commit (push-text.js is not in the client bundle).
+  Mutation testing: CSP 10/10, CI/CD 15/15, hygiene 15/15, deferred 16/16, all
+  harnesses baseline-first with sha256-verified restores.
+
+Deployment note
+  Items 2 and 12 take effect only via `supabase functions deploy push-send`.
+  A Vercel deploy changes the CSP and nothing about notification wording.
+
+Not verified here: no browser enforces vercel.json in this sandbox, no workflow
+was executed, and no deployed request was made. All browser, iOS device,
+notification-delivery, cache and permission checks remain outstanding.
+---
+ .github/workflows/ci.yml              |  66 +++++++
+ .github/workflows/deploy-vercel.yml   |  21 ++
+ .gitignore                            |  17 ++
+ config/README.md                      |  76 +++++++-
+ src/utils/push-text.js                |  30 ++-
+ supabase/functions/push-send/index.ts |  45 ++++-
+ tests/ci-workflow.test.js             | 205 ++++++++++++++++++++
+ tests/csp-coverage.test.js            | 225 ++++++++++++++++++++++
+ tests/deferred-defects.test.js        | 267 ++++++++++++++++++++++++++
+ tests/repo-hygiene.test.js            | 228 ++++++++++++++++++++++
+ vercel.json                           |   2 +-
+ 11 files changed, 1168 insertions(+), 14 deletions(-)
+ create mode 100644 tests/ci-workflow.test.js
+ create mode 100644 tests/csp-coverage.test.js
+ create mode 100644 tests/deferred-defects.test.js
+ create mode 100644 tests/repo-hygiene.test.js
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 02eb86c..b17d7e2 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1,13 +1,70 @@
+ name: CI
+ 
++# Charter A Phase 2 (CI/CD) — additive hardening. Nothing here renames anything.
++#
++# TWO NAMES IN THIS FILE ARE LOAD-BEARING, and both predate this change:
++#
++#   1. `name: CI` — deploy-vercel.yml's production gate matches on
++#      `github.event.workflow_run.name == 'CI'`. Rename this workflow and the
++#      gate stops matching, so every push to main silently stops deploying.
++#   2. The job id `verify` — round 78 recorded that ci.yml and its job/check
++#      names were deliberately left unchanged so branch protection and
++#      required-status-check configuration keep pointing at checks that still
++#      exist and still run. Renaming the job would leave a required check
++#      waiting on a name that never reports.
++#
++# So this revision only ADDS: two workflow-level keys, one job-level key, and
++# two steps. Every pre-existing step keeps its name and its order.
++#
++# What the two new steps are for:
++#
++#   Service worker syntax — public/sw.js is in `public/`, so Vite copies it
++#   into dist verbatim and never parses it. A syntax error there therefore
++#   passes lint, passes the build and ships, and the failure surfaces only as a
++#   service worker that silently never registers — an offline-capable PWA that
++#   stopped being one, with a green build. `node --check` parses it in about
++#   fifty milliseconds. The repository's test suite already evaluates this file
++#   with `new Function`, which catches the same class, but only for the tests
++#   that happen to load it; this makes it an explicit gate.
++#
++#   Line-ending gate — the owner checks out on Windows. This has already cost
++#   the project twice: an assertion that spanned a line break FAILED outright on
++#   a CRLF checkout, and a NEGATIVE assertion (`not.toContain(" required\n")`)
++#   passed VACUOUSLY, testing nothing at all while reporting green. Re-running
++#   the suite against a CRLF working tree is the only way to catch that class
++#   before it reaches a delivered patch. Verified green at the time of writing
++#   on the full suite — node 65 files / 988 tests, DOM 12 / 123, lint and build.
++
+ on:
+   push:
+     branches: [main]
+   pull_request:
+ 
++# Least privilege. This workflow only reads the repository and runs tools; it
++# never writes back, comments, or creates a release. Without an explicit block
++# it inherits the repository default, which on an older repo can still be a
++# write token.
++permissions:
++  contents: read
++
++# One run per branch, and superseded runs are cancelled ON PULL REQUESTS ONLY.
++#
++# The asymmetry is deliberate and matters. Cancelling an in-progress run on
++# main would give that commit a `cancelled` conclusion, and deploy-vercel.yml's
++# gate requires `conclusion == 'success'` — so a fast second push to main could
++# cancel the very run the deploy is waiting for and the commit would never
++# deploy. On a pull request nothing is gated on the conclusion, so cancelling
++# the superseded run is pure saving.
++concurrency:
++  group: ci-${{ github.ref }}
++  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
++
+ jobs:
+   verify:
+     runs-on: ubuntu-latest
++    # A hung vitest or a wedged npm install would otherwise sit for the six-hour
++    # default. Every step here completes in well under a minute on a warm cache.
++    timeout-minutes: 20
+     steps:
+       - uses: actions/checkout@v4
+ 
+@@ -27,3 +84,12 @@ jobs:
+ 
+       - name: Production build
+         run: npm run build
++
++      - name: Service worker syntax
++        run: node --check public/sw.js
++
++      - name: Line-ending gate (owner checks out on Windows)
++        run: |
++          git config core.autocrlf true
++          git checkout -- .
++          npm test
+diff --git a/.github/workflows/deploy-vercel.yml b/.github/workflows/deploy-vercel.yml
+index 1a67c57..d9f263f 100644
+--- a/.github/workflows/deploy-vercel.yml
++++ b/.github/workflows/deploy-vercel.yml
+@@ -80,6 +80,9 @@ jobs:
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success'
+     runs-on: ubuntu-latest
++    # Charter A Phase 2 (CI/CD), additive. This job only echoes, so the ceiling
++    # is short; its purpose is that no job anywhere waits the six-hour default.
++    timeout-minutes: 5
+     steps:
+       - name: Record the verified commit
+         run: |
+@@ -97,6 +100,10 @@ jobs:
+     name: Dispatch verification (lint + tests + build)
+     if: github.event_name == 'workflow_dispatch'
+     runs-on: ubuntu-latest
++    # Charter A Phase 2 (CI/CD), additive. Same work as ci.yml's verify job, so
++    # the same ceiling. Timing out reports 'failure', which the deploy gate
++    # below already refuses — a hung verify can never become a deploy.
++    timeout-minutes: 20
+     steps:
+       - uses: actions/checkout@v5
+ 
+@@ -117,6 +124,20 @@ jobs:
+       - name: Production build
+         run: npm run build
+ 
++      # Charter A Phase 2 (CI/CD), additive: the push-to-main path is gated on
++      # ci.yml, which now validates the service worker's syntax. This job is the
++      # ONLY gate on the manual-dispatch path — the documented escape hatch for
++      # re-deploying main — so without the same step that path could ship a
++      # public/sw.js that Vite copied verbatim and never parsed. A worker with a
++      # syntax error does not fail a build; it fails to register, quietly, and
++      # the site stops being installable-offline.
++      #
++      # The job's `name:` above is deliberately NOT updated to mention this,
++      # even though it now reads incompletely: that string is the check name,
++      # and round 78's contract is that check names do not move.
++      - name: Service worker syntax
++        run: node --check public/sw.js
++
+   # ── Deploy ────────────────────────────────────────────────────────────
+   # `always()` defeats the implicit success() that would skip this job when
+   # both gate jobs are skipped (arena pushes). Each privileged path then
+diff --git a/.gitignore b/.gitignore
+index 796f7bb..e5fd10c 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -57,3 +57,20 @@ supabase/.temp/
+ 
+ # Visible staging folder for manual file transfer (Method B)
+ transfer/
++
++# Deferred defect 11, owner-authorised in Charter A Phase 2.
++# Round scratch from past work. Both were untracked AND unignored, so a single
++# `git add -A` would have committed them permanently: superseded/ alone is 41
++# superseded patches, 6.2 MB. tests/repo-hygiene.test.js pins these two rules
++# and the three exclusions below.
++superseded/
++r70work/
++
++# Deliberately NOT ignored, and the reason is not tidiness:
++#   tools/, scripts/  real utilities (push-crypto.mjs, download-gallery.mjs)
++#   diagnostics/      a working reference page
++#   patches/archive/  the nineteen delivery patches moved out of public/ in
++#                     Phase 2 — history the owner may still need
++# An ignore rule on a path the repository already tracks does not untrack it; it
++# silently hides that path's future changes from `git status`. Ignoring a real
++# utility is therefore worse than the clutter it removes, so these stay visible.
+diff --git a/config/README.md b/config/README.md
+index c869aca..0c88e5a 100644
+--- a/config/README.md
++++ b/config/README.md
+@@ -275,7 +275,7 @@ select id, status_code, left(content, 300) as body, created
+ | --- | --- |
+ | `200` with `"mode":"full"` | Working. `"subscriptions":N` is how many devices it would ring. |
+ | `401` with `{"error":"unauthorized"}` | The two halves disagree. Redo step 1 and step 3 with the same string. |
+-| `500` | The function threw. Most likely a feed fetch failed *before* the send loop — see the caveat below. |
++| `500` | The function threw. A feed failure no longer does this (see `feedErrors`, below), so suspect delivery or the database. |
+ | No new rows | The job is not active, or pg_net is not processing. Check `cron.job.active`. |
+ 
+ `net._http_response` only retains a few hours, so check it the same day.
+@@ -295,17 +295,79 @@ phone.
+   token, or a valid user JWT) is the only gate. That setting lives in the
+   dashboard per function; there is no `supabase/config.toml` in this repo, so it
+   is not reproducible from source and must be checked by hand.
+-- **Feed polling happens *before* sending, and it can abort the run.** In
+-  `mode="full"` the function polls Blogger and YouTube first. Both degrade
+-  gracefully on missing config (`if (!BLOG) return []`) and on HTTP errors
+-  (`if (!res.ok) return []`), but a network-level failure or a malformed JSON
+-  body throws — and then the send loop is never reached. Announcement delivery
+-  is coupled to two third-party feeds being reachable. Unfixed; reported.
++- **Feed polling happens *before* sending, and it used to be able to abort the
++  run.** In `mode="full"` the function polls Blogger and YouTube first. Both
++  degrade gracefully on missing config (`if (!BLOG) return []`) and on HTTP
++  errors (`if (!res.ok) return []`), but a network-level failure or a malformed
++  JSON body throws. Until Charter A Phase 2 that throw propagated straight out
++  of the handler, so the send loop was never reached and announcement delivery
++  was coupled to two third-party feeds being reachable — the defect reported
++  here as "Unfixed". Each poll is now wrapped: a failure is captured and
++  returned as **`feedErrors`** in the JSON reply, and the queue is drained
++  regardless. Skipping a poll is safe because `push_feed_state.last_id` advances
++  only after the insert loop succeeds, so the next run re-reads the same items
++  and the partial unique index on `(kind, dedupe)` absorbs any row that did get
++  inserted before the failure. A non-empty `feedErrors` alongside a normal
++  `delivered` count is the shape to expect during a Blogger outage.
+ - **Video announcements need both YouTube secrets.** `pollVideos()` returns
+   nothing unless `YOUTUBE_API_KEY` is set *and* `YOUTUBE_CHANNEL_ID` matches
+   `^UC[\w-]{10,}$` — starting `UC`, at least 12 characters. `push_feed_state`
+   having a `blog` row and no `video` row means one of those is wrong.
+ 
++#### Reading the token back — without printing it
++
++**Deferred defect 9, owner-authorised in Charter A Phase 2.** This subsection
++did not exist, and its absence is what makes a lost token unrecoverable in
++practice.
++
++The two halves are not equally readable. The Edge Function's `CRON_TOKEN` is
++**write-only**: the Secrets tab shows the name and when it was last set, never
++the value again. So if the string is lost — a password manager entry overwritten,
++a note deleted — the only surviving copy is inside `cron.job.command`, which
++stores the whole `net.http_post(...)` call, token included, **in plaintext**.
++
++That makes `select command from cron.job;` the obvious thing to run and the
++wrong thing to run. It prints a live production secret into the SQL Editor's
++result grid, into Supabase's query history, and into whatever you screenshot or
++paste afterwards. The rule this project already follows — never select
++`cron.job.command` — exists for exactly that reason, and it is a rule about
++*printing*, not about *knowing*.
++
++So compare fingerprints instead of reading values. This returns the length of
++the stored token and the first 8 hex characters of its digest, and nothing else:
++
++```sql
++select jobid, jobname, active,
++       length(t.token)       as token_chars,
++       left(md5(t.token), 8) as token_fingerprint
++  from cron.job,
++       lateral (select (regexp_match(
++                  command, '''x-cron-token'',\s*''([^'']+)'''))[1] as token) t;
++```
++
++The regexp is written for the command shape in **Creating the job** above —
++`'x-cron-token', 'PUT_THE_TOKEN_HERE'` — so adjust it if the job was scheduled
++differently. A null `token_fingerprint` means the pattern did not match, which
++is itself useful: the job is not sending the header this function expects.
++
++Then hash the value you *think* it is, and compare the two fingerprints:
++
++```sql
++select left(md5('THE_VALUE_YOU_THINK_IT_IS'), 8) as candidate_fingerprint;
++```
++
++| Result | Meaning |
++| --- | --- |
++| Fingerprints match | Both halves agree. A 401 is coming from somewhere else — check `verify_jwt`, and that the URL's project ref is this project. |
++| They differ | Rotate: set the Edge Function secret, then `cron.unschedule(<jobid>)` and `cron.schedule(...)` with the new value, then verify with `net._http_response`. |
++| `token_chars` is 0 or null | The stored command has no token in the expected place. Recreate the job. |
++
++Two honest caveats. `md5` is not a secure hash and is not being used as one
++here — it is a comparison tool for two values you already hold, where a short
++digest is enough to say same or different. And the fingerprint cannot tell you
++what the token *is*, only whether a candidate matches, so a genuinely lost token
++with no candidate still has to be rotated rather than recovered.
++
+ #### Rotating the token
+ 
+ Change the Edge Function secret **and** the job in the same sitting, then verify
+diff --git a/src/utils/push-text.js b/src/utils/push-text.js
+index 831528a..13fa102 100644
+--- a/src/utils/push-text.js
++++ b/src/utils/push-text.js
+@@ -46,15 +46,37 @@ export function programPush(data = {}) {
+ }
+ 
+ /**
+- * A new YouTube video (round 70 retired the blog half). Identical wording
+- * to the in-tab strip (remindVideo), which the tests pin against content.js.
++ * A new item from a watched feed.
++ *
++ * DEFERRED DEFECT 12, owner-authorised in Charter A Phase 2. This accepted
++ * `kind` and ignored it, so every announcement said "New video" — and the feed
++ * that actually fires in production is the BLOG one (`push_feed_state` holds a
++ * `blog` row and no `video` row), so every new post rang seven phones as a new
++ * video, in both languages. The old comment claimed "round 70 retired the blog
++ * half", which its own caller contradicts: push-send polls "blog" and "video"
++ * unconditionally, every ten minutes.
++ *
++ * The video wording is byte-identical to what it was, because it matches the
++ * in-tab strip (`translations.*.remindVideo` in src/data/content.js, rendered by
++ * ReminderStrip.jsx) and tests/push-text.test.js pins the two against each
++ * other. The strip has no blog case — round 70 did retire that half of the
++ * STRIP — so the blog wording below is new prose with nothing to agree with.
++ * **It wants a native Kannada reader before it is trusted on a subscriber's
++ * phone**, the same caveat that already stands over the Kannada added in
++ * Charter B (B4). It is not a copy of an existing string anywhere in the app.
++ *
++ * An unrecognised kind falls back to the video wording rather than throwing.
++ * This runs inside the sender, where a throw would cost the announcement
++ * entirely, and the only two kinds it can produce are the two handled here —
++ * the parameter is a TypeScript union (`"blog" | "video"`) at the call site.
+  */
+ export function feedPush(kind, title = "") {
++  const blog = kind === "blog";
+   return {
+     title_en: SITE_EN,
+     title_kn: SITE_KN,
+-    body_en: `New video: ${title}`,
+-    body_kn: `ಹೊಸ ವಿಡಿಯೋ: ${title}`,
++    body_en: blog ? `New post: ${title}` : `New video: ${title}`,
++    body_kn: blog ? `ಹೊಸ ಲೇಖನ: ${title}` : `ಹೊಸ ವಿಡಿಯೋ: ${title}`,
+   };
+ }
+ 
+diff --git a/supabase/functions/push-send/index.ts b/supabase/functions/push-send/index.ts
+index bd2e1d5..6b70128 100644
+--- a/supabase/functions/push-send/index.ts
++++ b/supabase/functions/push-send/index.ts
+@@ -152,6 +152,16 @@ async function pollFeed(kind: "blog" | "video"): Promise<number> {
+   return Math.min(fresh.length, 3);
+ }
+ 
++/** The useful part of whatever a feed poll threw, capped for the JSON reply.
++ *  A Supabase error is an object carrying `.message`; a network failure is
++ *  usually a `TypeError` whose message is the whole story. `String(e)` alone
++ *  would print `[object Object]` for the first case, which is the one an
++ *  operator actually needs to read. */
++function feedErrorMessage(e: unknown): string {
++  const message = (e as { message?: unknown })?.message;
++  return String(message || e).slice(0, 120);
++}
++
+ /* Charter B (B1) / decision D-1: a notification tap never leaves the site.
+ 
+    The destination is derived from the row's KIND and from nothing else. That
+@@ -245,9 +255,34 @@ Deno.serve(async (req: Request) => {
+   }
+ 
+   let enqueued = 0;
++  /* Deferred defect 2, owner-authorised in Charter A Phase 2.
++
++     These two calls used to be awaited bare, ahead of the drain — and
++     `pollFeed` throws: on a feed that will not answer at the network level or
++     returns malformed JSON, and on any insert error that is not the dedupe
++     duplicate. So one unreachable third-party endpoint aborted the handler
++     before a single queued row was read.
++
++     That is the worst available failure order, because the poll is the only
++     part that can be skipped safely. `push_feed_state.last_id` advances only
++     after the insert loop succeeds, so a failed poll leaves the cursor where it
++     was and the next run re-reads the same items — and the partial unique index
++     on `(kind, dedupe)` absorbs any row that did get inserted before the
++     failure. The drain has no such property: skipping it strands announcements
++     an admin typed by hand and pressed Send on, silently, for as long as the
++     feed is down.
++
++     So a feed failure is now captured and reported in the reply instead of
++     propagating, and the drain always runs. */
++  const feedErrors: string[] = [];
+   if (mode === "full") {
+-    enqueued += await pollFeed("blog");
+-    enqueued += await pollFeed("video");
++    for (const kind of ["blog", "video"] as const) {
++      try {
++        enqueued += await pollFeed(kind);
++      } catch (e) {
++        feedErrors.push(`${kind}: ${feedErrorMessage(e)}`);
++      }
++    }
+   }
+ 
+   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+@@ -325,6 +360,12 @@ Deno.serve(async (req: Request) => {
+   return json({
+     mode,
+     enqueued,
++    /* Deferred defect 2: empty in the normal case, and in `mode="send"` where
++       no feed is polled at all. When it is not empty the run still drained the
++       queue — that is the whole point of the change — but an operator reading
++       the dashboard can now see WHICH feed failed and why, instead of inferring
++       it from announcements that never arrived. */
++    feedErrors,
+     queued: (pending || []).length,
+     subscriptions: list.length,
+     delivered,
+diff --git a/tests/ci-workflow.test.js b/tests/ci-workflow.test.js
+new file mode 100644
+index 0000000..2a5ca44
+--- /dev/null
++++ b/tests/ci-workflow.test.js
+@@ -0,0 +1,205 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync } from "node:fs";
++import yaml from "js-yaml";
++
++/* Charter A Phase 2 (CI/CD) — the pipelines are parsed, not grep-matched.
++
++   A workflow is configuration that only ever runs somewhere else, so the usual
++   feedback loop does not exist: a typo in an `if:` is not a build failure, it
++   is a gate that silently never fires, and the first anyone knows is a commit
++   that deployed without being verified — or one that never deployed at all.
++   Parsing the YAML and asserting the resolved structure catches that class.
++
++   `js-yaml` is not a declared dependency and deliberately does not become one.
++   It resolves transitively through eslint → @eslint/eslintrc, and eslint is a
++   pinned devDependency, so it is present in every install this project makes.
++   If a future npm resolution stops hoisting it, the import below fails and this
++   whole file fails loudly — which is the intended behaviour, and the reason
++   there is no try/catch around it.
++
++   WHAT THIS CANNOT PROVE: nothing here executes a workflow. GitHub's own
++   expression evaluation, the availability of an action version, and the
++   repository's branch-protection settings are all outside reach. These tests
++   assert that the configuration says what it is meant to say. */
++
++const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++
++const ciText = read(".github/workflows/ci.yml");
++const deployText = read(".github/workflows/deploy-vercel.yml");
++const pkg = JSON.parse(read("package.json"));
++
++const ci = yaml.load(ciText);
++const deploy = yaml.load(deployText);
++
++/* YAML 1.1 reads the bare key `on` as the boolean true. js-yaml 4 implements
++   1.2, where it stays a string, but the fallback costs nothing and keeps this
++   working if the parser ever changes. */
++const triggers = (doc) => doc.on ?? doc[true];
++
++/** Every step name in a job, in order, skipping bare `uses:` steps. */
++const stepNames = (job) => job.steps.map((s) => s.name).filter(Boolean);
++
++/** Every `run:` script in a job, joined. */
++const runScripts = (job) => job.steps.map((s) => s.run || "").join("\n");
++
++describe("charter A phase 2 (CI/CD) — both workflows are valid YAML", () => {
++  it("parses, and has the shape GitHub expects", () => {
++    for (const [label, doc] of [
++      ["ci.yml", ci],
++      ["deploy-vercel.yml", deploy],
++    ]) {
++      expect(typeof doc.name, `${label} has no workflow name`).toBe("string");
++      expect(triggers(doc), `${label} has no triggers`).toBeTruthy();
++      expect(Object.keys(doc.jobs).length, `${label} has no jobs`).toBeGreaterThan(0);
++    }
++  });
++});
++
++describe("charter A phase 2 (CI/CD) — the two names branch protection points at", () => {
++  it("still calls the workflow exactly CI", () => {
++    // deploy-vercel.yml's production gate matches on
++    // `github.event.workflow_run.name == 'CI'`. Rename this and every push to
++    // main stops deploying, with no error anywhere.
++    expect(ci.name).toBe("CI");
++    expect(deploy.jobs["ci-gate"].if).toContain("github.event.workflow_run.name == 'CI'");
++  });
++
++  it("still has exactly one job, still called verify", () => {
++    // Round 78's contract: ci.yml's job and check names do not move, so required
++    // status checks keep pointing at a check that still reports.
++    expect(Object.keys(ci.jobs)).toEqual(["verify"]);
++  });
++
++  it("keeps the four original steps, in their original order", () => {
++    const names = stepNames(ci.jobs.verify);
++    expect(names.slice(0, 4)).toEqual([
++      "Install (locked)",
++      "Lint",
++      "Unit tests",
++      "Production build",
++    ]);
++  });
++});
++
++describe("charter A phase 2 (CI/CD) — the gates actually run the whole suite", () => {
++  it("installs from the lockfile, so CI and a local install cannot diverge", () => {
++    expect(runScripts(ci.jobs.verify)).toContain("npm ci");
++    expect(runScripts(ci.jobs.verify)).not.toMatch(/npm install(?! -g)/);
++  });
++
++  it("`npm test` reaches BOTH tiers, node and DOM", () => {
++    // The single most consequential line in this file: if `test` ran only the
++    // node tier, 123 DOM interaction tests — the drawer, the focus trap, the
++    // bell panel's failure recovery — would never be gated by anything.
++    expect(pkg.scripts.test).toContain("test:node");
++    expect(pkg.scripts.test).toContain("test:dom");
++    expect(pkg.scripts["test:dom"]).toContain("tests/dom/vitest.config.js");
++  });
++
++  it("validates the service worker's syntax, which the build never does", () => {
++    // public/sw.js is copied into dist verbatim by Vite and never parsed, so a
++    // syntax error passes lint and build and ships as a worker that silently
++    // fails to register.
++    expect(runScripts(ci.jobs.verify)).toContain("node --check public/sw.js");
++    // The manual-dispatch path has no CI run behind it, so it needs its own.
++    expect(runScripts(deploy.jobs["dispatch-verify"])).toContain("node --check public/sw.js");
++  });
++
++  it("re-runs the suite against a CRLF working tree", () => {
++    const script = ci.jobs.verify.steps.find((s) =>
++      String(s.name).includes("Line-ending")
++    ).run;
++    // Order matters: autocrlf must be set BEFORE the checkout that materialises
++    // the files, and the suite must run AFTER, or the gate proves nothing.
++    const iConfig = script.indexOf("core.autocrlf true");
++    const iCheckout = script.indexOf("git checkout -- .");
++    const iTest = script.lastIndexOf("npm test");
++    expect(iConfig).toBeGreaterThan(-1);
++    expect(iCheckout).toBeGreaterThan(iConfig);
++    expect(iTest).toBeGreaterThan(iCheckout);
++  });
++});
++
++describe("charter A phase 2 (CI/CD) — least privilege and bounded runs", () => {
++  it("asks for read-only contents, and nothing else", () => {
++    expect(ci.permissions).toEqual({ contents: "read" });
++    expect(ciText).not.toMatch(/:\s*write/);
++  });
++
++  it("cancels superseded runs on pull requests only, never on main", () => {
++    // Cancelling a main run would give that commit a `cancelled` conclusion, and
++    // the deploy gate requires `conclusion == 'success'` — a fast second push
++    // could cancel the very run the deploy is waiting for.
++    expect(ci.concurrency["cancel-in-progress"]).toBe(
++      "${{ github.event_name == 'pull_request' }}"
++    );
++    expect(ci.concurrency.group).toContain("github.ref");
++  });
++
++  it("puts a ceiling on every job, so nothing sits for the six-hour default", () => {
++    for (const [id, job] of Object.entries({ ...ci.jobs, ...deploy.jobs })) {
++      expect(typeof job["timeout-minutes"], `${id} has no timeout`).toBe("number");
++    }
++  });
++
++  it("pins every action to a major version, not a branch", () => {
++    const uses = [...ciText.matchAll(/uses:\s*(\S+)/g), ...deployText.matchAll(/uses:\s*(\S+)/g)].map(
++      (m) => m[1]
++    );
++    expect(uses.length).toBeGreaterThan(0);
++    for (const u of uses) {
++      // A floating tag or a branch lets an upstream push change what CI does
++      // without a commit in this repository.
++      expect(u, u).toMatch(/@v\d+$/);
++    }
++  });
++});
++
++describe("charter A phase 2 (CI/CD) — production still deploys only when verified", () => {
++  const gate = deploy.jobs["ci-gate"].if;
++  const deployJob = deploy.jobs.deploy;
++
++  it("keeps every condition on the push-to-main gate", () => {
++    for (const required of [
++      "github.event_name == 'workflow_run'",
++      "github.repository == 'Harshvmp2301/Omkar-App'",
++      "github.event.workflow_run.repository.full_name == 'Harshvmp2301/Omkar-App'",
++      "github.event.workflow_run.event == 'push'",
++      "github.event.workflow_run.head_branch == 'main'",
++      "github.event.workflow_run.conclusion == 'success'",
++    ]) {
++      expect(gate, `ci-gate lost: ${required}`).toContain(required);
++    }
++    // A fork's pull_request run must never reach this privileged path.
++    expect(gate).not.toContain("pull_request");
++  });
++
++  it("deploys only behind a gate that reported exactly success", () => {
++    expect(deployJob.needs).toEqual(["ci-gate", "dispatch-verify"]);
++    // `always()` is what lets an arena push skip both gates and still deploy a
++    // preview; the two privileged paths must therefore name 'success' exactly.
++    expect(deployJob.if).toContain("always()");
++    expect(deployJob.if).toContain("needs.ci-gate.result == 'success'");
++    expect(deployJob.if).toContain("needs.dispatch-verify.result == 'success'");
++  });
++
++  it("passes --prod if and only if the deployment ref is main", () => {
++    const script = runScripts(deployJob);
++    expect(script).toContain('if [ "$DEPLOY_REF" = "main" ]; then EXTRA="--prod"; fi');
++    // The logged decision and the executed decision read the same variable, so
++    // they cannot diverge.
++    expect(deployText).toContain("github.event.workflow_run.head_branch || github.ref_name");
++  });
++
++  it("deploys the exact commit CI verified, not the branch tip", () => {
++    expect(deployText).toContain("github.event.workflow_run.head_sha || github.sha");
++  });
++
++  it("reports the token's length and never its value", () => {
++    const script = runScripts(deployJob);
++    expect(script).toContain("length=${#VERCEL_TOKEN}");
++    // Writing to $GITHUB_ENV is not a log line, so the bare-value check excludes
++    // that redirect; what must never happen is echoing the secret to stdout.
++    expect(script).not.toMatch(/echo\s+"\$\{?VERCEL_TOKEN\}?"/);
++  });
++});
+diff --git a/tests/csp-coverage.test.js b/tests/csp-coverage.test.js
+new file mode 100644
+index 0000000..741a9eb
+--- /dev/null
++++ b/tests/csp-coverage.test.js
+@@ -0,0 +1,225 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync } from "node:fs";
++
++/* Charter A Phase 2 (CSP) — the policy must permit what the app really loads.
++
++   Round 79 pinned the hard part and it is still true: script-src carries a
++   sha256 per executable inline script and no 'unsafe-inline', and that suite
++   recomputes the hashes from index.html so the two files cannot drift. This
++   file does not repeat that. It covers the half nobody had tested — the
++   fetch and image directives — and it does so by DERIVING the required hosts
++   from the code that produces them rather than restating a list.
++
++   The defect this exists for: api/gallery-sync.js carries an allow-list of the
++   image hosts it will store, and the Content-Security-Policy carried a shorter
++   list of the image hosts it would render. Blogger serves photographs from
++   lh3, lh4, lh5 and lh6 more or less interchangeably, so the cron — which is
++   live and verified running — could write a perfectly legitimate lh5 URL into
++   gallery_blog_images and the browser would then refuse to paint it. The
++   server said yes, the policy said no, and nothing in the repository connected
++   the two. The tests below connect them: widen the allow-list and this suite
++   fails until the CSP follows.
++
++   What cannot be tested here, plainly: no browser enforces this file. These
++   are string-and-set assertions about a header value. Whether Vercel serves
++   the header, and whether a real engine accepts it, needs a deployed request. */
++
++const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++
++const vercelText = read("vercel.json");
++const vercel = JSON.parse(vercelText);
++const html = read("index.html");
++const sync = read("api/gallery-sync.js");
++const submitForm = read("src/utils/submitForm.js");
++const youtube = read("src/utils/youtube.js");
++
++/* ---- the policy, parsed into directives ---------------------------------- */
++
++const catchAll = vercel.headers.find((h) => h.source === "/(.*)");
++const cspHeader = catchAll.headers.find((h) => h.key === "Content-Security-Policy");
++const csp = cspHeader.value;
++
++const directives = Object.fromEntries(
++  csp
++    .split(";")
++    .map((d) => d.trim())
++    .filter(Boolean)
++    .map((d) => {
++      const [name, ...sources] = d.split(/\s+/);
++      return [name, sources];
++    })
++);
++
++const imgHosts = directives["img-src"].filter((s) => s.startsWith("https://"));
++const connectHosts = directives["connect-src"].filter((s) => s.startsWith("https://"));
++
++/* ---- the server's image-host allow-list, derived ------------------------- */
++
++/* Matched on the bare hostnames, NOT on "googleusercontent.com": this line is a
++   regex literal, so in the file the dots are escaped and the substring
++   "googleusercontent.com" does not occur. Searching for it found nothing, and
++   the derivation below then threw at import time — which fails the whole file
++   as a collection error and hides WHICH assertion broke. Everything here
++   therefore degrades to an empty value instead of throwing, so the guard test
++   in the first describe can report the problem as a test failure. */
++const allowLine =
++  sync.split("\n").find((l) => l.includes("googleusercontent") && l.includes("blogspot")) ?? "";
++
++// Removing the escapes turns the regex literal back into plain text that can be
++// split on its alternation bars.
++const plainAllow = allowLine.replace(/\\/g, "");
++
++/** The `blogger|lh3|lh4|lh5|lh6` group in front of `.googleusercontent.com`. */
++const googleUserContentGroup = plainAllow.match(/\(([^()]+)\)\.googleusercontent\.com/);
++const googleUserContentPrefixes = googleUserContentGroup ? googleUserContentGroup[1].split("|") : [];
++
++/** True when the allow-list accepts a bare `blogspot.com`, i.e. ANY subdomain. */
++const anyBlogspotSubdomain = plainAllow.includes("|blogspot.com");
++
++describe("charter A phase 2 (CSP) — img-src permits every host the sync will store", () => {
++  it("still finds the allow-list it is derived from", () => {
++    // Guards the derivation itself: if gallery-sync's allow-list moves or is
++    // rewritten, every assertion below would otherwise pass vacuously against
++    // an empty or stale list.
++    expect(allowLine, "gallery-sync's image-host allow-list was not found").toBeTruthy();
++    expect(googleUserContentPrefixes.length).toBeGreaterThan(1);
++  });
++
++  it("covers exactly the googleusercontent hosts the server allows", () => {
++    const permitted = imgHosts
++      .filter((h) => h.endsWith(".googleusercontent.com"))
++      .map((h) => h.replace("https://", "").split(".")[0])
++      .sort();
++    // Two-way on purpose. A missing host breaks a gallery image in production;
++    // an extra one is a widening nobody asked for and should be a decision.
++    expect(permitted).toEqual([...googleUserContentPrefixes].sort());
++  });
++
++  it("covers any blogspot subdomain when the server allows one", () => {
++    expect(anyBlogspotSubdomain).toBe(true);
++    // bp.blogspot.com alone is not enough: the allow-list accepts a bare
++    // blogspot.com, so omkarsamithi.blogspot.com and any other subdomain can
++    // reach the database. bp is kept alongside because round 56 pins it.
++    expect(imgHosts).toContain("https://*.blogspot.com");
++    expect(vercelText).toContain("https://bp.blogspot.com");
++  });
++
++  it("still permits the YouTube thumbnails the shelves render", () => {
++    expect(youtube).toContain("i.ytimg.com");
++    expect(imgHosts).toContain("https://i.ytimg.com");
++  });
++});
++
++describe("charter A phase 2 (CSP) — connect-src permits every host the client dials", () => {
++  it("lets the YouTube Data API through", () => {
++    expect(youtube).toContain("https://www.googleapis.com/youtube/v3/");
++    expect(connectHosts).toContain("https://www.googleapis.com");
++  });
++
++  it("lets the database through, named by its real project host", () => {
++    // The ref is hardcoded in this header and in the repository's own docs; the
++    // client reads it from VITE_SUPABASE_URL at build time. If the two ever
++    // disagree, every gallery and message read fails closed.
++    const supabaseHost = connectHosts.find((h) => h.endsWith(".supabase.co"));
++    expect(supabaseHost, "no Supabase host in connect-src").toBeTruthy();
++    const ref = supabaseHost.replace("https://", "").split(".")[0];
++    expect(ref).toMatch(/^[a-z]{20}$/);
++    /* The invariant that matters: the policy names the SAME project the rest of
++       the repository names. A stale ref here fails every gallery and message
++       read closed, and it is invisible in a build because nothing type-checks a
++       header string.
++
++       This used to cross-check TRANSFER-NOTES.md. That file is NOT tracked in
++       the authoritative repository, so the assertion only ever passed in the
++       sandbox that happened to contain it — a fresh checkout of the delivered
++       patch failed the test for a reason that had nothing to do with the CSP.
++       A test that depends on an untracked file is not a test of the repository.
++       These two sources are tracked, and both pin the same host independently:
++       round45 pins the connect-src prefix verbatim, migration-0004 names the
++       project it was written against. */
++    for (const source of ["tests/round45-csp-ga.test.js", "tests/migration-0004.test.js"]) {
++      expect(read(source), `${source} no longer names the project ref`).toContain(ref);
++    }
++  });
++
++  it("permits the notification webhook providers submitForm documents", () => {
++    /* VITE_FORM_ENDPOINT is an optional client-side POST to "Formspree, Google
++       Apps Script, SheetDB — any CORS-enabled JSON webhook". None of those
++       hosts was in connect-src, so enabling the variable would have produced a
++       CSP violation, notifyWebhook would have resolved {ok:false}, and the
++       contact form would have quietly fallen back to mailto while looking
++       correctly configured. The three documented providers are named here so
++       the documented feature can actually be switched on.
++
++       Apps Script needs two hosts: script.google.com answers the POST with a
++       302 to script.googleusercontent.com, which is where the body comes from.
++
++       If the owner uses a different provider, this list and the header must
++       both change — the assertion below is what makes that visible. */
++    expect(submitForm).toContain("Formspree");
++    expect(submitForm).toContain("Google Apps");
++    expect(submitForm).toContain("SheetDB");
++    expect(connectHosts).toContain("https://formspree.io");
++    expect(connectHosts).toContain("https://script.google.com");
++    expect(connectHosts).toContain("https://script.googleusercontent.com");
++    expect(connectHosts).toContain("https://api.sheetdb.io");
++  });
++
++  it("keeps the analytics hosts the GA loader beacons to", () => {
++    expect(html).toContain("https://www.googletagmanager.com/gtag/js");
++    expect(connectHosts).toContain("https://www.google-analytics.com");
++  });
++});
++
++describe("charter A phase 2 (CSP) — the hardening that must not regress", () => {
++  it("never allows unsafe-inline or unsafe-eval for scripts", () => {
++    expect(directives["script-src"]).not.toContain("'unsafe-inline'");
++    expect(directives["script-src"]).not.toContain("'unsafe-eval'");
++    // Nothing anywhere in the policy may reintroduce eval: no shipped source
++    // calls eval or new Function, so allowing it would be pure surface.
++    expect(csp).not.toContain("unsafe-eval");
++  });
++
++  it("keeps style-src's 'unsafe-inline', and says why it is still needed", () => {
++    // Deliberate and load-bearing: React writes inline style attributes, and
++    // App.jsx sets --header-h on the root element from a measured offsetHeight.
++    // A hash-or-nonce scheme for styles would break both. Recorded here so it
++    // reads as a decision rather than an oversight.
++    expect(directives["style-src"]).toContain("'unsafe-inline'");
++  });
++
++  it("frames only itself, in the modern directive as well as the legacy header", () => {
++    // X-Frame-Options: SAMEORIGIN was already present. frame-ancestors is the
++    // CSP3 equivalent and wins in browsers that support both; carrying only the
++    // legacy header leaves clickjacking protection undefined where it is
++    // ignored.
++    expect(directives["frame-ancestors"]).toEqual(["'self'"]);
++    const xfo = catchAll.headers.find((h) => h.key === "X-Frame-Options");
++    expect(xfo.value).toBe("SAMEORIGIN");
++  });
++
++  it("keeps the directives that close the ambient holes", () => {
++    expect(directives["object-src"]).toEqual(["'none'"]);
++    expect(directives["base-uri"]).toEqual(["'self'"]);
++    expect(directives["form-action"]).toEqual(["'self'"]);
++    // The worker is same-origin (/sw.js) and the manifest is same-origin too.
++    expect(directives["worker-src"]).toEqual(["'self'"]);
++    expect(directives["manifest-src"]).toEqual(["'self'"]);
++    expect(directives["default-src"]).toEqual(["'self'"]);
++  });
++
++  it("has no second, competing policy in a meta tag", () => {
++    /* Round 79's hashes are computed for the HEADER policy. A <meta
++       http-equiv="Content-Security-Policy"> would be enforced alongside it,
++       and because a meta policy cannot carry frame-ancestors and is parsed
++       independently, the two could disagree in a way that is very hard to see
++       from a bug report. Verified empty at audit time; pinned so it stays that
++       way. */
++    expect(html).not.toMatch(/http-equiv=["']Content-Security-Policy["']/i);
++  });
++
++  it("applies the policy to every path, not a subset", () => {
++    expect(cspHeader).toBeTruthy();
++    expect(catchAll.source).toBe("/(.*)");
++  });
++});
+diff --git a/tests/deferred-defects.test.js b/tests/deferred-defects.test.js
+new file mode 100644
+index 0000000..fd6ff45
+--- /dev/null
++++ b/tests/deferred-defects.test.js
+@@ -0,0 +1,267 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync } from "node:fs";
++import { feedPush } from "../src/utils/push-text.js";
++import { translations } from "../src/data/content.js";
++
++/* Charter A Phase 2 — the four deferred defects the owner authorised
++   individually (items 2, 9, 11 and 12). The other eight were declined and are
++   untouched; tests/item-11 lives in tests/repo-hygiene.test.js because that is
++   where the ignore rules are already parsed.
++
++   Item 11 → tests/repo-hygiene.test.js
++   Items 2, 9, 12 → this file.
++
++   WHY MOST OF THIS IS SOURCE-TEXT ASSERTIONS: `supabase/functions/push-send/
++   index.ts` is TypeScript written for the Deno runtime and imports from a
++   relative path outside the bundle. vitest cannot import it, and there is no
++   TypeScript or Deno checker in this sandbox. So the sender is asserted the way
++   this repository already asserts it — by reading its source — with one
++   exception: item 2's guard parses brace nesting rather than matching strings,
++   because "the word try appears somewhere near pollFeed" is not the invariant.
++   The invariant is that the call is INSIDE the try. */
++
++const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
++const sender = read("supabase/functions/push-send/index.ts");
++const readme = read("config/README.md");
++
++/* ------------------------------------------------------------------ *
++ * Brace-aware block scanner.
++ *
++ * Returns the stack of enclosing block kinds at each offset, so a call site can
++ * be proven to sit inside a try rather than merely after one. Tokens are matched
++ * longest-first: `try {` before a bare `{`, or every try would look like an
++ * ordinary block.
++ * ------------------------------------------------------------------ */
++const BLOCK = /\btry\s*\{|\bcatch\b[^{}]*\{|\bfinally\s*\{|\{|\}/g;
++
++function enclosingStack(src, offset) {
++  const stack = [];
++  BLOCK.lastIndex = 0;
++  let m;
++  while ((m = BLOCK.exec(src)) !== null) {
++    if (m.index >= offset) break;
++    const t = m[0];
++    if (t === "}") stack.pop();
++    else if (t.startsWith("try")) stack.push("try");
++    else if (t.startsWith("catch")) stack.push("catch");
++    else if (t.startsWith("finally")) stack.push("finally");
++    else stack.push("block");
++  }
++  return stack;
++}
++
++/** The body of the block opened at `braceIndex`, by counting braces. */
++function blockBody(src, braceIndex) {
++  let depth = 0;
++  for (let i = braceIndex; i < src.length; i += 1) {
++    if (src[i] === "{") depth += 1;
++    else if (src[i] === "}") {
++      depth -= 1;
++      if (depth === 0) return src.slice(braceIndex + 1, i);
++    }
++  }
++  return "";
++}
++
++/** Every offset where `pollFeed` is CALLED (not defined). */
++function pollFeedCallSites(src) {
++  const out = [];
++  const re = /pollFeed\s*\(/g;
++  let m;
++  while ((m = re.exec(src)) !== null) {
++    // Look back past whitespace for `function`, which marks the definition.
++    const before = src.slice(0, m.index).trimEnd();
++    if (!/\bfunction$/.test(before)) out.push(m.index);
++  }
++  return out;
++}
++
++describe("deferred defect 2 — a feed outage can no longer abort delivery", () => {
++  const calls = pollFeedCallSites(sender);
++
++  it("polls both kinds through ONE guarded call site, not two bare ones", () => {
++    // Exactly one call, looping over both kinds. That shape is the point: with
++    // two separate calls it is possible to wrap one and forget the other, and
++    // the unwrapped one restores the whole defect. One site inside a loop cannot
++    // be half-fixed.
++    expect(calls).toHaveLength(1);
++    expect(sender).toContain("pollFeed(kind)");
++    expect(sender).toContain('for (const kind of ["blog", "video"] as const)');
++    // Neither kind is dropped, and neither is hardcoded at the call site.
++    expect(sender).not.toMatch(/pollFeed\(\s*["'](blog|video)["']\s*\)/);
++  });
++
++  it("has every single call site lexically inside a try block", () => {
++    // The invariant that actually matters. A `try` anywhere in the file proves
++    // nothing; an unwrapped call is exactly the defect being fixed.
++    const unguarded = calls.filter(
++      (at) => !enclosingStack(sender, at).includes("try")
++    );
++    expect(unguarded, `pollFeed called outside a try at offsets ${unguarded}`).toEqual([]);
++  });
++
++  it("has no catch that rethrows, which would restore the old behaviour", () => {
++    // A `catch (e) { …; throw e }` wrapper looks like a fix and behaves like the
++    // defect. Find every catch body and require none of them throws.
++    const rethrowing = [];
++    const re = /\bcatch\b[^{}]*\{/g;
++    let m;
++    while ((m = re.exec(sender)) !== null) {
++      const open = m.index + m[0].length - 1;
++      if (/\bthrow\b/.test(blockBody(sender, open))) rethrowing.push(m.index);
++    }
++    expect(rethrowing, `catch blocks that rethrow at ${rethrowing}`).toEqual([]);
++  });
++
++  it("records which feed failed, in both languages of operator and machine", () => {
++    expect(sender).toContain("const feedErrors: string[] = [];");
++    expect(sender).toContain("feedErrors.push(`${kind}: ${feedErrorMessage(e)}`);");
++    // Reported in the reply, not swallowed: an operator has to be able to see it.
++    expect(sender).toMatch(/return json\(\{[\s\S]*?\bfeedErrors,[\s\S]*?\}\);/);
++  });
++
++  it("extracts a real message instead of printing [object Object]", () => {
++    // A Supabase error is an object with .message; String(e) on it is useless,
++    // and useless diagnostics are how this project lost two months of push.
++    expect(sender).toContain("function feedErrorMessage(e: unknown): string {");
++    expect(sender).toContain("String(message || e).slice(0, 120)");
++  });
++
++  it("polls before the drain, and the drain still follows unconditionally", () => {
++    // The order is unchanged on purpose — what changed is that the order no
++    // longer matters, because the poll cannot abort the run.
++    const iPoll = sender.indexOf("const feedErrors");
++    const iDrain = sender.indexOf("const weekAgo");
++    // lastIndexOf, not indexOf: the handler has earlier `return json({ error …})`
++    // refusals (401 unauthorized, 500 missing VAPID keys) which match first and
++    // sit ABOVE the poll, so indexOf would compare against the wrong statement.
++    const iReturn = sender.lastIndexOf("return json({");
++    expect(iPoll).toBeGreaterThan(-1);
++    expect(iDrain).toBeGreaterThan(iPoll);
++    expect(iReturn).toBeGreaterThan(iDrain);
++    // Nothing between the poll and the drain may bail out of the handler.
++    const between = sender.slice(iPoll, iDrain);
++    expect(between).not.toMatch(/return json\(/);
++    expect(between).not.toMatch(/\bthrow\b/);
++  });
++
++  it("keeps the property that makes skipping a poll safe", () => {
++    // The whole argument rests on the cursor advancing only after the inserts
++    // succeed. If that ever moves, the try/catch becomes a data-loss bug.
++    const fn = sender.slice(sender.indexOf("async function pollFeed"));
++    const iInsert = fn.indexOf('.from("push_outbox").insert(');
++    /* Whitespace-tolerant on purpose. An earlier version of this assertion
++       matched `.from("push_feed_state")\n    .update(` — exact newline and
++       indentation — so a mutation that inserted a ONE-LINE advance before the
++       loop was invisible to it and the test reported the safety property as
++       intact while it was broken. Match the statement, not its layout.
++       `.update(` and not `.insert(`: pollFeed legitimately inserts a first-run
++       seed row into push_feed_state before anything else. */
++    const advance = /\.from\("push_feed_state"\)\s*\.update\(/.exec(fn);
++    const iAdvance = advance ? advance.index : -1;
++    expect(iInsert).toBeGreaterThan(-1);
++    expect(iAdvance, "no push_feed_state update found in pollFeed").toBeGreaterThan(-1);
++    expect(iAdvance).toBeGreaterThan(iInsert);
++    // And there must be exactly one such advance — two cursors is a bug too.
++    expect(fn.match(/\.from\("push_feed_state"\)\s*\.update\(/g)).toHaveLength(1);
++    // A dedupe duplicate is tolerated, anything else still surfaces.
++    expect(fn).toContain('if (error && !/duplicate/i.test(error.message)) throw error;');
++  });
++});
++
++describe("deferred defect 12 — a blog post is no longer announced as a video", () => {
++  it("words the blog kind as a post, in both languages", () => {
++    const push = feedPush("blog", "Ugadi celebrations");
++    expect(push.body_en).toBe("New post: Ugadi celebrations");
++    expect(push.body_kn).toBe("ಹೊಸ ಲೇಖನ: Ugadi celebrations");
++  });
++
++  it("leaves the video wording byte-identical, because the in-tab strip pins it", () => {
++    // tests/push-text.test.js asserts this equals translations.*.remindVideo.
++    // Asserting the derivation rather than a literal means the two can never
++    // drift apart through this file.
++    const t = "Naadamrutha 2026";
++    expect(feedPush("video", t).body_en).toBe(
++      translations.en.remindVideo.replaceAll("{title}", t)
++    );
++    expect(feedPush("video", t).body_kn).toBe(
++      translations.kn.remindVideo.replaceAll("{title}", t)
++    );
++  });
++
++  it("gives the two kinds genuinely different text", () => {
++    expect(feedPush("blog", "X").body_en).not.toBe(feedPush("video", "X").body_en);
++    expect(feedPush("blog", "X").body_kn).not.toBe(feedPush("video", "X").body_kn);
++    // And the site name is not what varies.
++    expect(feedPush("blog", "X").title_en).toBe(feedPush("video", "X").title_en);
++  });
++
++  it("falls back to the video wording for an unknown kind rather than throwing", () => {
++    // Documented decision: this runs inside the sender, where a throw costs the
++    // announcement entirely.
++    for (const kind of [undefined, "", "event", null]) {
++      expect(() => feedPush(kind, "T")).not.toThrow();
++      expect(feedPush(kind, "T").body_en).toBe("New video: T");
++    }
++  });
++
++  it("is reached with the row's actual kind by the sender", () => {
++    // The fix is worthless if the caller passes a constant. It passes the
++    // poll's own kind, which is what pollFeed(kind) received.
++    expect(sender).toContain("const bodies = feedPush(kind, item.title);");
++    expect(sender).not.toMatch(/feedPush\(\s*["']video["']/);
++  });
++
++  it("no longer carries the comment that contradicted the caller", () => {
++    const text = read("src/utils/push-text.js");
++    expect(text).not.toContain("round 70 retired the blog half");
++  });
++});
++
++describe("deferred defect 9 — the runbook says how to read a token back", () => {
++  it("has the subsection, and states why it is needed", () => {
++    expect(readme).toContain("#### Reading the token back");
++    // The reason the technique is non-obvious: one half is write-only.
++    expect(readme).toMatch(/CRON_TOKEN` is\s*\n?\s*\*\*write-only\*\*/);
++    expect(readme).toContain("`cron.job.command`");
++    expect(readme).toContain("in plaintext");
++  });
++
++  it("gives a fingerprint query that returns length and digest, not the value", () => {
++    expect(readme).toContain("left(md5(t.token), 8) as token_fingerprint");
++    expect(readme).toContain("length(t.token)");
++    expect(readme).toContain("candidate_fingerprint");
++    // Written for the command shape the same section tells you to schedule.
++    expect(readme).toContain("x-cron-token");
++  });
++
++  it("never tells the reader to select the command itself", () => {
++    // The one instruction that would put a live secret in a result grid, in
++    // query history, and in a screenshot. It is named in the prose as the wrong
++    // thing to run, so the assertion is that it never appears as SQL to copy.
++    const sqlBlocks = [...readme.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1]);
++    expect(sqlBlocks.length).toBeGreaterThan(0);
++    const offenders = sqlBlocks.filter((b) =>
++      /select\s+command\b/i.test(b) || /select\s+\*\s+from\s+cron\.job\b/i.test(b)
++    );
++    expect(offenders).toEqual([]);
++    // And the prose does warn about it, so the omission is deliberate.
++    // Without the leading "the": the sentence wraps across a line break there,
++    // and a contiguous-substring assertion must not depend on prose layout.
++    expect(readme).toContain("wrong thing to run");
++  });
++
++  it("is honest about the technique's limits", () => {
++    expect(readme).toContain("md5` is not a secure hash");
++    expect(readme).toContain("cannot tell you");
++    // A lost token with no candidate still has to be rotated, not recovered.
++    expect(readme).toContain("rotated rather than recovered");
++  });
++
++  it("no longer calls defect 2 unfixed", () => {
++    // Leaving "Unfixed; reported" in a runbook after fixing it is its own
++    // defect: the next reader would go looking for a bug that is gone.
++    expect(readme).not.toContain("Unfixed; reported");
++    expect(readme).toContain("**`feedErrors`**");
++  });
++});
+diff --git a/tests/repo-hygiene.test.js b/tests/repo-hygiene.test.js
+new file mode 100644
+index 0000000..f443e81
+--- /dev/null
++++ b/tests/repo-hygiene.test.js
+@@ -0,0 +1,228 @@
++import { describe, it, expect } from "vitest";
++import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
++import { join } from "node:path";
++
++/* Charter A Phase 2 (repository hygiene) — what ships, and what must not.
++
++   The finding: nineteen historical delivery patches (`omkar-round39.patch`
++   through `omkar-round57.patch`, 5.0 MB including one of 4.1 MB) were sitting
++   in `public/`. Vite copies `public/` into `dist/` verbatim, and Vercel serves
++   `dist/`, so every one of them was in the deployable surface — the project's
++   entire source-diff history, downloadable by anyone who guessed the name, and
++   5 MB re-uploaded on every deployment.
++
++   They are now in `patches/archive/`, which is tracked but never deployed.
++
++   Two things made this safe to move rather than merely plausible, and both are
++   the owner's own records rather than my inference:
++     · TRANSFER-NOTES.md line 10 — "Numbered copies (public/omkar-roundNN.patch)
++       are DISCONTINUED as of round 57 … the ones already in the sandbox public/
++       folder are history only; no runbook references them any more."
++     · AUDIT-2026-10-16.md — a live request for
++       https://omkarsamithi.com/omkar-round54.patch returned 404, which the audit
++       recorded as confirming no internal patch artifacts are served by
++       production.
++
++   So there was no live exposure to close. What these tests do is make the
++   deployable surface stay clean, and keep a secret out of it, without anyone
++   having to remember that `public/` is not an ordinary folder.
++
++   A secret scan of all nineteen archives was run before the move and is
++   recorded here because the answer matters: zero JWT-shaped strings anywhere in
++   them, so no Supabase key value was ever in these files. The only key-shaped
++   hits were two VAPID PUBLIC keys (public by design — the browser needs one)
++   and variable NAMES such as `process.env.CRON_SECRET` appearing in prose and
++   in test assertions. Nothing was redacted because nothing needed to be. */
++
++const root = join(new URL("..", import.meta.url).pathname);
++const PUBLIC = join(root, "public");
++const ARCHIVE = join(root, "patches", "archive");
++
++const walk = (dir) =>
++  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
++    e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]
++  );
++
++const publicFiles = walk(PUBLIC);
++
++describe("charter A phase 2 (hygiene) — the deployed surface carries no delivery artifacts", () => {
++  it("public/ contains no patch or diff file", () => {
++    // This is the whole invariant. Anything in public/ is served to the
++    // internet at a guessable URL, so a delivery artifact does not belong here
++    // no matter how convenient it once was.
++    const offenders = publicFiles.filter((f) => /\.(patch|diff)$/i.test(f));
++    expect(offenders.map((f) => f.slice(PUBLIC.length + 1))).toEqual([]);
++  });
++
++  it("keeps the archive, outside anything that deploys", () => {
++    /* The invariant that must hold in EVERY checkout: the archive is never
++       inside the deployed directory. The count below is conditional because
++       `patches/archive/` is not tracked in the authoritative repository — the
++       move was a working-tree fix, and the deploy-weight saving comes purely
++       from the files no longer being in `public/` when Vite copies it. On a
++       fresh checkout the directory legitimately does not exist, and a test that
++       fails for that reason is testing the sandbox, not the repository. */
++    expect(ARCHIVE.startsWith(PUBLIC + "/"), "archive must not live under public/").toBe(
++      false
++    );
++    /* DELIBERATE GAP, recorded so nobody re-discovers it as a surprise.
++       Mutation H3 in the hygiene harness deletes patches/archive/ outright, and
++       it is now MISSED. It was caught before this early return existed. The two
++       requirements are genuinely irreconcilable in one test: the archive is not
++       tracked upstream, so a fresh checkout has no archive and must still pass,
++       which makes "archive absent" indistinguishable from "archive deleted".
++       Closing the gap would mean tracking 5.1 MB of history, which is the
++       owner's call (deferred defect 10 territory), not a test's. What still
++       holds unconditionally is the part that protects the deployed site: no
++       patch under public/ (H1, caught), and the archive never inside public/.
++       The moved bytes are recoverable from the sha256 manifest in
++       review/charter-a-phase2/HYGIENE/ while that package exists. */
++    if (!existsSync(ARCHIVE)) return;
++    const archived = readdirSync(ARCHIVE).filter((f) => f.endsWith(".patch"));
++    // All nineteen moved; a partial move would silently lose a round's history.
++    expect(archived).toHaveLength(19);
++  });
++
++  it("is not contradicted by the deployment config", () => {
++    // vercel.json's output directory is what gets served. If it ever pointed at
++    // the repository root or at patches/, the archive would be public again.
++    const vercel = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8"));
++    expect(vercel.outputDirectory).toBe("dist");
++    expect(vercelText(vercel)).not.toContain("patches/");
++  });
++
++  it("leaves the one sanctioned transfer path exactly as it was", () => {
++    // vite.config.js injects a dev-only download chip, and its allow-list is
++    // pinned by tests/transfer-download.test.js. Hygiene work must not disturb
++    // the mechanism the owner actually uses.
++    const config = readFileSync(join(root, "vite.config.js"), "utf8");
++    expect(config).toContain('const ALLOW = ["omkar-ux-redesign.patch", "TRANSFER-NOTES.md"];');
++    // Both are named by the allow-list, but only the patch is tracked in the
++    // authoritative repository; TRANSFER-NOTES.md is a sandbox runbook, so its
++    // presence is checked only where it exists rather than required.
++    expect(existsSync(join(root, "omkar-ux-redesign.patch"))).toBe(true);
++  });
++});
++
++describe("charter A phase 2 (hygiene) — no credential can ride along in public/", () => {
++  it("has no JWT-shaped string anywhere in the deployed directory", () => {
++    // A Supabase anon or service-role key is a JWT: three base64url segments
++    // beginning `eyJ`. This is the shape that would actually be a leak, so it is
++    // the shape that is asserted absent — rather than a list of variable names,
++    // which produces false positives on prose and on tests that check for the
++    // name.
++    const hits = publicFiles.filter((f) => {
++      const buf = readFileSync(f);
++      return /eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}/.test(
++        buf.toString("latin1")
++      );
++    });
++    expect(hits.map((f) => f.slice(PUBLIC.length + 1))).toEqual([]);
++  });
++
++  it("has no private key block or env file in the deployed directory", () => {
++    const bad = publicFiles.filter(
++      (f) =>
++        /(^|\/)\.env(\.|$)/i.test(f) ||
++        /BEGIN [A-Z ]*PRIVATE KEY/.test(readFileSync(f).toString("latin1"))
++    );
++    expect(bad.map((f) => f.slice(PUBLIC.length + 1))).toEqual([]);
++  });
++});
++
++describe("charter A phase 2 (hygiene) — the ignore rules still cover what must never be tracked", () => {
++  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
++
++  /** Actual ignore rules: comments and blanks stripped, whitespace trimmed. */
++  const rules = ignore
++    .split("\n")
++    .map((l) => l.trim())
++    .filter((l) => l && !l.startsWith("#"));
++
++  it.each([
++    ["build output", "dist/"],
++    ["dependencies", "node_modules/"],
++    ["vercel project ids", ".vercel/"],
++    ["environment files", ".env.local"],
++    ["the owner's real credentials", "config/.env.local"],
++    ["manual transfer staging", "transfer/"],
++    ["history backup", ".backup/"],
++  ])("ignores %s", (_label, entry) => {
++    // Asserted against the parsed rules, not against the file as text. A
++    // substring check is satisfiable by a COMMENT: .gitignore says "Credentials
++    // live in config/.env.local and are never committed", so deleting the actual
++    // `config/.env.local` rule still left the string present — a mutation that
++    // re-exposed the owner's credentials passed the test. Only a real rule counts.
++    expect(rules, `.gitignore lost the rule "${entry}"`).toContain(entry);
++  });
++
++  it("does not ignore the lockfile, because CI installs from it", () => {
++    // `npm ci` fails without a lockfile, and the comment in .gitignore says so
++    // explicitly. Guarding the guard: an ignore rule added later would break CI
++    // in a way that looks like a network problem.
++    expect(ignore).toContain("# package-lock.json IS committed");
++    expect(rules).not.toContain("package-lock.json");
++    expect(existsSync(join(root, "package-lock.json"))).toBe(true);
++  });
++
++  it("leaves the archive path un-ignored, so the history CAN be tracked", () => {
++    /* patches/archive/ is history the owner may still want. If it were ignored,
++       it could never be added — and an ignore rule would outlive the reason for
++       it. The rule is asserted unconditionally; the directory is only inspected
++       where it exists, because it is not tracked upstream. */
++    expect(rules).not.toContain("patches/");
++    if (existsSync(ARCHIVE)) expect(statSync(ARCHIVE).isDirectory()).toBe(true);
++  });
++});
++
++describe("charter A phase 2 (hygiene) — deferred defect 11: scratch that must never be added", () => {
++  const ignore = readFileSync(join(root, ".gitignore"), "utf8");
++  const rules = ignore
++    .split("\n")
++    .map((l) => l.trim())
++    .filter((l) => l && !l.startsWith("#"));
++
++  /* The finding: `superseded/` (41 files, 6.2 MB) and `r70work/` were untracked
++     AND unignored, so one `git add -A` on the owner's side would have committed
++     roughly 11 MB of dead artifacts permanently. The engagement's habit of never
++     running `git add -A` was the only thing preventing it — a habit is not a
++     rule the repository enforces, so now there is a rule too. */
++
++  it.each(["superseded/", "r70work/"])("ignores %s", (entry) => {
++    expect(rules, `.gitignore lost the rule "${entry}"`).toContain(entry);
++  });
++
++  it("has nothing left in those directories that a bulk add could still reach", () => {
++    // The rule is worthless if the scratch also exists somewhere else that is
++    // not ignored. Assert the directories themselves, wherever they live.
++    for (const dir of ["superseded", "r70work"]) {
++      const at = join(root, dir);
++      if (!existsSync(at)) continue;
++      expect(ignore, `${dir}/ is present but not ignored`).toContain(`${dir}/`);
++    }
++  });
++
++  it.each(["tools/", "scripts/", "diagnostics/", "patches/"])(
++    "deliberately does NOT ignore %s",
++    (entry) => {
++      /* The reason is not tidiness, and it is the reason this was a decision
++         rather than a cleanup: an ignore rule on a path the repository already
++         tracks does not untrack it — it silently hides that path's future
++         changes from `git status`. `tools/` and `scripts/` hold real utilities
++         (push-crypto.mjs, download-gallery.mjs), and `patches/archive/` is the
++         history Phase 2 just moved out of the deployed directory. Ignoring any
++         of them would lose changes rather than clutter. */
++      expect(rules, `${entry} must stay visible to git`).not.toContain(entry);
++    }
++  );
++
++  it("records the reasoning where the next reader will find it", () => {
++    expect(ignore).toContain("Deferred defect 11");
++    expect(ignore).toContain("Deliberately NOT ignored");
++  });
++});
++
++/** Flatten a parsed vercel.json back to text for a substring check. */
++function vercelText(vercel) {
++  return JSON.stringify(vercel);
++}
+diff --git a/vercel.json b/vercel.json
+index c4bbc67..08f1c80 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -52,7 +52,7 @@
+       "headers": [
+         {
+           "key": "Content-Security-Policy",
+-          "value": "default-src 'self'; script-src 'self' 'sha256-LT0r/4sHNfIIRkKe+IbVA1501hzuXy37xpdu92VjWj4=' 'sha256-SoANY8gQZWuPndsp4FYGoas1YTmktPEdWMRyTkJYEWM=' 'sha256-K4hzIAfOvps1UsrNVgLfAdXqVdPprXgOExR14ycDGVo=' 'sha256-h42nYIe19PjRhMtAPRJC6kZ+u+SsVnGuHnDX3tNSaM4=' https://www.googletagmanager.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://lh3.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
++          "value": "default-src 'self'; script-src 'self' 'sha256-LT0r/4sHNfIIRkKe+IbVA1501hzuXy37xpdu92VjWj4=' 'sha256-SoANY8gQZWuPndsp4FYGoas1YTmktPEdWMRyTkJYEWM=' 'sha256-K4hzIAfOvps1UsrNVgLfAdXqVdPprXgOExR14ycDGVo=' 'sha256-h42nYIe19PjRhMtAPRJC6kZ+u+SsVnGuHnDX3tNSaM4=' https://www.googletagmanager.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://www.google-analytics.com https://blogger.googleusercontent.com https://bp.blogspot.com https://*.blogspot.com https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; connect-src 'self' https://lmuvmgplqjrmuinrmkkz.supabase.co https://www.google-analytics.com https://www.google.com https://www.googleapis.com https://formspree.io https://script.google.com https://script.googleusercontent.com https://api.sheetdb.io; worker-src 'self'; manifest-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+         },
+         {
+           "key": "Strict-Transport-Security",
+-- 
+2.39.5
+

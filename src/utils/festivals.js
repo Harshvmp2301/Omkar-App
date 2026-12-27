@@ -23,6 +23,7 @@
  * day (`when`) or which of two days the tithi covers (`pick`).
  */
 
+import { muscatYear } from "./muscat.js";
 import { festivalDate } from "./panchang.js";
 
 // Tithis, numbered the way a panchang numbers them: 1–15 of the bright
@@ -121,7 +122,7 @@ export const festivalDateFor = (id, year) => festivalDate(FESTIVAL_RULES[id], ye
 const dated = new WeakMap();
 
 /** The festival list with `date` filled in for the given year. */
-export function festivalsForYear(catalog = [], year = new Date().getFullYear()) {
+export function festivalsForYear(catalog = [], year = muscatYear()) {
   let years = dated.get(catalog);
   if (!years) {
     years = new Map();

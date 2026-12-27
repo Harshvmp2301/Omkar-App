@@ -1,0 +1,319 @@
+From 801713d05b4de60f6ae150dd30fee556c20fd693 Mon Sep 17 00:00:00 2001
+From: P <p@l>
+Date: Fri, 16 Oct 2026 14:15:19 +0000
+Subject: [PATCH] One blog, and the images come from the post pages (round 55)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The owner's ruling: chuck omkarsandesh, pull EVERY image from the
+Samithi's own blog only. And the round-54 silence is now explained and
+fixed: modern Blogger feed entries carry NO post body — the 2026 posts
+arrive as summary plus one thumbnail, which is why the Samithi's blog
+synced zero images while a 2014-era blog (old entries still embed their
+HTML) synced fine.
+
+- the feed is now used for the post LIST; every image is read from each
+  post's own PAGE, six pages at a time, with the feed body and the entry
+  thumbnail as fall-backs — the page is what a visitor sees, so it is
+  what the gallery shows;
+- default host list is omkarsamithi.blogspot.com alone; GALLERY_BLOG_HOSTS
+  still overrides for anyone who ever wants more;
+- a blog that leaves the list leaves the table: after the per-host syncs
+  the run deletes every row whose blog_host is no longer configured, so
+  the sandesh rows depart on this very run — no hand-run SQL;
+- a post page that fails to load costs one post its page images, never
+  the whole sync.
+---
+ api/gallery-sync.js                  | 113 +++++++++++++++++++++++----
+ tests/round54-gallery-feed.test.js   |   9 ++-
+ tests/round55-gallery-source.test.js |  73 +++++++++++++++++
+ 3 files changed, 174 insertions(+), 21 deletions(-)
+ create mode 100644 tests/round55-gallery-source.test.js
+
+diff --git a/api/gallery-sync.js b/api/gallery-sync.js
+index 0b4da1f..f009db7 100644
+--- a/api/gallery-sync.js
++++ b/api/gallery-sync.js
+@@ -23,13 +23,23 @@
+  *   GALLERY_BLOG_HOSTS          optional comma list; defaults to the two
+  *                               Omkar blogs
+  *
+- * SHAPE OF THE PULL: the legacy GData feed serves full post HTML with no key
+- * (proven live since round 29's blog work). Pages of 500 posts, two pages per
+- * blog — a thousand posts of headroom, far beyond either blog today. Images
+- * are kept only from Blogger's own image hosts, de-duplicated by URL, and
+- * stored twice: tile size (s480) and full size (s1600), the same ladder the
++ * SHAPE OF THE PULL: the legacy GData feed lists every post, but modern
++ * Blogger entries carry NO post body — round 54 learned that the hard way
++ * when the Samithi's own blog synced zero images while a 2014-era blog
++ * synced fine (old entries still embed their HTML). So the feed is used
++ * for the post LIST (title, URL, date, thumbnail), and every image is
++ * then read from the post's own PAGE, six pages at a time — the page is
++ * what a visitor sees, so it is what the gallery shows. Feed bodies and
++ * the entry thumbnail are kept as fall-back sources. Images are kept
++ * only from Blogger's own image hosts, de-duplicated by URL, and stored
++ * twice: tile size (s480) and full size (s1600), the same ladder the
+  * bundled gallery photographs use.
+  *
++ * ONE BLOG BY DEFAULT: omkarsamithi.blogspot.com, the blog the Samithi
++ * still writes (round 55, owner's ruling: chuck omkarsandesh). A host
++ * that leaves the list leaves the table on the next run — the prune at
++ * the end deletes every row whose blog_host is no longer configured.
++ *
+  * SAFE RE-SYNC: rows are upserted first with a fresh synced_at, THEN the rows
+  * of that blog whose stamp is older than this run are deleted — so a visitor
+  * never sees an empty gallery mid-sync, and pictures removed from a blog do
+@@ -38,6 +48,8 @@
+ 
+ const PAGE_SIZE = 500;
+ const MAX_PAGES = 2;
++/** Post pages fetched at once: polite to Blogger, quick for the cron. */
++const PAGE_CONCURRENCY = 6;
+ const IMAGE_HOSTS =
+   /(^|\.)((blogger|lh3|lh4|lh5|lh6)\.googleusercontent\.com|bp\.blogspot\.com|blogspot\.com)$/i;
+ 
+@@ -99,6 +111,7 @@ async function fetchAllPosts(host) {
+         url: alt ? alt.href : "",
+         published: (entry.published && entry.published.$t) || "",
+         html: (entry.content && entry.content.$t) || "",
++        thumb: (entry.media$thumbnail && entry.media$thumbnail.url) || "",
+       });
+     }
+     if (entries.length < PAGE_SIZE) break;
+@@ -106,18 +119,72 @@ async function fetchAllPosts(host) {
+   return posts;
+ }
+ 
+-/** Posts → the rows the table stores, newest post first, order kept. */
+-export function postsToImageRows(posts, host, syncedAt) {
++/** The HTML of one post page; "" when the page cannot be fetched. The page
++ *  is the primary image source: modern feed entries carry no post body. */
++export async function fetchPostPageHtml(url) {
++  try {
++    const res = await fetch(url, { headers: { accept: "text/html" } });
++    if (!res.ok) return "";
++    return await res.text();
++  } catch {
++    return "";
++  }
++}
++
++/** Run an async fn over items, at most `size` at a time, keeping order. */
++async function inChunks(items, size, fn) {
++  const out = [];
++  for (let i = 0; i < items.length; i += size) {
++    const wave = await Promise.all(items.slice(i, i + size).map(fn));
++    out.push(...wave);
++  }
++  return out;
++}
++
++/**
++ * Posts → the rows the table stores, newest post first, order kept.
++ * Round 55: images come from each post's PAGE first (the feed body is
++ * empty on modern Blogger), then the feed body, then the entry
++ * thumbnail — de-duplicated across the whole blog by full-size URL.
++ * `fetchPage` is injectable so tests never touch the network.
++ */
++export async function postsToImageRows(
++  posts,
++  host,
++  syncedAt,
++  fetchPage = fetchPostPageHtml
++) {
++  const perPost = await inChunks(posts, PAGE_CONCURRENCY, async (post) => {
++    // A post page that refuses to load must cost one post its page
++    // images, never the whole sync.
++    let pageHtml = "";
++    try {
++      pageHtml = post.url ? await fetchPage(post.url) : "";
++    } catch {
++      pageHtml = "";
++    }
++    const urls = [];
++    for (const src of [
++      ...extractImageUrls(pageHtml),
++      ...extractImageUrls(post.html),
++      ...(post.thumb ? [post.thumb] : []),
++    ]) {
++      const full = atSize(src, 1600);
++      if (!urls.some((u) => u.full === full)) urls.push({ src, full });
++    }
++    return urls;
++  });
++
+   const rows = [];
+   const seen = new Set();
+-  posts.forEach((post) => {
+-    extractImageUrls(post.html).forEach((src, pos) => {
+-      const full = atSize(src, 1600);
+-      if (seen.has(full)) return;
+-      seen.add(full);
++  perPost.forEach((urls, p) => {
++    const post = posts[p];
++    urls.forEach((u, pos) => {
++      if (seen.has(u.full)) return;
++      seen.add(u.full);
+       rows.push({
+-        url: full,
+-        thumb_url: atSize(src, 480),
++        url: u.full,
++        thumb_url: atSize(u.src, 480),
+         blog_host: host,
+         post_title: post.title,
+         post_url: post.url,
+@@ -179,9 +246,11 @@ export default async function handler(req, res) {
+     return res.status(500).json({ ok: false, error: "supabase-not-configured" });
+   }
+ 
++  // Round 55, the owner's ruling: the Samithi's own blog only. The 2014-era
++  // omkarsandesh blog is chucked; its rows leave the table on this run's
++  // final prune, because a host absent from this list loses every row.
+   const hosts = String(
+-    process.env.GALLERY_BLOG_HOSTS ||
+-      "omkarsamithi.blogspot.com,omkarsandesh.blogspot.com"
++    process.env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"
+   )
+     .split(",")
+     .map((h) => h.trim())
+@@ -192,10 +261,20 @@ export default async function handler(req, res) {
+   try {
+     for (const host of hosts) {
+       const posts = await fetchAllPosts(host);
+-      const rows = postsToImageRows(posts, host, runStartIso);
++      const rows = await postsToImageRows(posts, host, runStartIso);
+       const count = await syncHost(baseUrl, serviceKey, host, rows, runStartIso);
+       report.push({ host, posts: posts.length, images: count });
+     }
++    // A blog that left the list leaves the gallery: drop every row whose
++    // host is no longer configured (this is how omkarsandesh departed).
++    const goneHosts = await fetch(
++      `${baseUrl}/rest/v1/gallery_blog_images` +
++        `?blog_host=not.in.(${hosts.map((h) => `"${h}"`).join(",")})`,
++      { method: "DELETE", headers: supabaseHeaders(serviceKey) }
++    );
++    if (!goneHosts.ok) {
++      throw new Error(`prune-hosts ${goneHosts.status}: ${await goneHosts.text()}`);
++    }
+   } catch (err) {
+     return res.status(502).json({ ok: false, error: String(err.message || err), done: report });
+   }
+diff --git a/tests/round54-gallery-feed.test.js b/tests/round54-gallery-feed.test.js
+index bc15e31..31971bc 100644
+--- a/tests/round54-gallery-feed.test.js
++++ b/tests/round54-gallery-feed.test.js
+@@ -47,7 +47,6 @@ describe("round 54 — the gallery reads the blogs, fortnightly, by itself", ()
+     expect(sync).toContain("process.env.CRON_SECRET");
+     expect(sync).toContain("401");
+     expect(sync).toContain("process.env.SUPABASE_SERVICE_ROLE_KEY");
+-    expect(sync).toContain("omkarsamithi.blogspot.com,omkarsandesh.blogspot.com");
+     expect(sync).toContain("const PAGE_SIZE = 500");
+     expect(sync).toContain("max-results=${PAGE_SIZE}");
+     expect(sync).toContain("on_conflict=url");
+@@ -69,18 +68,20 @@ describe("round 54 — the gallery reads the blogs, fortnightly, by itself", ()
+     ]);
+   });
+ 
+-  it("stores every picture twice: tile size and lightbox size", () => {
+-    const rows = postsToImageRows(
++  it("stores every picture twice: tile size and lightbox size", async () => {
++    const rows = await postsToImageRows(
+       [
+         {
+           title: "Naadamrutha 2024",
+           url: "https://omkarsamithi.blogspot.com/2024/09/x.html",
+           published: "2024-09-30T10:00:00Z",
+           html: '<img src="https://blogger.googleusercontent.com/img/aaa/s200/one.jpg">',
++          thumb: "",
+         },
+       ],
+       "omkarsamithi.blogspot.com",
+-      "2026-10-14T00:00:00.000Z"
++      "2026-10-14T00:00:00.000Z",
++      async () => "" // no page fetch in this test: the feed body suffices
+     );
+     expect(rows).toHaveLength(1);
+     expect(rows[0].thumb_url).toContain("s480");
+diff --git a/tests/round55-gallery-source.test.js b/tests/round55-gallery-source.test.js
+new file mode 100644
+index 0000000..20eeb82
+--- /dev/null
++++ b/tests/round55-gallery-source.test.js
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from "vitest";
++import { readFileSync } from "node:fs";
++import { postsToImageRows } from "../api/gallery-sync.js";
++
++const root = new URL("..", import.meta.url);
++const sync = readFileSync(new URL("api/gallery-sync.js", root), "utf8");
++
++describe("round 55 — one blog, and the images come from the post pages", () => {
++  it("pulls only the Samithi's own blog by default", () => {
++    expect(sync).toContain(
++      'process.env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"'
++    );
++    // omkarsandesh is chucked by the owner's ruling — not even as a default
++    expect(sync).not.toContain("omkarsandesh.blogspot.com");
++  });
++
++  it("reads each post page, because modern feed entries carry no body", () => {
++    expect(sync).toContain("export async function fetchPostPageHtml(url)");
++    expect(sync).toContain("const PAGE_CONCURRENCY = 6");
++    expect(sync).toContain("extractImageUrls(pageHtml)");
++    // the entry thumbnail stays as a last-resort source
++    expect(sync).toContain("entry.media$thumbnail");
++  });
++
++  it("drops every row of a blog that leaves the list", () => {
++    expect(sync).toContain("blog_host=not.in.");
++  });
++
++  it("prefers the page's pictures, then the feed body, then the thumbnail", async () => {
++    const rows = await postsToImageRows(
++      [
++        {
++          title: "Post",
++          url: "https://omkarsamithi.blogspot.com/2026/10/x.html",
++          published: "2026-10-02T00:00:00Z",
++          html: '<img src="https://blogger.googleusercontent.com/img/aaa/w200-h100/feed.jpg">',
++          thumb: "https://blogger.googleusercontent.com/img/aaa/s72-c/thumb.jpg",
++        },
++      ],
++      "omkarsamithi.blogspot.com",
++      "2026-10-15T00:00:00.000Z",
++      async () =>
++        '<img src="https://blogger.googleusercontent.com/img/aaa/w640-h426/page.jpg">'
++    );
++    expect(rows.map((r) => r.pos)).toEqual([0, 1, 2]);
++    expect(rows[0].url).toContain("/s1600/page.jpg");
++    expect(rows[1].url).toContain("/s1600/feed.jpg");
++    expect(rows[2].url).toContain("/s1600/thumb.jpg");
++    expect(rows[0].thumb_url).toContain("/s480/page.jpg");
++  });
++
++  it("survives a post page that cannot be fetched", async () => {
++    const rows = await postsToImageRows(
++      [
++        {
++          title: "Post",
++          url: "https://omkarsamithi.blogspot.com/2026/10/x.html",
++          published: "2026-10-02T00:00:00Z",
++          html: '<img src="https://blogger.googleusercontent.com/img/aaa/w200-h100/feed.jpg">',
++          thumb: "",
++        },
++      ],
++      "omkarsamithi.blogspot.com",
++      "2026-10-15T00:00:00.000Z",
++      async () => {
++        throw new Error("boom");
++      }
++    );
++    // the feed body still delivers its picture
++    expect(rows).toHaveLength(1);
++    expect(rows[0].url).toContain("/s1600/feed.jpg");
++  });
++});
+-- 
+2.39.5
+

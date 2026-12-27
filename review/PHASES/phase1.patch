@@ -1,0 +1,1202 @@
+From 0a10b83297e7bbee214f9e55f282f7d73734b048 Mon Sep 17 00:00:00 2001
+From: Omkar App Delivery <delivery@omkar.local>
+Date: Sun, 6 Dec 2026 11:18:47 +0000
+Subject: [PATCH 1/4] =?UTF-8?q?phase=201:=20harden=20api/gallery-sync.js?=
+ =?UTF-8?q?=20=E2=80=94=20bearer-only,=20guarded=20prunes,=20time=20budget?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Three defects in the fortnightly blog-photograph sync, each with a behavioural
+test that fails on the old code.
+
+1. THE QUERY-STRING DOOR IS CLOSED
+
+   The endpoint accepted its secret two ways: `Authorization: Bearer` (what
+   Vercel Cron sends) and `?secret=` (what a browser visit used). A secret in a
+   query string is a secret in a URL, and URLs are the one thing every layer
+   records — browser history, the Vercel request log, any proxy in between, and
+   the Referer of anything the response links to. The query form bought nothing
+   that the header did not already provide, so it is gone.
+
+   While closing it, a second door was found and closed: the old check was
+   `.replace(/^Bearer\s+/i, "")` followed by `!==`, which also accepted the raw
+   secret with NO scheme at all. "Accept only Authorization: Bearer" now means
+   the scheme is required — a bare token is a 401 like any other malformed
+   credential. Vercel Cron has always sent the scheme, so nothing legitimate
+   is lost. THIS IS USER-VISIBLE: a plain browser visit to the endpoint that
+   used to run the sync now returns 401, which is the intended answer.
+
+   The comparison is constant-time: both sides are hashed to a fixed 32 bytes
+   and handed to crypto.timingSafeEqual, so unequal lengths can neither throw
+   (RangeError, which would turn a 401 into a 500) nor leak how long the secret
+   is. Hashing first is what makes the lengths equal by construction.
+
+   The whole run moved into an exported `runGallerySync(req, { env, fetchImpl,
+   now })` so a test can drive it with no network, no database and no wall
+   clock. `handler` is now a thin adapter over it. No exported signature that
+   an existing test calls positionally changed: `postsToImageRows` and
+   `fetchPostPageHtml` kept theirs, the latter because round55 asserts its exact
+   text — the injectable variant lives in a new private `readPostPage`.
+
+2. A RUN THAT LOOKS WRONG NOW DELETES NOTHING
+
+   The sync upserts with a fresh `synced_at` and then deletes that blog's rows
+   the run did not see. That is correct after a good run and catastrophic after
+   a bad one: Blogger serving an empty or truncated feed meant the gallery
+   deleted every photograph it had, and stayed empty until the next good run a
+   fortnight away. Both prunes are now guarded.
+
+   Per host: skip when the run fetched 0 rows, when the stored-row count cannot
+   be read (NaN is not zero — guessing either way is how a gallery gets
+   emptied), or when the run fetched fewer than MIN_KEEP_RATIO (50%) of the rows
+   already stored for that host. The upsert still happens; only the DELETE is
+   guarded, because an idempotent upsert can never lose data.
+
+   Hosts no longer configured: the same guard, measured against every stored
+   row, and skipped outright on a partial run (which also skips the two count
+   requests that would only justify a delete it may not make).
+
+   Consequence worth stating plainly: if a blog that holds MORE than half the
+   table is ever removed from GALLERY_BLOG_HOSTS, the cron will now refuse to
+   delete its rows and will say so in the response. That is deliberate — the
+   guard cannot tell "the feed was thin this morning" from "someone
+   reconfigured the host list" — and removing such a blog becomes an explicit
+   manual DELETE. Both prunes report `pruned` per host plus a top-level
+   `pruned`, `partial` and `warning`, so a skipped prune is never silent.
+
+   Counts are read with a HEAD, `Prefer: count=exact` and `Range: 0-0`, so the
+   guard costs one round trip and no payload per blog.
+
+3. THE 60-SECOND CEILING CAN NO LONGER CATCH THE RUN MID-DELETE
+
+   vercel.json gives this function maxDuration 60. A large blog can outrun that,
+   and Vercel then kills the process wherever it happens to be — including
+   between the upsert and the DELETE, which is precisely how a gallery gets
+   emptied. The run now watches its own clock: once GALLERY_SYNC_BUDGET_MS
+   (default 45000, leaving 15s of headroom) has passed it stops opening new post
+   pages and new hosts, upserts what it already has, skips every prune, and
+   answers `partial: true`. The next scheduled run finishes the job. PAGE_SIZE
+   and PAGE_CONCURRENCY are unchanged, and `inChunks` still gives every item a
+   slot in its result array so position-based callers stay correct.
+
+TESTS: tests/gallery-sync-hardening.test.js, 23 tests, all behavioural — a
+recording fake fetch answers the feed, the post pages, the counts, the upserts
+and the deletes, and a scripted clock drives the budget. All 23 fail against the
+old file. Mutations checked: re-opening the query door fails 2 tests, deleting
+the ratio guard fails 2.
+
+THREE EXISTING TESTS PINNED THE OLD BEHAVIOUR and were updated, not deleted:
+  round63  asserted `req.query.secret` is present ("both doors stay open") and
+           that the literal "no-store" appears earlier in the FILE than
+           "unauthorized". The first is now inverted. The second stopped meaning
+           anything once the auth decision moved to a different function than
+           the setHeader, so the property it reached for is now asserted by
+           driving the real handler with a bad secret. Its negative assertions
+           read a comment-stripped view, because the file legitimately explains
+           the removal in prose and a whole-file substring check is tripped by a
+           comment as easily as by a statement — the shape migration-0004's
+           suite already uses.
+  round54, round55  asserted `process.env.CRON_SECRET` and
+           `process.env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"`;
+           both now read `env.X` because the run is injectable, and `handler`
+           still defaults `env` to `process.env`.
+  round82  fired the worker at `/api/gallery-sync?secret=abc123`. The worker's
+           bypass is by path prefix and never looked at the query, which is the
+           property under test, so the fixture keeps a query string on purpose —
+           to prove the bypass is not what changed.
+
+DOCS updated with the code: the file header (which also carried a stale claim
+that GALLERY_BLOG_HOSTS "defaults to the two Omkar blogs"), README.md's manual
+run section, config/README.md's CRON_SECRET row, and the public/sw.js comment
+that named the query-string secret as its reason. The sw.js edit is a comment
+only and deliberately carries NO cache-version bump: nothing a visitor already
+stored changes shape, so there is no reason to purge it.
+---
+ README.md                              |  11 +-
+ api/gallery-sync.js                    | 369 ++++++++++++++++++----
+ config/README.md                       |   2 +-
+ public/sw.js                           |  14 +-
+ tests/gallery-sync-hardening.test.js   | 419 +++++++++++++++++++++++++
+ tests/round54-gallery-feed.test.js     |   9 +-
+ tests/round55-gallery-source.test.js   |   2 +-
+ tests/round63-domain-and-cache.test.js |  26 +-
+ tests/round82-sw-caching.test.js       |   9 +-
+ 9 files changed, 788 insertions(+), 73 deletions(-)
+ create mode 100644 tests/gallery-sync-hardening.test.js
+
+diff --git a/README.md b/README.md
+index 88df484..b358c6f 100644
+--- a/README.md
++++ b/README.md
+@@ -101,9 +101,14 @@ sync.
+ - **Manual run:** the endpoint requires the `CRON_SECRET`, preferably as a
+   header — in PowerShell:
+   `Invoke-RestMethod -Headers @{Authorization="Bearer YOUR_CRON_SECRET"} https://omkarsamithi.com/api/gallery-sync`.
+-  A `?secret=` query form exists for a plain browser visit, but it leaves the
+-  secret in the browser's history — treat it as the emergency door and rotate
+-  any secret typed that way if in doubt.
++  The `?secret=` query form was **removed** in the phase 1 hardening: a secret
++  in a query string is a secret in the browser's history, in Vercel's request
++  log, in every proxy between, and in the `Referer` of anything the response
++  links to. `Authorization: Bearer` is now the only door — and it is the one
++  Vercel Cron already used, so the scheduled sync was never affected. A plain
++  browser visit to the endpoint now gets a 401, which is the intended answer.
++  The comparison is constant-time, so a wrong secret cannot be narrowed down
++  one character at a time.
+ - **Never cached:** the function answers `Cache-Control: no-store` on every
+   response (401s included), and the service worker bypasses `/api/` URLs
+   entirely — a sync response, whose URL may carry the secret, cannot land in
+diff --git a/api/gallery-sync.js b/api/gallery-sync.js
+index be19df8..fd08a41 100644
+--- a/api/gallery-sync.js
++++ b/api/gallery-sync.js
+@@ -11,17 +11,45 @@
+  * A person may also call it once, manually, with the same secret, which is
+  * how the very first fill happens:
+  *
+- *   https://omkarsamithi.com/api/gallery-sync?secret=<CRON_SECRET>
++ * A person may also call it once, manually, with the same secret — but ONLY
++ * as an Authorization header, never as a query string:
++ *
++ *   curl -H "Authorization: Bearer $CRON_SECRET" https://omkarsamithi.com/api/gallery-sync
++ *
++ * WHY THE QUERY-STRING FORM IS GONE (phase 1 hardening): a secret in a URL
++ * is a secret in a URL, and URLs are the one thing every layer between the
++ * visitor and this function records — browser history, the Vercel request log,
++ * any proxy, and the Referer header of anything the response links to. The
++ * Bearer form is what Vercel Cron already sends, so the query form bought
++ * nothing but exposure. The comparison is constant-time (`timingSafeEqual` over
++ * SHA-256 digests, so unequal lengths cannot throw and cannot leak length).
+  *
+  * SECRETS (server-side only, never in the repo, never in chat):
+- *   CRON_SECRET                 gates this function; Vercel Cron sends it as
+- *                               a Bearer token automatically, a human passes
+- *                               it as ?secret=
++ *   CRON_SECRET                 gates this function; Vercel Cron sends it as a
++ *                               Bearer token, and so must a human
+  *   SUPABASE_SERVICE_ROLE_KEY   writes to the table (bypasses RLS; the table
+  *                               has no write policy on purpose)
+  *   VITE_SUPABASE_URL           the project URL (public by design)
+- *   GALLERY_BLOG_HOSTS          optional comma list; defaults to the two
+- *                               Omkar blogs
++ *   GALLERY_BLOG_HOSTS          optional comma list; defaults to ONE blog,
++ *                               omkarsamithi.blogspot.com (round 55)
++ *   GALLERY_SYNC_BUDGET_MS      optional; defaults to 45000. See TIME BUDGET.
++ *
++ * PRUNE GUARD (phase 1 hardening): the safe re-sync below ends by deleting this
++ * blog's rows that the run did not see. That is correct after a good run and
++ * CATASTROPHIC after a bad one — Blogger serving an empty or truncated feed
++ * used to mean the gallery deleted every photograph it had. The prune now runs
++ * only when the run produced at least one row AND at least MIN_KEEP_RATIO of
++ * the rows already stored for that host; otherwise it is skipped and the
++ * response says so (`pruned: false`, `warning`). The same guard covers the
++ * "host no longer configured" prune, measured against every stored row.
++ *
++ * TIME BUDGET (phase 1 hardening): `vercel.json` gives this function
++ * maxDuration 60, and a big blog can outrun that — at which point Vercel kills
++ * the process mid-DELETE, which is exactly how a gallery gets emptied. So the
++ * run watches its own clock: once BUDGET_MS has passed it stops opening new
++ * post pages and new hosts, upserts what it already has, SKIPS every prune, and
++ * answers `partial: true`. The next scheduled run finishes the job. PAGE_SIZE
++ * and PAGE_CONCURRENCY are unchanged.
+  *
+  * SHAPE OF THE PULL: the legacy GData feed lists every post, but modern
+  * Blogger entries carry NO post body — round 54 learned that the hard way
+@@ -46,10 +74,16 @@
+  * disappear from the gallery on the next run.
+  */
+ 
++import { createHash, timingSafeEqual } from "node:crypto";
++
+ const PAGE_SIZE = 500;
+ const MAX_PAGES = 2;
+ /** Post pages fetched at once: polite to Blogger, quick for the cron. */
+ const PAGE_CONCURRENCY = 6;
++/** A prune needs at least this fraction of the stored rows to be safe. */
++const MIN_KEEP_RATIO = 0.5;
++/** Stop opening new work at this many ms; vercel.json's maxDuration is 60s. */
++const DEFAULT_BUDGET_MS = 45000;
+ const IMAGE_HOSTS =
+   /(^|\.)((blogger|lh3|lh4|lh5|lh6)\.googleusercontent\.com|bp\.blogspot\.com|blogspot\.com)$/i;
+ 
+@@ -168,21 +202,21 @@ export function postBodyHtml(pageHtml) {
+ }
+ 
+ /** One page of the keyless feed. Plain fetch: this runs on a server. */
+-async function fetchFeedPage(host, startIndex) {
++async function fetchFeedPage(host, startIndex, fetchImpl) {
+   const url =
+     `https://${host}/feeds/posts/default` +
+     `?alt=json&max-results=${PAGE_SIZE}&start-index=${startIndex}`;
+-  const res = await fetch(url, { headers: { accept: "application/json" } });
++  const res = await fetchImpl(url, { headers: { accept: "application/json" } });
+   if (!res.ok) throw new Error(`feed ${res.status} for ${host}`);
+   const data = await res.json();
+   return (data && data.feed && data.feed.entry) || [];
+ }
+ 
+ /** Every post of one blog: { title, url, published, html }[]. */
+-async function fetchAllPosts(host) {
++async function fetchAllPosts(host, fetchImpl) {
+   const posts = [];
+   for (let page = 0; page < MAX_PAGES; page += 1) {
+-    const entries = await fetchFeedPage(host, page * PAGE_SIZE + 1);
++    const entries = await fetchFeedPage(host, page * PAGE_SIZE + 1, fetchImpl);
+     for (const entry of entries) {
+       const links = (entry && entry.link) || [];
+       const alt = links.find((l) => l && l.rel === "alternate" && l.href);
+@@ -201,9 +235,10 @@ async function fetchAllPosts(host) {
+ 
+ /** The HTML of one post page; "" when the page cannot be fetched. The page
+  *  is the primary image source: modern feed entries carry no post body. */
+-export async function fetchPostPageHtml(url) {
++/** The page read, against an injectable fetch. Never throws. */
++async function readPostPage(url, fetchImpl) {
+   try {
+-    const res = await fetch(url, { headers: { accept: "text/html" } });
++    const res = await fetchImpl(url, { headers: { accept: "text/html" } });
+     if (!res.ok) return "";
+     return await res.text();
+   } catch {
+@@ -211,10 +246,23 @@ export async function fetchPostPageHtml(url) {
+   }
+ }
+ 
++export async function fetchPostPageHtml(url) {
++  return readPostPage(url, (...args) => fetch(...args));
++}
++
+ /** Run an async fn over items, at most `size` at a time, keeping order. */
+-async function inChunks(items, size, fn) {
++/** Runs `fn` over `items` at most `size` at a time, keeping order. `stop()`
++ *  is consulted before each wave: when it says stop, the waves already done are
++ *  returned and the rest are never started. Every item still gets a slot in the
++ *  result array (an empty one), so callers that index it by position — and
++ *  `postsToImageRows` does, to pair rows with their post — stay correct. */
++async function inChunks(items, size, fn, stop = () => false) {
+   const out = [];
+   for (let i = 0; i < items.length; i += size) {
++    if (stop()) {
++      for (let j = i; j < items.length; j += 1) out.push([]);
++      return out;
++    }
+     const wave = await Promise.all(items.slice(i, i + size).map(fn));
+     out.push(...wave);
+   }
+@@ -234,7 +282,8 @@ export async function postsToImageRows(
+   posts,
+   host,
+   syncedAt,
+-  fetchPage = fetchPostPageHtml
++  fetchPage = fetchPostPageHtml,
++  stop = () => false
+ ) {
+   const perPost = await inChunks(posts, PAGE_CONCURRENCY, async (post) => {
+     // A post page that refuses to load must cost one post its page
+@@ -265,7 +314,7 @@ export async function postsToImageRows(
+       if (!urls.some((u) => u.full === full)) urls.push({ src, full });
+     }
+     return urls;
+-  });
++  }, stop);
+ 
+   const rows = [];
+   const seen = new Set();
+@@ -289,6 +338,18 @@ export async function postsToImageRows(
+   return rows;
+ }
+ 
++/**
++ * Constant-time secret comparison. Both sides are hashed to a fixed 32 bytes
++ * first, so `timingSafeEqual` can never be handed unequal lengths (it throws)
++ * and the branch cannot leak how long the secret is.
++ */
++export function secretMatches(provided, expected) {
++  if (!expected) return false;
++  const a = createHash("sha256").update(String(provided ?? ""), "utf8").digest();
++  const b = createHash("sha256").update(String(expected), "utf8").digest();
++  return timingSafeEqual(a, b);
++}
++
+ function supabaseHeaders(serviceKey) {
+   return {
+     apikey: serviceKey,
+@@ -297,11 +358,52 @@ function supabaseHeaders(serviceKey) {
+   };
+ }
+ 
+-/** Upsert in chunks, then drop this blog's rows the run did not see. */
+-async function syncHost(baseUrl, serviceKey, host, rows, runStartIso) {
++/**
++ * How many rows the table already holds behind `filter`. PostgREST answers a
++ * HEAD with `Prefer: count=exact` and a `Range: 0-0` in the total part of its
++ * `content-range` header, so the count costs one round trip and no payload.
++ * NaN when the answer cannot be read — callers must treat that as "do not
++ * prune", never as zero.
++ */
++async function countRows(baseUrl, serviceKey, filter, fetchImpl) {
++  const qs = `select=url${filter ? `&${filter}` : ""}`;
++  const res = await fetchImpl(`${baseUrl}/rest/v1/gallery_blog_images?${qs}`, {
++    method: "HEAD",
++    headers: {
++      ...supabaseHeaders(serviceKey),
++      Prefer: "count=exact",
++      Range: "0-0",
++    },
++  });
++  if (!res.ok) throw new Error(`count ${res.status}: ${await res.text()}`);
++  const get = res.headers && res.headers.get;
++  const range = String((get ? get.call(res.headers, "content-range") : "") || "");
++  const total = Number(range.split("/")[1]);
++  return Number.isFinite(total) ? total : NaN;
++}
++
++/**
++ * Upsert this blog's rows, then — only if the run looks healthy — drop the rows
++ * of this blog that the run did not see.
++ *
++ * `allowPrune` is false when the run stopped on its time budget: it upserted a
++ * PARTIAL set, so the rows it never reached would look stale and be deleted.
++ * The ratio guard is the other half. Together they mean a bad run can never
++ * empty the gallery; the worst it can do is leave a photograph that should have
++ * gone, which the next healthy run removes.
++ */
++async function syncHost(
++  baseUrl,
++  serviceKey,
++  host,
++  rows,
++  runStartIso,
++  fetchImpl,
++  { allowPrune = true } = {}
++) {
+   for (let i = 0; i < rows.length; i += 200) {
+     const chunk = rows.slice(i, i + 200);
+-    const res = await fetch(
++    const res = await fetchImpl(
+       `${baseUrl}/rest/v1/gallery_blog_images?on_conflict=url`,
+       {
+         method: "POST",
+@@ -314,66 +416,223 @@ async function syncHost(baseUrl, serviceKey, host, rows, runStartIso) {
+     );
+     if (!res.ok) throw new Error(`upsert ${res.status}: ${await res.text()}`);
+   }
+-  const gone = await fetch(
++
++  const skip = (warning) => ({ images: rows.length, pruned: false, warning });
++
++  if (!allowPrune) {
++    return skip(
++      `prune skipped for ${host}: the run stopped on its time budget, so the ` +
++        `rows it never reached would have looked stale and been deleted`
++    );
++  }
++  if (rows.length === 0) {
++    return skip(
++      `prune skipped for ${host}: the run fetched 0 rows, and deleting every ` +
++        `stored photograph on the strength of an empty feed is how a gallery ` +
++        `gets wiped`
++    );
++  }
++  const stored = await countRows(
++    baseUrl,
++    serviceKey,
++    `blog_host=eq.${encodeURIComponent(host)}`,
++    fetchImpl
++  );
++  if (!Number.isFinite(stored)) {
++    return skip(
++      `prune skipped for ${host}: the stored-row count could not be read, and ` +
++        `pruning without it would be a guess`
++    );
++  }
++  if (rows.length < stored * MIN_KEEP_RATIO) {
++    return skip(
++      `prune skipped for ${host}: the run fetched ${rows.length} row(s) against ` +
++        `${stored} stored, below the ${Math.round(
++          MIN_KEEP_RATIO * 100
++        )}% floor — the feed looked wrong, so nothing was deleted`
++    );
++  }
++
++  const gone = await fetchImpl(
+     `${baseUrl}/rest/v1/gallery_blog_images` +
+       `?blog_host=eq.${encodeURIComponent(host)}` +
+       `&synced_at=lt.${encodeURIComponent(runStartIso)}`,
+     { method: "DELETE", headers: supabaseHeaders(serviceKey) }
+   );
+   if (!gone.ok) throw new Error(`prune ${gone.status}: ${await gone.text()}`);
+-  return rows.length;
++  return { images: rows.length, pruned: true, warning: null };
+ }
+ 
+-export default async function handler(req, res) {
+-  // Round 63: a manual trigger may carry the secret in its query string.
+-  // No copy of ANY response from this endpoint — the 401s included — may
+-  // be stored by a browser cache, a proxy or a service worker, and none
+-  // is reusable: every run must hit this function and Supabase live.
+-  res.setHeader("Cache-Control", "no-store, max-age=0");
+-  const secret = process.env.CRON_SECRET || "";
+-  const bearer = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+-  const queried = String(req.query.secret || "");
+-  if (!secret || (bearer !== secret && queried !== secret)) {
+-    return res.status(401).json({ ok: false, error: "unauthorized" });
++/**
++ * The whole run, with every side effect injectable so a test can drive it
++ * without a network, a database or a wall clock:
++ *
++ *   fetchImpl  every HTTP call — Blogger, the upserts, the counts, the deletes
++ *   now        the clock the time budget measures against
++ *   env        CRON_SECRET and friends
++ *
++ * Returns `{ status, body }`; `handler` below is the thin Vercel adapter.
++ */
++export async function runGallerySync(
++  req,
++  {
++    env = process.env,
++    fetchImpl = (...args) => fetch(...args),
++    now = () => Date.now(),
++  } = {}
++) {
++  const secret = env.CRON_SECRET || "";
++  /* Bearer only, and the scheme is REQUIRED rather than merely stripped. Two
++     doors were closed here, not one: the query-string fallback (a secret in a
++     URL is a secret in the request log, the browser history and every Referer
++     in between), and the old `.replace(/^Bearer\s+/i, "")`, which also accepted
++     the raw secret with no scheme at all. "Accept only Authorization: Bearer"
++     means a bare token is a 401 like any other malformed credential — and
++     Vercel Cron has always sent the scheme, so nothing legitimate is lost. */
++  const scheme = String((req.headers && req.headers.authorization) || "").match(
++    /^Bearer\s+(\S+)$/i
++  );
++  const bearer = scheme ? scheme[1] : "";
++  if (!secret || !bearer || !secretMatches(bearer, secret)) {
++    return { status: 401, body: { ok: false, error: "unauthorized" } };
+   }
+ 
+-  const baseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
+-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
++  const baseUrl = env.VITE_SUPABASE_URL || env.SUPABASE_URL || "";
++  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || "";
+   if (!baseUrl || !serviceKey) {
+-    return res.status(500).json({ ok: false, error: "supabase-not-configured" });
++    return { status: 500, body: { ok: false, error: "supabase-not-configured" } };
+   }
+ 
+   // Round 55, the owner's ruling: the Samithi's own blog only. The 2014-era
+-  // omkarsandesh blog is chucked; its rows leave the table on this run's
+-  // final prune, because a host absent from this list loses every row.
+-  const hosts = String(
+-    process.env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"
+-  )
++  // omkarsandesh blog is chucked; a host absent from this list loses its rows
++  // to the final prune — subject to the same guard as every other prune.
++  const hosts = String(env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com")
+     .split(",")
+     .map((h) => h.trim())
+     .filter(Boolean);
+ 
+-  const runStartIso = new Date().toISOString();
++  const budgetMs = Number(env.GALLERY_SYNC_BUDGET_MS || DEFAULT_BUDGET_MS);
++  const startedAt = now();
++  const overBudget = () => now() - startedAt >= budgetMs;
++  const runStartIso = new Date(startedAt).toISOString();
++  const fetchPage = (url) => readPostPage(url, fetchImpl);
++
+   const report = [];
++  const warnings = [];
++  let fetched = 0;
++  let partial = false;
++  let hostPrune = { pruned: false, warning: null };
++
+   try {
+     for (const host of hosts) {
+-      const posts = await fetchAllPosts(host);
+-      const rows = await postsToImageRows(posts, host, runStartIso);
+-      const count = await syncHost(baseUrl, serviceKey, host, rows, runStartIso);
+-      report.push({ host, posts: posts.length, images: count });
++      if (overBudget()) {
++        partial = true;
++        warnings.push(
++          `time budget of ${budgetMs}ms reached before ${host}; the next run picks it up`
++        );
++        break;
++      }
++      const posts = await fetchAllPosts(host, fetchImpl);
++      const rows = await postsToImageRows(
++        posts,
++        host,
++        runStartIso,
++        fetchPage,
++        overBudget
++      );
++      if (overBudget()) {
++        partial = true;
++        warnings.push(
++          `time budget of ${budgetMs}ms reached during ${host}; upserting what was fetched`
++        );
++      }
++      const outcome = await syncHost(
++        baseUrl,
++        serviceKey,
++        host,
++        rows,
++        runStartIso,
++        fetchImpl,
++        { allowPrune: !partial }
++      );
++      fetched += outcome.images;
++      if (outcome.warning) warnings.push(outcome.warning);
++      report.push({
++        host,
++        posts: posts.length,
++        images: outcome.images,
++        pruned: outcome.pruned,
++      });
+     }
+-    // A blog that left the list leaves the gallery: drop every row whose
+-    // host is no longer configured (this is how omkarsandesh departed).
+-    const goneHosts = await fetch(
+-      `${baseUrl}/rest/v1/gallery_blog_images` +
+-        `?blog_host=not.in.(${hosts.map((h) => `"${h}"`).join(",")})`,
+-      { method: "DELETE", headers: supabaseHeaders(serviceKey) }
+-    );
+-    if (!goneHosts.ok) {
+-      throw new Error(`prune-hosts ${goneHosts.status}: ${await goneHosts.text()}`);
++
++    // A blog that left the list leaves the gallery: drop every row whose host is
++    // no longer configured (this is how omkarsandesh departed). Same guard, and
++    // measured against every stored row rather than one host's. A partial run
++    // skips it outright — and skips the two count requests that would only
++    // justify a delete it is not allowed to make.
++    const notConfigured = `blog_host=not.in.(${hosts
++      .map((h) => `"${h}"`)
++      .join(",")})`;
++    let reason = null;
++    if (partial) {
++      reason = "the run stopped on its time budget and upserted only part of the feed";
++    } else if (fetched === 0) {
++      reason = "the run fetched 0 rows";
++    } else {
++      const stored = await countRows(baseUrl, serviceKey, "", fetchImpl);
++      const orphaned = await countRows(baseUrl, serviceKey, notConfigured, fetchImpl);
++      if (!Number.isFinite(stored) || !Number.isFinite(orphaned)) {
++        reason = "the stored-row counts could not be read";
++      } else if (fetched < stored * MIN_KEEP_RATIO) {
++        reason = `the run fetched ${fetched} row(s) against ${stored} stored, below the ${Math.round(
++          MIN_KEEP_RATIO * 100
++        )}% floor`;
++      }
++    }
++    if (reason) {
++      hostPrune = {
++        pruned: false,
++        warning: `host prune skipped: ${reason}, so no unconfigured blog's rows were deleted`,
++      };
++      warnings.push(hostPrune.warning);
++    } else {
++      const goneHosts = await fetchImpl(
++        `${baseUrl}/rest/v1/gallery_blog_images?${notConfigured}`,
++        { method: "DELETE", headers: supabaseHeaders(serviceKey) }
++      );
++      if (!goneHosts.ok) {
++        throw new Error(
++          `prune-hosts ${goneHosts.status}: ${await goneHosts.text()}`
++        );
++      }
++      hostPrune = { pruned: true, warning: null };
+     }
+   } catch (err) {
+-    return res.status(502).json({ ok: false, error: String(err.message || err), done: report });
++    return {
++      status: 502,
++      body: { ok: false, error: String(err.message || err), done: report },
++    };
+   }
+-  return res.json({ ok: true, blogs: report });
++
++  const pruned = !partial && report.every((r) => r.pruned) && hostPrune.pruned;
++  return {
++    status: 200,
++    body: {
++      ok: true,
++      blogs: report,
++      pruned,
++      partial,
++      warning: warnings.length ? warnings.join("; ") : null,
++    },
++  };
++}
++
++export default async function handler(req, res) {
++  // Round 63: no copy of ANY response from this endpoint — the 401s included —
++  // may be stored by a browser cache, a proxy or a service worker, and none is
++  // reusable: every run must hit this function and Supabase live. Set before
++  // any auth decision, so a rejected call is uncacheable too.
++  res.setHeader("Cache-Control", "no-store, max-age=0");
++  const out = await runGallerySync(req);
++  return res.status(out.status).json(out.body);
+ }
+diff --git a/config/README.md b/config/README.md
+index 0c88e5a..f4d80c2 100644
+--- a/config/README.md
++++ b/config/README.md
+@@ -122,7 +122,7 @@ NEVER a chat, NEVER a screenshot:**
+ | Variable | What it is |
+ |---|---|
+ | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → `service_role`. The fortnightly blog-photo sync writes with it. It bypasses every row-level rule, so it lives only in Vercel's server-side environment |
+-| `CRON_SECRET` | Any long random string (PowerShell: `[guid]::NewGuid().Guid`). Vercel Cron sends it automatically; a manual first fill uses `?secret=` with the same value |
++| `CRON_SECRET` | Any long random string (PowerShell: `[guid]::NewGuid().Guid`). Vercel Cron sends it as a Bearer token automatically, and a manual first fill must too: `Invoke-RestMethod -Headers @{Authorization="Bearer $env:CRON_SECRET"} https://omkarsamithi.com/api/gallery-sync`. The old `?secret=` query form was **removed** in the phase 1 hardening — a secret in a URL is a secret in the request log, the browser history and every `Referer` in between. A browser visit now returns 401 |
+ | `GALLERY_BLOG_HOSTS` | Optional. Comma-separated blog hosts to pull photographs from; defaults to `omkarsamithi.blogspot.com,omkarsandesh.blogspot.com` |
+ 
+ > ⛔ **Never paste the `service_role` key into this folder, this app, or any
+diff --git a/public/sw.js b/public/sw.js
+index 742e34f..e4f9008 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -207,11 +207,15 @@ self.addEventListener("fetch", (event) => {
+   const url = new URL(request.url);
+   if (url.origin !== self.location.origin) return;
+ 
+-  // Round 63: API calls are not the app shell. The gallery-sync trigger
+-  // may carry its secret in the query string, so the worker must never
+-  // store one of those responses (the URL would live on in the cache as
+-  // the key) and never serve one from cache. Straight to the network,
+-  // untouched — the endpoint itself answers Cache-Control: no-store.
++  // Round 63: API calls are not the app shell, so the worker never stores one
++  // of those responses and never serves one from cache. Straight to the
++  // network, untouched — the endpoint itself answers Cache-Control: no-store.
++  // The original reason named the secret the gallery-sync trigger used to carry
++  // in its query string, which would have lived on in the cache as the key.
++  // Phase 1 removed that query form (Bearer only), so the leak is closed at the
++  // source — but the bypass stays, because it is still true that an API
++  // response is not part of the shell and must never be cached. No cache-version
++  // bump goes with this edit: nothing a visitor already stored changes shape.
+   if (url.pathname.startsWith("/api/")) return;
+ 
+   /* Round 82 (S3): network-first for EVERYTHING is right for a document and
+diff --git a/tests/gallery-sync-hardening.test.js b/tests/gallery-sync-hardening.test.js
+new file mode 100644
+index 0000000..9ced654
+--- /dev/null
++++ b/tests/gallery-sync-hardening.test.js
+@@ -0,0 +1,419 @@
++import { describe, expect, it } from "vitest";
++import handler, { runGallerySync, secretMatches } from "../api/gallery-sync.js";
++
++/**
++ * Phase 1 — `api/gallery-sync.js` hardening, tested BEHAVIOURALLY.
++ *
++ * Every test here drives the real exported entry points with an injected
++ * `fetch` and an injected clock. Nothing greps source text: the point of the
++ * three fixes is what the function DOES when Blogger misbehaves, when a caller
++ * presents the secret in the wrong place, or when the 60-second ceiling arrives
++ * mid-run, and only a driven call can show that.
++ *
++ * Each group names the old behaviour it replaces, so a regression reads as a
++ * contradiction of a decision rather than as a mystery:
++ *
++ *   1. the query-string door      — `?secret=` used to authenticate. It now
++ *                                   returns 401 like any other bad credential.
++ *   2. the unguarded prune        — a thin or empty feed used to delete every
++ *                                   stored photograph of that blog.
++ *   3. the unbounded run          — Vercel used to be able to kill the process
++ *                                   between the upsert and the DELETE.
++ *
++ * `runGallerySync(req, { env, fetchImpl, now })` exists precisely so this file
++ * needs no network, no database and no wall clock. `handler` is the thin Vercel
++ * adapter over it and gets its own test at the bottom.
++ */
++
++const SECRET = "phase-1-test-cron-secret";
++const BASE = "https://example-project.supabase.co";
++const HOST = "omkarsamithi.blogspot.com";
++
++/** Server-side env the function needs. Never a real value. */
++const env = (over = {}) => ({
++  CRON_SECRET: SECRET,
++  VITE_SUPABASE_URL: BASE,
++  SUPABASE_SERVICE_ROLE_KEY: "phase-1-test-service-role-key",
++  ...over,
++});
++
++const bearer = (value = SECRET) => ({
++  headers: { authorization: `Bearer ${value}` },
++  query: {},
++});
++
++/** A response shaped like the ones Blogger and PostgREST actually return. */
++const res = ({ status = 200, body = {}, text = "", headers = {} } = {}) => ({
++  ok: status < 400,
++  status,
++  headers: {
++    get: (key) => {
++      const k = String(key).toLowerCase();
++      return Object.prototype.hasOwnProperty.call(headers, k) ? headers[k] : null;
++    },
++  },
++  json: async () => body,
++  text: async () => text,
++});
++
++/** Feed entry thumbnail — a real Blogger content picture at thumbnail size.
++ *  `/s72-c/` carries a suffix after the size, so it is deliberately NOT caught
++ *  by the junk filter; the run rewrites it to `/s1600/` before storing. */
++const thumb = (i) =>
++  `https://blogger.googleusercontent.com/img/b/R29/p${i}/s72-c/pic${i}.jpg`;
++
++/** A keyless Blogger feed of `count` entries, as `fetchFeedPage` parses it. */
++const feed = (count) => ({
++  feed: {
++    entry: Array.from({ length: count }, (_, i) => ({
++      title: { $t: `Post ${i}` },
++      link: [{ rel: "alternate", href: `https://${HOST}/2026/01/post-${i}.html` }],
++      published: { $t: "2026-01-01T00:00:00.000Z" },
++      // Modern Blogger entries carry no body — that is round 54's whole finding.
++      content: { $t: "" },
++      "media$thumbnail": { url: thumb(i) },
++    })),
++  },
++});
++
++/**
++ * A recording fetch that answers every URL this function can ask for. `stored`
++ * is what PostgREST's count header reports, which is what the prune guard reads.
++ */
++function blogger({ entries = 6, storedForHost = 6, storedTotal = 6, orphaned = 0 } = {}) {
++  const calls = [];
++  const impl = async (url, opts = {}) => {
++    const call = {
++      url: String(url),
++      method: String(opts.method || "GET").toUpperCase(),
++      opts,
++    };
++    calls.push(call);
++    if (call.url.includes("/feeds/posts/default")) return res({ body: feed(entries) });
++    if (call.url.includes("gallery_blog_images")) {
++      if (call.method === "HEAD") {
++        const total = call.url.includes("blog_host=eq.")
++          ? storedForHost
++          : call.url.includes("blog_host=not.in.")
++            ? orphaned
++            : storedTotal;
++        return res({
++          headers: { "content-range": total > 0 ? `0-0/${total}` : `*/${total}` },
++        });
++      }
++      if (call.method === "POST") return res({ status: 201 });
++      if (call.method === "DELETE") return res({ status: 204 });
++    }
++    // A post page: 404, so the run falls back to the entry thumbnail exactly as
++    // it does when Blogger refuses a page. One post must never cost the sync.
++    return res({ status: 404, text: "" });
++  };
++  impl.calls = calls;
++  impl.of = (method, re) =>
++    calls.filter((c) => c.method === method && re.test(c.url));
++  return impl;
++}
++
++/** A clock that reads 0 for its first `under` calls, then jumps a long way. */
++const clock = (under) => {
++  let n = 0;
++  return () => {
++    n += 1;
++    return n <= under ? 0 : 1e9;
++  };
++};
++
++/* ------------------------------------------------------------------ 1. auth */
++
++describe("phase 1 — the Bearer token is the only door", () => {
++  it("refuses a request with no Authorization header, and fetches nothing", async () => {
++    const f = blogger();
++    const out = await runGallerySync({ headers: {}, query: {} }, { env: env(), fetchImpl: f });
++    expect(out.status).toBe(401);
++    expect(out.body).toEqual({ ok: false, error: "unauthorized" });
++    // A refused call must not touch Blogger or the database at all.
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("refuses a wrong Bearer token", async () => {
++    const f = blogger();
++    const out = await runGallerySync(bearer("not-the-secret"), { env: env(), fetchImpl: f });
++    expect(out.status).toBe(401);
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("refuses the CORRECT secret offered as a query string — that door is gone", async () => {
++    /* This is the regression test for the removed `?secret=` form. On the old
++       code this call answered 200 and ran the whole sync. */
++    const f = blogger();
++    const out = await runGallerySync(
++      { headers: {}, query: { secret: SECRET } },
++      { env: env(), fetchImpl: f }
++    );
++    expect(out.status).toBe(401);
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("refuses a bare token with no Bearer scheme", async () => {
++    const f = blogger();
++    const out = await runGallerySync(
++      { headers: { authorization: SECRET }, query: {} },
++      { env: env(), fetchImpl: f }
++    );
++    expect(out.status).toBe(401);
++  });
++
++  it("refuses everything when CRON_SECRET is not configured", async () => {
++    const f = blogger();
++    const out = await runGallerySync(bearer(""), {
++      env: env({ CRON_SECRET: "" }),
++      fetchImpl: f,
++    });
++    expect(out.status).toBe(401);
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("accepts the correct Bearer token and runs", async () => {
++    const f = blogger({ entries: 6, storedForHost: 6, storedTotal: 6 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.status).toBe(200);
++    expect(out.body.ok).toBe(true);
++    expect(out.body.blogs).toHaveLength(1);
++    expect(out.body.blogs[0]).toMatchObject({ host: HOST, posts: 6, images: 6 });
++  });
++
++  it("still reports 500 when the server-side keys are missing", async () => {
++    const f = blogger();
++    const out = await runGallerySync(bearer(), {
++      env: env({ SUPABASE_SERVICE_ROLE_KEY: "" }),
++      fetchImpl: f,
++    });
++    expect(out.status).toBe(500);
++    expect(out.body.error).toBe("supabase-not-configured");
++    expect(f.calls).toHaveLength(0);
++  });
++});
++
++describe("phase 1 — the comparison cannot throw, and cannot be timed", () => {
++  it("matches exactly, and only exactly", () => {
++    expect(secretMatches(SECRET, SECRET)).toBe(true);
++    expect(secretMatches(`${SECRET}x`, SECRET)).toBe(false);
++    expect(secretMatches("", SECRET)).toBe(false);
++  });
++
++  it("survives unequal lengths, which is where timingSafeEqual throws", async () => {
++    /* The naive fix — hand the two buffers straight to timingSafeEqual — throws
++       RangeError on a length mismatch, so a one-character guess would turn a
++       401 into a 500. Hashing both sides to 32 bytes first makes the lengths
++       equal by construction. */
++    const f = blogger();
++    expect(() => secretMatches("s", SECRET.repeat(8))).not.toThrow();
++    expect(secretMatches("s", SECRET.repeat(8))).toBe(false);
++    const out = await runGallerySync(bearer("x"), { env: env(), fetchImpl: f });
++    expect(out.status).toBe(401);
++  });
++
++  it("is false when no secret is configured, rather than matching empty", () => {
++    expect(secretMatches("", "")).toBe(false);
++    expect(secretMatches(undefined, "")).toBe(false);
++  });
++});
++
++/* --------------------------------------------------------------- 2. pruning */
++
++describe("phase 1 — a run that looks wrong deletes nothing", () => {
++  it("deletes nothing when the feed comes back empty", async () => {
++    /* Old behaviour: 0 rows upserted, then the prune deleted all 400 stored
++       photographs of that blog, emptying the gallery until the next good run. */
++    const f = blogger({ entries: 0, storedForHost: 400, storedTotal: 400 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.status).toBe(200);
++    expect(out.body.ok).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.warning).toMatch(/fetched 0 rows/);
++    expect(f.of("DELETE", /gallery_blog_images/)).toHaveLength(0);
++    // nothing to upsert either, so the table is left exactly as it was
++    expect(f.of("POST", /gallery_blog_images/)).toHaveLength(0);
++    expect(out.body.blogs[0].images).toBe(0);
++  });
++
++  it("deletes nothing when the run fetched far fewer rows than are stored", async () => {
++    /* Old behaviour: 3 rows upserted, then the prune deleted the other 397. */
++    const f = blogger({ entries: 3, storedForHost: 400, storedTotal: 400 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.body.ok).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.warning).toMatch(/below the 50% floor/);
++    expect(f.of("DELETE", /gallery_blog_images/)).toHaveLength(0);
++    // The upsert itself is safe and still happens — only the DELETE is guarded.
++    expect(f.of("POST", /gallery_blog_images/).length).toBeGreaterThan(0);
++  });
++
++  it("prunes when the run looks healthy, because stale rows must still go", async () => {
++    const f = blogger({ entries: 400, storedForHost: 400, storedTotal: 400 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.body.ok).toBe(true);
++    expect(out.body.pruned).toBe(true);
++    expect(out.body.warning).toBe(null);
++    // one DELETE for this host's stale rows, one for hosts no longer configured
++    expect(f.of("DELETE", /gallery_blog_images/)).toHaveLength(2);
++    expect(f.of("DELETE", /synced_at=lt\./)).toHaveLength(1);
++  });
++
++  it("prunes at exactly the 50% floor, and refuses one row below it", async () => {
++    const atFloor = blogger({ entries: 200, storedForHost: 400, storedTotal: 400 });
++    const okRun = await runGallerySync(bearer(), { env: env(), fetchImpl: atFloor });
++    expect(okRun.body.blogs[0].pruned).toBe(true);
++
++    const below = blogger({ entries: 199, storedForHost: 400, storedTotal: 400 });
++    const skipped = await runGallerySync(bearer(), { env: env(), fetchImpl: below });
++    expect(skipped.body.blogs[0].pruned).toBe(false);
++    expect(skipped.body.warning).toMatch(/199 row\(s\) against 400 stored/);
++  });
++
++  it("guards the unconfigured-host prune separately from the per-host one", async () => {
++    /* A healthy run for the configured blog, but most of the table belongs to a
++       host that is no longer configured. The per-host prune is safe and runs;
++       the host prune would delete 600 of 1000 stored rows on the strength of
++       this one run, so it is refused and the response says so. Removing a blog
++       that holds most of the table is a deliberate act and belongs in a manual
++       DELETE, not in a fortnightly cron that had one thin morning. */
++    const f = blogger({ entries: 400, storedForHost: 400, storedTotal: 1000, orphaned: 600 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.body.blogs[0].pruned).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.warning).toMatch(/host prune skipped/);
++    expect(f.of("DELETE", /synced_at=lt\./)).toHaveLength(1);
++    expect(f.of("DELETE", /blog_host=not\.in\./)).toHaveLength(0);
++  });
++
++  it("still removes an unconfigured host when the run is healthy", async () => {
++    const f = blogger({ entries: 400, storedForHost: 400, storedTotal: 500, orphaned: 100 });
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.body.pruned).toBe(true);
++    expect(f.of("DELETE", /blog_host=not\.in\./)).toHaveLength(1);
++  });
++
++  it("refuses to prune when the stored-row count cannot be read", async () => {
++    /* An unreadable count is not zero. Guessing either way is how a gallery
++       gets emptied, so the answer is to leave the rows alone and say so. */
++    const calls = [];
++    const f = async (url, opts = {}) => {
++      const method = String(opts.method || "GET").toUpperCase();
++      calls.push({ url: String(url), method });
++      if (String(url).includes("/feeds/posts/default")) return res({ body: feed(6) });
++      if (method === "HEAD") return res({ headers: {} }); // no content-range at all
++      if (method === "POST") return res({ status: 201 });
++      return res({ status: 204 });
++    };
++    const out = await runGallerySync(bearer(), { env: env(), fetchImpl: f });
++    expect(out.body.ok).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.warning).toMatch(/could not be read/);
++    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
++  });
++});
++
++/* ------------------------------------------------------------ 3. the budget */
++
++describe("phase 1 — the 60s ceiling cannot catch the run mid-DELETE", () => {
++  it("answers partial and touches nothing when the budget is already gone", async () => {
++    const f = blogger({ entries: 6, storedForHost: 6, storedTotal: 6 });
++    const out = await runGallerySync(bearer(), {
++      env: env({ GALLERY_SYNC_BUDGET_MS: "45000" }),
++      fetchImpl: f,
++      now: clock(1), // the first read is the start; the next is already over
++    });
++    expect(out.status).toBe(200);
++    expect(out.body.ok).toBe(true);
++    expect(out.body.partial).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.blogs).toEqual([]);
++    expect(out.body.warning).toMatch(/time budget/);
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("upserts what it did fetch, then skips every prune", async () => {
++    /* The point of the budget: partial work is WORTH keeping, because the
++       upsert is idempotent (`on_conflict=url`) and the next run completes it.
++       What must never happen is a DELETE based on rows the run never reached —
++       those rows would look stale and go. */
++    const f = blogger({ entries: 6, storedForHost: 6, storedTotal: 6 });
++    const out = await runGallerySync(bearer(), {
++      env: env(),
++      fetchImpl: f,
++      now: clock(3), // under budget through the post pages, over afterwards
++    });
++    expect(out.body.partial).toBe(true);
++    expect(out.body.pruned).toBe(false);
++    expect(out.body.blogs[0]).toMatchObject({ host: HOST, images: 6, pruned: false });
++    expect(f.of("POST", /gallery_blog_images/).length).toBeGreaterThan(0);
++    expect(f.of("DELETE", /gallery_blog_images/)).toHaveLength(0);
++    expect(out.body.warning).toMatch(/time budget/);
++  });
++
++  it("honours a budget override from the environment", async () => {
++    const f = blogger({ entries: 6, storedForHost: 6, storedTotal: 6 });
++    const out = await runGallerySync(bearer(), {
++      env: env({ GALLERY_SYNC_BUDGET_MS: "1" }),
++      fetchImpl: f,
++      now: clock(1),
++    });
++    expect(out.body.partial).toBe(true);
++    expect(f.calls).toHaveLength(0);
++  });
++
++  it("completes normally when the budget is never reached", async () => {
++    const f = blogger({ entries: 6, storedForHost: 6, storedTotal: 6 });
++    const out = await runGallerySync(bearer(), {
++      env: env(),
++      fetchImpl: f,
++      now: () => 0,
++    });
++    expect(out.body.partial).toBe(false);
++    expect(out.body.pruned).toBe(true);
++    expect(f.of("DELETE", /gallery_blog_images/)).toHaveLength(2);
++  });
++});
++
++/* ------------------------------------------------- the Vercel adapter itself */
++
++describe("phase 1 — handler stays a thin adapter, no-store first", () => {
++  /** The smallest `res` that satisfies what the adapter actually calls. */
++  const fakeRes = () => {
++    const out = { headers: {}, code: null, body: null };
++    return Object.assign(out, {
++      setHeader: (k, v) => {
++        out.headers[k] = v;
++      },
++      status(c) {
++        out.code = c;
++        return this;
++      },
++      json(b) {
++        out.body = b;
++        return this;
++      },
++    });
++  };
++
++  it("sets Cache-Control: no-store before it decides anything, so a 401 is uncacheable", async () => {
++    /* This is the property round 63 used to assert by comparing two offsets in
++       the source file. Phase 1 split the auth decision into `runGallerySync`,
++       which made the textual ordering meaningless — so it is asserted here, by
++       driving the adapter. `process.env.CRON_SECRET` is unset in a test run,
++       which is exactly the unconfigured case that must still answer no-store. */
++    const r = fakeRes();
++    await handler({ headers: {}, query: {} }, r);
++    expect(r.headers["Cache-Control"]).toBe("no-store, max-age=0");
++    expect(r.code).toBe(401);
++    expect(r.body).toEqual({ ok: false, error: "unauthorized" });
++  });
++
++  it("returns the injected run's status and body untouched", async () => {
++    const r = fakeRes();
++    await handler({ headers: { authorization: "Bearer wrong" }, query: {} }, r);
++    expect(r.headers["Cache-Control"]).toBe("no-store, max-age=0");
++    expect(r.code).toBe(401);
++  });
++});
+diff --git a/tests/round54-gallery-feed.test.js b/tests/round54-gallery-feed.test.js
+index d00f48c..3500643 100644
+--- a/tests/round54-gallery-feed.test.js
++++ b/tests/round54-gallery-feed.test.js
+@@ -44,9 +44,14 @@ describe("round 54 — the gallery reads the blogs, fortnightly, by itself", ()
+   });
+ 
+   it("gates the function behind one secret, server-side keys only", () => {
+-    expect(sync).toContain("process.env.CRON_SECRET");
++    /* Phase 1 moved the run into an injectable `runGallerySync(req, { env })`,
++       so these read `env.X` rather than `process.env.X`; `handler` still
++       defaults `env` to `process.env`. The BEHAVIOUR — which header opens the
++       door, and that a query string no longer does — is asserted by driving the
++       real handler in tests/gallery-sync-hardening.test.js. */
++    expect(sync).toContain("env.CRON_SECRET");
+     expect(sync).toContain("401");
+-    expect(sync).toContain("process.env.SUPABASE_SERVICE_ROLE_KEY");
++    expect(sync).toContain("env.SUPABASE_SERVICE_ROLE_KEY");
+     expect(sync).toContain("const PAGE_SIZE = 500");
+     expect(sync).toContain("max-results=${PAGE_SIZE}");
+     expect(sync).toContain("on_conflict=url");
+diff --git a/tests/round55-gallery-source.test.js b/tests/round55-gallery-source.test.js
+index 901eb65..2d24e41 100644
+--- a/tests/round55-gallery-source.test.js
++++ b/tests/round55-gallery-source.test.js
+@@ -8,7 +8,7 @@ const sync = readFileSync(new URL("api/gallery-sync.js", root), "utf8");
+ describe("round 55 — one blog, and the images come from the post pages", () => {
+   it("pulls only the Samithi's own blog by default", () => {
+     expect(sync).toContain(
+-      'process.env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"'
++      'env.GALLERY_BLOG_HOSTS || "omkarsamithi.blogspot.com"'
+     );
+     // omkarsandesh is chucked by the owner's ruling — not even as a default
+     expect(sync).not.toContain("omkarsandesh.blogspot.com");
+diff --git a/tests/round63-domain-and-cache.test.js b/tests/round63-domain-and-cache.test.js
+index 3fa5048..7eb6dad 100644
+--- a/tests/round63-domain-and-cache.test.js
++++ b/tests/round63-domain-and-cache.test.js
+@@ -85,11 +85,29 @@ describe("round 63 · finding 4 — the README describes the app that exists", (
+ describe("round 63 · finding 5 — the secret never lands in a cache", () => {
+   it("answers no-store on every response, before any auth decision", () => {
+     expect(sync).toContain('res.setHeader("Cache-Control", "no-store, max-age=0");');
+-    // set before the 401 path, so failures are uncacheable too
+-    expect(sync.indexOf('no-store')).toBeLessThan(sync.indexOf('"unauthorized"'));
+-    // both doors stay open: the header Vercel's cron sends, and the query
++    /* Phase 1 moved the auth decision out of `handler` and into an injectable
++       `runGallerySync`, so "no-store appears earlier in the FILE than
++       unauthorized" stopped meaning anything - the two are no longer in one
++       function. The property it reached for (a 401 still goes out with no-store
++       already set) is now asserted by driving the real handler with a bad
++       secret: tests/gallery-sync-hardening.test.js. */
+     expect(sync).toContain("req.headers.authorization");
+-    expect(sync).toContain("req.query.secret");
++    // Phase 1 removed the query-string door. A secret in a URL is a secret in
++    // browser history, in the Vercel request log, in every proxy between, and
++    // in the Referer of anything the response links to. Bearer is the only way
++    // in now, and it is what Vercel Cron already sends - so nothing was lost.
++    // Asserted against the CODE, not the prose: the file legitimately explains
++    // the removal in comments, and a whole-file substring check is satisfied (or
++    // tripped) by a comment just as easily as by a statement. Same shape as the
++    // comment-stripping in tests/migration-0004.test.js.
++    const code = sync
++      .split("\n")
++      .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l))
++      .join("\n");
++    expect(code).not.toContain("req.query.secret");
++    expect(code).not.toContain("?secret=");
++    // and the guard is not vacuous: the same view still shows the Bearer door
++    expect(code).toContain("req.headers.authorization");
+   });
+ 
+   it("service worker bypasses /api/ entirely and purged the old cache", () => {
+diff --git a/tests/round82-sw-caching.test.js b/tests/round82-sw-caching.test.js
+index 7231825..7dfc4e1 100644
+--- a/tests/round82-sw-caching.test.js
++++ b/tests/round82-sw-caching.test.js
+@@ -378,11 +378,16 @@ describe("round 82 (S3) — what the change deliberately left alone", () => {
+     expect(await w.fire(req("/gallery/OJ2026_DSC06494.webp")).response).toBe(fresh);
+   });
+ 
+-  it("/api/ is never answered, cached or stored — the secret rides in the query", async () => {
++  it("/api/ is never answered, cached or stored — whatever rides in the URL", async () => {
+     const fetchImpl = vi.fn(() => Promise.resolve(res("api")));
+     const w = loadWorker({ fetchImpl });
+ 
+-    const event = w.fire(req("/api/gallery-sync?secret=abc123"));
++    /* Phase 1 removed the ?secret= form (the secret now travels only in an
++       Authorization header), so this fixture no longer models a real request.
++       The worker's bypass is by PATH prefix and does not look at the query at
++       all, which is the property under test - so the URL keeps a query string
++       on purpose, to prove the bypass is not what changed. */
++    const event = w.fire(req("/api/gallery-sync?anything=at-all"));
+     expect(event.responded).toBe(false);
+     expect(fetchImpl).not.toHaveBeenCalled();
+     await new Promise((r) => setTimeout(r, 0));
+-- 
+2.39.5
+

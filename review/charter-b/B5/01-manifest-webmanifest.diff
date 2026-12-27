@@ -1,0 +1,11 @@
+--- /tmp/B5BASE/public/manifest.webmanifest	2026-12-05 07:51:09.567223000 +0000
++++ public/manifest.webmanifest	2026-12-05 07:52:44.047700195 +0000
+@@ -30,7 +30,7 @@
+     },
+     {
+       "src": "omkar-logo.png",
+-      "sizes": "any",
++      "sizes": "220x220",
+       "type": "image/png",
+       "purpose": "any"
+     }

@@ -1,0 +1,595 @@
+/* ==========================================================================
+   thread.css — the Omkar Heritage Thread, v2
+   --------------------------------------------------------------------------
+   Imported last, so it can refine without fighting the system.
+
+   THE GEOMETRY RULE, which is the whole difference from v1
+   ---------------------------------------------------------
+   A curve lives in a FIXED pixel box with a matching viewBox. A straight run is
+   a 1px CSS rule, which can be any length because a straight line has no shape
+   to distort. Nothing in this file stretches an SVG, and nothing carries
+   `preserveAspectRatio="none"`. That is why a loop is a loop at 360px and at
+   1920px, in English and in Kannada.
+
+   THE LANE
+   --------
+   `--thread-x` holds the thread at one horizontal position for the whole page,
+   derived from `--space-left`: the distance from the viewport's left edge to the
+   content's left edge (the centred column's own margin plus the shell's padding).
+   That band is empty at every width, so the thread is never behind a word or a
+   photograph. Below 1024px the lane becomes a phone's spine: 1px near the left
+   edge, one node per section, one small ripple in each gap.
+
+   FAIL-SAFE
+   ---------
+   The FINISHED state is the default in this file. The drawn-on-scroll animation
+   exists only inside `@supports (animation-timeline: view())` AND
+   `@media (prefers-reduced-motion: no-preference)`. A browser without scroll
+   timelines gets one IntersectionObserver (`useThreadDraw`, which also puts
+   `thread-io` on <html> to arm the undrawn start state); a visitor who asked for
+   reduced motion gets the complete static thread and no observer at all. There is
+   no path through this file where content or artwork is left invisible because an
+   animation declined to run.
+
+   Motion is transform, opacity and stroke-dashoffset only. No glow, no
+   backdrop-filter, no filter, no rAF loop, no layout property. The line is
+   1–1.2px of the existing muted gold.
+   ========================================================================== */
+
+/* ---- the lane, and how it is derived ----------------------------------- */
+:root {
+  /* Empty space between the viewport's left edge and the content's left edge.
+     Everything horizontal in the thread is checked against this, so the lane can
+     be reasoned about instead of guessed at. `max()` keeps it at zero rather than
+     negative when the column is wider than the viewport. */
+  --space-left: calc(max(0px, (100vw - var(--maxw)) / 2) + var(--gutter));
+
+  /* Half of that band, less the width the curve needs, clamped so the thread is
+     always inside the margin and always at least a few px from the viewport edge.
+     At 1440 this resolves to ~50px with ~65px of clearance to the first glyph; at
+     1280, where there is no margin at all, it falls to the 8px floor and still
+     clears the shell's padding. */
+  --thread-x: clamp(8px, calc(var(--space-left) * 0.5 - 22px), 96px);
+
+  /* The fixed curve box. 26 x 64: 64px is the smallest bottom padding any deck
+     uses, so a curve always fits inside the band it is drawn in. */
+  --thread-w: 26px;
+  --thread-h: 64px;
+
+  --thread-ink: var(--gold);
+  --thread-o: 0.6;
+
+  /* Shared with `.sticky-split`, so the strands reach the spine by token rather
+     than by assumption. */
+  --split-gap: clamp(32px, 5vw, 80px);
+
+  /* Written by measurement (see useThreadSplit / useThreadStitch). Default to
+     zero so an unmeasured page draws no crossing rather than a wrong one. */
+  --spine-x: var(--thread-x);
+  --spine-top: 0px;
+  --spine-h: 0px;
+  --st-x: 0px;
+  --st-y: 0px;
+  --st-h: 0px;
+  --foot-run-h: 0px;
+}
+
+/* ---- layering ---------------------------------------------------------- */
+.page-thread { position: relative; }
+
+/* Content sits above the line. Scoped to the threaded page so the other three
+   routes keep their current stacking untouched. */
+.page-thread .shell { position: relative; z-index: 2; }
+
+/* Each deck breathes at its own rhythm, and each one names its own padding so
+   the thread can place a curve inside that padding without guessing its height.
+   Same system, different cadence — part of what stops the homepage reading as one
+   template repeated. */
+.deck { position: relative; }
+.deck-devotion   { --pad-t: clamp(72px, 12vh, 140px); --pad-b: clamp(64px, 10vh, 120px); }
+.deck-heritage   { --pad-t: clamp(88px, 15vh, 180px); --pad-b: clamp(72px, 12vh, 150px); }
+.deck-music      { --pad-t: clamp(72px, 12vh, 150px); --pad-b: clamp(80px, 13vh, 160px); }
+.deck-community  { --pad-t: clamp(64px, 10vh, 120px); --pad-b: clamp(72px, 12vh, 150px); }
+.deck-events     { --pad-t: clamp(56px, 9vh, 104px);  --pad-b: clamp(64px, 10vh, 120px); }
+.deck { padding-block: var(--pad-t, var(--section-y)) var(--pad-b, var(--section-y)); }
+
+/* The hero and the closing deck are not `.section`, so they carry the two
+   properties the thread needs: a containing block, and named padding. */
+.page-thread .hero { position: relative; }
+
+/* ---- one section's piece of the thread --------------------------------- */
+.tr {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  left: var(--thread-x);
+  top: 0;
+  bottom: 0;
+  width: var(--thread-w);
+  /* One view timeline for the whole rail, so the run, the curve and the node all
+     draw from the same subject — this section — and finish together as it passes.
+     A named timeline is visible to descendants, which these all are, so no
+     `timeline-scope` is needed. */
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+
+/* The hero's thread starts below the fixed nav rather than behind it. */
+.tr--hero { top: var(--nav-h); }
+
+/* The straight run: a CSS rule, any height, no distortion. */
+.tr-run {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: var(--thread-h);
+  width: 1px;
+  background: var(--thread-ink);
+  opacity: var(--thread-o);
+  transform: none;
+  transform-origin: top center;
+}
+
+.tr-curl { position: absolute; left: 0; bottom: 0; overflow: visible; }
+.tr-curl--d { display: block; width: 26px; height: 64px; }
+.tr-curl--m { display: none; width: 8px; height: 44px; }
+
+.tr-line {
+  fill: none;
+  stroke: var(--thread-ink);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  opacity: var(--thread-o);
+  /* pathLength="1" on every path, so dashoffset is a plain 0..1 number. No
+     getTotalLength, no getPointAtLength, no DOM read of any kind. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+/* ---- the chapter node ---------------------------------------------------
+   One per section, at the section's top edge, on the lane. Not a percentage of
+   page height: it is a child of the section, so it cannot miss it, in either
+   language. */
+.tr-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--gold-bright);
+  opacity: 0.9;
+}
+
+/* ---- the diya nodes (§4): the lamps light one, two, three ---------------
+   The hero's own lamps are NOT the progress marker, and deliberately so: their
+   lit state is real data, derived from the programme dates, and repurposing them
+   as a scroll indicator would delete information. These are the thread's own
+   lamps — the same visual language, the same `--diya-glow-rgb` token and the same
+   `flicker` keyframes as the diya row, at a fraction of the size, and they light
+   in sequence as the thread passes the first three chapters.
+
+   The flame is gated by `data-motion-gate`, so it only flickers while its section
+   is actually on screen: an infinite animation on a section nobody can see costs
+   compositor frames and battery for nothing. */
+.tr-node--diya { width: 6px; height: 6px; margin: -3px 0 0 -2.5px; background: var(--gold); }
+.tr-flame {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 3px;
+  height: 7px;
+  margin-left: -1.5px;
+  margin-bottom: 1px;
+  border-radius: 50% 50% 46% 46% / 66% 66% 34% 34%;
+  background: linear-gradient(to top, rgba(var(--diya-glow-rgb), 0.92), rgba(var(--diya-glow-rgb), 0.1));
+  transform-origin: center bottom;
+  opacity: 0;
+}
+/* Same 3.4s flicker and same negative-delay trick as the hero's diya row, so the
+   three lamps are out of phase with each other and with it: `--ti` is the chapter
+   index. The delay is negative so a lamp is already mid-flicker when it scrolls
+   into view instead of starting from a canonical first frame. */
+.tr.is-inview .tr-flame { animation: flicker 3.4s ease-in-out infinite; animation-delay: calc(var(--ti, 0) * -1.15s); }
+
+/* ---- the hero tie: where the thread begins ------------------------------
+   A DOM child of the logo's own wrapper, hanging from the bottom edge of the real
+   logo image. The logo is never inside an SVG and never transformed: it keeps its
+   file, its ratio and its recognition, and the thread is simply tied to it. */
+.plaque-logo { position: relative; display: block; flex: none; }
+.plaque-logo img { display: block; }
+.tr-tie {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 40px;
+  height: 64px;
+  margin-left: -20px;
+  z-index: 3;
+  pointer-events: none;
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-tie-d { display: block; width: 40px; height: 64px; overflow: visible; }
+.tr-tie-m { display: none; width: 24px; height: 40px; overflow: visible; }
+/* The node sits on the curve's authored end point, which is why it is placed in
+   pixels rather than as a percentage: the end point is a fact about the drawing. */
+.tr-tie .tr-node--origin { left: 6px; top: 62px; margin: -2.5px 0 0 -2px; }
+
+/* ---- the pillar split (§2.5) --------------------------------------------
+   The lane runs down the page margin, turns right inside the empty band between
+   the section head and the split, descends the grid gap as a spine, branches
+   three strands onto the three real headings, and crosses back to the lane
+   through the section's bottom padding.
+
+   The horizontal distances depend on the grid, so they are measured once per
+   mount / debounced resize / language change / fonts-ready, and written as custom
+   properties. `.has-anchors` is what makes them real: without it every measured
+   piece is display:none, so an unmeasured page shows the lane, the spine-free
+   section and the strands' own ends — never a crossing in the wrong place. */
+.tr-cross,
+.tr-spine,
+.tr-stitch { display: none; }
+.has-anchors .tr-cross,
+.has-anchors .tr-spine,
+.has-anchors .tr-stitch { display: block; }
+
+.tr-cross {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  left: var(--thread-x);
+  width: calc(var(--spine-x) - var(--thread-x));
+  height: 32px;
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-cross--top { top: calc(var(--spine-top) - 32px); }
+.tr-cross--bottom { top: calc(var(--spine-top) + var(--spine-h)); }
+
+.tr-cross-run {
+  position: absolute;
+  left: 15px;
+  right: 15px;
+  top: 15px;
+  height: 1px;
+  background: var(--thread-ink);
+  /* Quieter than the lane: this is the thread travelling, not a rule dividing the
+     page. */
+  opacity: calc(var(--thread-o) * 0.66);
+  transform: none;
+  transform-origin: left center;
+}
+
+.tr-corner { position: absolute; top: 0; left: 0; width: 16px; height: 16px; overflow: visible; }
+.tr-corner--far { left: auto; right: 0; top: 15px; }
+/* The return crossing turns the other way. A mirrored transform, not a second
+   authored path: mirroring a fixed box cannot distort it. */
+.tr-cross--bottom .tr-corner { transform: scaleX(-1); left: auto; right: 0; top: 0; }
+.tr-cross--bottom .tr-corner--far { transform: scaleX(-1); left: 0; right: auto; top: 15px; }
+
+.tr-spine {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  left: var(--spine-x);
+  top: var(--spine-top);
+  width: 1px;
+  height: var(--spine-h);
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-spine .tr-run { top: 0; bottom: 0; }
+.tr-spine .tr-node--split { top: 0; }
+.tr-spine .tr-node--rejoin { top: auto; bottom: 0; margin-top: 0; margin-bottom: -2.5px; }
+
+/* One strand, inside the heading it belongs to, offset one grid gap left. That
+   puts its outer end on the spine and its inner end on the heading's left edge at
+   every width and in both languages, with no measurement and no percentage of
+   page height — the exact fault v1 had. */
+.pillar-block h3 { position: relative; }
+.tr-strand {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  width: var(--split-gap);
+  height: 20px;
+  margin-top: -10px;
+  pointer-events: none;
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-strand .tr-corner { top: 2px; left: 0; }
+.tr-strand-run {
+  position: absolute;
+  left: 15px;
+  right: 4px;
+  top: 10px;
+  height: 1px;
+  background: var(--thread-ink);
+  opacity: calc(var(--thread-o) * 0.8);
+  transform: none;
+  transform-origin: left center;
+}
+.tr-strand .tr-node--pillar { left: auto; right: 0; top: 10px; margin: -2.5px 0 0 0; }
+
+/* Below 1024px the sticky plane is removed and each pillar carries its own inline
+   figure, so there is no column gap to split inside. The phone design is the
+   spine and one node per section, as briefed; the strands are not a squashed
+   desktop idea, they are simply not there. */
+@media (max-width: 1024px) {
+  .tr-strand, .tr-cross, .tr-spine { display: none !important; }
+}
+
+/* ---- the stitch (§2.7): thread tied to photography -----------------------
+   A short stitch passes BEHIND a photo frame and emerges the other side. It sits
+   in the decorative layer under the content, so the opaque photograph hides its
+   middle and only the two tails show, above the frame and below it.
+
+   That is also why it can never draw over a face: every visible pixel of the
+   stitch is outside the photograph's box. The tails are dashed, so they read as
+   thread pulled through the print rather than as a border. */
+.tr-stitch {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  left: var(--st-x);
+  top: var(--st-y);
+  width: 12px;
+  height: var(--st-h);
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-stitch-run {
+  position: absolute;
+  left: 5.5px;
+  top: 26px;
+  bottom: 26px;
+  width: 1px;
+  background: var(--thread-ink);
+  opacity: var(--thread-o);
+  transform: none;
+  transform-origin: top center;
+}
+.tr-stitch-tail { position: absolute; left: 0; width: 12px; height: 26px; overflow: visible; }
+.tr-stitch-tail--top { top: 0; }
+.tr-stitch-tail--bottom { bottom: 0; }
+.tr-line--dashed { stroke-dasharray: 0.045 0.055; opacity: calc(var(--thread-o) * 1.15); }
+
+/* ---- the footer: the thread resolves (§2.6) ------------------------------
+   v1 ended in a spiral. This ends in one calm sweep onto the footer wordmark: a
+   straight descent down the lane — which is left of every footer link column, so
+   it crosses no text — one gentle curve, and a node resting on the wordmark's own
+   rule. `--foot-run-h` is measured once, as the wordmark's offset inside the
+   footer; unmeasured, it is 0 and the sweep simply is not drawn. */
+.footer { position: relative; }
+.tr-foot {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  left: var(--thread-x);
+  top: 0;
+  width: 44px;
+  height: var(--foot-run-h, 0px);
+  view-timeline-name: --tr;
+  view-timeline-axis: block;
+}
+.tr-foot .tr-run { top: 0; bottom: 48px; }
+.tr-sweep { position: absolute; left: 0; bottom: 0; width: 44px; height: 48px; overflow: visible; }
+.tr-foot .tr-node--terminus {
+  left: 40px;
+  top: auto;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 -3px -3px;
+  background: var(--gold-bright);
+}
+
+/* ---- the emblem ----------------------------------------------------------
+   The logo appears in the hero and in the closing deck, and nowhere else. The
+   ~10% watermarks that v1 put in the other decks are gone: a watermark behind
+   copy competes with it, and the emblem does not need repeating to be believed.
+   Never inside an SVG — the emblem must not distort. */
+.deck-mark {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+.deck-mark img {
+  display: block;
+  width: 100%;
+  height: auto;               /* intrinsic ratio, always */
+  opacity: var(--mark-o, 0.1);
+}
+
+/* ---- closing composition: the thread resolves ----------------------------
+   A short deck, deliberately. Big display type, the emblem present, two ways
+   onward. It is the last thing before the footer, so it hands over rather than
+   competing with it — which is why its curve is `calm`, the least eventful one in
+   the set, and why the spiral is gone. */
+.deck-close {
+  position: relative;
+  --pad-t: clamp(96px, 16vh, 190px);
+  --pad-b: clamp(72px, 12vh, 150px);
+  padding-block: var(--pad-t) var(--pad-b);
+  border-top: 1px solid var(--line);
+}
+.deck-close .deck-mark {
+  left: 70%;
+  top: 46%;
+  width: clamp(72px, 9vw, 116px);
+  transform: translate(-50%, -50%);
+  --mark-o: 0.95;             /* here the emblem is present, not a watermark */
+}
+.deck-close-inner {
+  position: relative;
+  z-index: 2;
+  max-width: 62ch;
+}
+.deck-close-inner .lede { margin-top: var(--s-4); }
+.deck-close-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin-top: var(--s-6);
+}
+
+/* ---- events teaser deck --------------------------------------------------
+   Readability first: the brief is explicit that event information must stay easy
+   to read, so this deck is the plainest composition on the page — three rows, real
+   dates, real titles, one link onward. The thread passes beside it, in the margin,
+   at the smallest amplitude in the set. */
+.deck-events-list { margin-top: var(--s-6); border-top: 1px solid var(--line); }
+.deck-event {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--s-5);
+  align-items: baseline;
+  padding-block: var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.deck-event .tnum { font-size: var(--fs-small); color: var(--muted); letter-spacing: 0.06em; }
+.deck-event h3 { font-size: var(--fs-h4); font-weight: 400; }
+.deck-event .link-arrow { white-space: nowrap; }
+
+/* ==========================================================================
+   DRAWING
+   --------------------------------------------------------------------------
+   Everything above is the FINISHED state. The draw is layered on top, only where
+   the browser can do it and only where the visitor has not asked otherwise.
+   ========================================================================== */
+
+@supports (animation-timeline: view()) and (animation-range: entry) {
+  @media (prefers-reduced-motion: no-preference) {
+    /* `animation-timeline` is a reset-only sub-property of the `animation`
+       shorthand, so it must come AFTER it or the shorthand wipes it back to
+       `auto`. And the duration is `1ms`, not `auto`: Chromium ignores the
+       duration on a scroll timeline, while Firefox needs a non-zero one to apply
+       the animation at all. Both facts cost nothing to satisfy together. */
+    .tr-run,
+    .tr-cross-run,
+    .tr-strand-run,
+    .tr-stitch-run {
+      animation: tr-run-draw 1ms linear both;
+      animation-timeline: --tr;
+      animation-range: entry 10% cover 55%;
+    }
+    .tr-line {
+      animation: tr-line-draw 1ms linear both;
+      animation-timeline: --tr;
+      animation-range: entry 10% cover 55%;
+    }
+    .tr-node {
+      animation: tr-node-light 1ms linear both;
+      animation-timeline: --tr;
+      animation-range: cover 26% cover 52%;
+    }
+    /* The flame arrives last: the lamp lights once the thread has passed it. */
+    .tr-flame {
+      animation: tr-flame-in 1ms linear both;
+      animation-timeline: --tr;
+      animation-range: cover 34% cover 56%;
+    }
+    /* The stitch and the sweep draw slightly later in their own pass, so the
+       thread reads as arriving at the photograph and at the wordmark rather than
+       as already having been there. */
+    .tr-stitch-run, .tr-stitch-tail .tr-line {
+      animation-range: entry 20% cover 62%;
+    }
+    .tr-foot .tr-run, .tr-sweep .tr-line, .tr-foot .tr-node--terminus {
+      animation-range: entry 6% cover 48%;
+    }
+  }
+}
+
+@keyframes tr-run-draw { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes tr-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes tr-node-light { from { opacity: 0.16; } to { opacity: 0.9; } }
+@keyframes tr-flame-in { from { opacity: 0; } to { opacity: 0.95; } }
+
+/* The horizontal rules draw along x, not y. Declared after the shared keyframes
+   so the origin and the axis are right for each. */
+@supports (animation-timeline: view()) and (animation-range: entry) {
+  @media (prefers-reduced-motion: no-preference) {
+    .tr-cross-run, .tr-strand-run { animation-name: tr-run-draw-x; }
+  }
+}
+@keyframes tr-run-draw-x { from { transform: scaleX(0); } to { transform: none; } }
+
+/* ---- the IntersectionObserver fallback ----------------------------------
+   `thread-io` is put on <html> by `useThreadDraw` only when the browser has no
+   scroll timelines AND the visitor has not asked for reduced motion AND an
+   IntersectionObserver exists. So this block is opt-in three times over, and the
+   default above stays the finished, fully drawn thread. */
+html.thread-io .tr-run,
+html.thread-io .tr-stitch-run { transform: scaleY(0); transition: transform 880ms var(--ease-out); }
+html.thread-io .tr-cross-run,
+html.thread-io .tr-strand-run { transform: scaleX(0); transition: transform 880ms var(--ease-out); }
+html.thread-io .tr-line { stroke-dashoffset: 1; transition: stroke-dashoffset 880ms var(--ease-out); }
+html.thread-io .tr-node { opacity: 0.16; transition: opacity 560ms var(--ease-out); }
+html.thread-io .tr-flame { opacity: 0; transition: opacity 560ms var(--ease-out); }
+
+html.thread-io .is-drawn .tr-run,
+html.thread-io .is-drawn .tr-stitch-run,
+html.thread-io .is-drawn .tr-cross-run,
+html.thread-io .is-drawn .tr-strand-run { transform: none; }
+html.thread-io .is-drawn .tr-line { stroke-dashoffset: 0; }
+html.thread-io .is-drawn .tr-node { opacity: 0.9; }
+html.thread-io .is-drawn .tr-flame { opacity: 0.95; }
+
+/* ---- light theme: the line must stay a line ------------------------------ */
+:root[data-theme="light"] .tr-line { opacity: 0.44; }
+:root[data-theme="light"] .tr-run,
+:root[data-theme="light"] .tr-cross-run,
+:root[data-theme="light"] .tr-strand-run,
+:root[data-theme="light"] .tr-stitch-run { opacity: 0.4; }
+:root[data-theme="light"] .tr-node {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg) 80%, transparent);
+}
+
+/* ---- small screens: the spine, not a squashed desktop --------------------
+   One 1px line near the left edge, one node per section, one small ripple in each
+   gap. The lane moves in and the curve box changes to the phone's own authored
+   drawing, so nothing is scaled to fit. */
+@media (max-width: 1024px) {
+  :root {
+    --thread-x: clamp(6px, calc(var(--space-left) * 0.5 - 10px), 14px);
+    --thread-w: 8px;
+    --thread-h: 44px;
+  }
+  .tr-curl--d { display: none; }
+  .tr-curl--m { display: block; }
+  .tr-line { stroke-width: 1; }
+  .tr-node { width: 4px; height: 4px; margin: -2px 0 0 -1.5px; }
+  .tr-node--diya { width: 5px; height: 5px; margin: -2.5px 0 0 -2px; }
+  .tr-tie { width: 24px; height: 40px; margin-left: -12px; }
+  .tr-tie-d { display: none; }
+  .tr-tie-m { display: block; }
+  .tr-tie .tr-node--origin { left: 4px; top: 39px; }
+  .tr-foot { width: 30px; }
+  .tr-foot .tr-run { bottom: 40px; }
+  .tr-sweep { width: 30px; height: 40px; }
+  .tr-foot .tr-node--terminus { left: 26px; }
+  .deck-close .deck-mark { left: 74%; }
+  .deck-event { grid-template-columns: auto minmax(0, 1fr); }
+  .deck-event .link-arrow { grid-column: 2; }
+}
+
+/* ---- reduced motion: the complete composition, held still -----------------
+   The full thread drawn, every node present, the emblem in place, the flame lit.
+   Nothing is left invisible because an animation declined to run — and because the
+   finished state is the DEFAULT everywhere above, this block only has to switch
+   the two things that would otherwise move. */
+@media (prefers-reduced-motion: reduce) {
+  .tr-run, .tr-cross-run, .tr-strand-run, .tr-stitch-run {
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  .tr-line { stroke-dashoffset: 0 !important; animation: none !important; transition: none !important; }
+  .tr-node { opacity: 0.9 !important; animation: none !important; transition: none !important; }
+  .tr-flame { opacity: 0.95 !important; animation: none !important; transition: none !important; }
+  .tr.is-inview .tr-flame { animation: none !important; }
+}

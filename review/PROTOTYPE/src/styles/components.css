@@ -1,0 +1,1058 @@
+/* ==========================================================================
+   Shared components
+   ========================================================================== */
+
+/* ---- buttons -------------------------------------------------------------
+   Three weights, one geometry. The transition list is explicit rather than
+   `all`, and no box property is animated, so a hover can never reflow. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: 14px 30px;
+  min-height: 48px;                     /* touch target */
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  font-family: var(--font-body);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  letter-spacing: 0.012em;
+  cursor: pointer;
+  white-space: nowrap;
+  --btn-sweep: rgba(255, 255, 255, 0.16);
+  transition:
+    transform var(--t-fast) var(--ease-expo),
+    background-color var(--t-med) var(--ease-out),
+    border-color var(--t-med) var(--ease-out),
+    color var(--t-med) var(--ease-out),
+    box-shadow var(--t-med) var(--ease-expo);
+}
+
+.btn-solid {
+  background: var(--accent);
+  color: var(--bg-deep);
+  --btn-sweep: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+}
+
+.btn-ghost {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--text);
+  --btn-sweep: var(--accent-soft);
+}
+
+/* ---- the drawn link ------------------------------------------------------ */
+.link-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--accent-text);
+  position: relative;
+  padding-bottom: 4px;
+  /* 25px tall in English, 28px in Kannada, and there are 16 of them across the
+     four pages. The underline drawn by ::after sits inside padding-bottom, so
+     growing min-height keeps the text and its rule exactly where they were and
+     only adds hit area above. */
+  min-height: 44px;
+}
+.link-arrow::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.5s var(--ease-expo);
+}
+.link-arrow .arw { transition: transform 0.45s var(--ease-expo); }
+
+/* ---- navigation ----------------------------------------------------------
+   No backdrop-filter. A continuously blurred fixed layer is recomposited on
+   every scroll frame — the cost that makes iOS Safari drop frames. A 94% opaque
+   ground plus a hairline reads the same for nothing.
+
+   The bar's HEIGHT NEVER CHANGES. Condensing a fixed nav on scroll means
+   animating height, which relayouts every child on every frame and shifts the
+   drawer's `top` with it. Instead the bar stays at a constant 76px and only its
+   ground, hairline and the mark's scale change — all compositor-side, all free.
+   A constant height is also what keeps the drawer's inset stable and the page
+   free of cumulative layout shift. */
+.nav {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 100;
+  height: var(--nav-h);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid transparent;
+  transition: background-color var(--t-med) var(--ease-out),
+    border-color var(--t-med) var(--ease-out);
+}
+.nav.is-solid {
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  border-bottom-color: var(--line);
+}
+.nav-inner {
+  width: 100%;
+  max-width: var(--maxw);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+
+/* Measured at 360/390/430/768: the brand link was 38-40px tall and the three
+   nav tool buttons 40px, so 23-24 interactive elements on every phone fell below
+   the 44px minimum. Both are already centred flex rows, so `min-height` grows the
+   hit area without moving the glyphs; the nav is 64px tall at this width, so
+   nothing gets cramped. */
+.brand { display: inline-flex; align-items: center; gap: 12px; margin-right: auto; min-height: 44px; }
+.brand img {
+  width: 38px; height: 38px; object-fit: contain; flex: none;
+  /* Scaled, never resized: resizing the mark would reflow the wordmark beside
+     it on every frame of the scroll transition. */
+  transition: transform var(--t-med) var(--ease-expo);
+}
+.is-solid .brand img { transform: scale(0.86); }
+.brand-text { display: flex; flex-direction: column; line-height: 1.18; }
+.brand-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: 0.045em;
+  color: var(--text);
+}
+:root[data-theme="light"] .brand-name { color: var(--ink-display); }
+.brand-sub {
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* §5D — the sliding-highlight nav indicator. `position: relative` is what makes
+   the measured --ind-x meaningful: it is an offset from this box, not the page.
+   Only `transform` transitions, at §7's 280-320ms; the width steps rather than
+   animating, because animating width is layout work and animating scaleX would
+   smear the rule. Under prefers-reduced-motion motion.css drops the transition
+   and the highlight simply appears on the current tab. */
+.nav-tabs {
+  position: relative;
+  display: flex; align-items: center; gap: clamp(18px, 2.4vw, 36px);
+  --ind-x: 0px;
+  --ind-w: 0px;
+}
+.nav-indicator {
+  position: absolute;
+  left: 0; bottom: 2px;
+  width: var(--ind-w);
+  height: 1.5px;
+  background: var(--accent);
+  transform: translate3d(var(--ind-x), 0, 0);
+  transition: transform 0.3s var(--ease-expo);
+  pointer-events: none;
+}
+/* The tab list is hidden below 1024px, where the drawer takes over, so the
+   indicator has nothing to measure and must not draw a stray gold rule. */
+@media (max-width: 1024px) {
+  .nav-indicator { display: none; }
+}
+
+.nav-link {
+  position: relative;
+  font-size: 13.5px;
+  font-weight: 450;
+  letter-spacing: 0.022em;
+  color: var(--text-2);
+  padding-block: 8px;
+  transition: color var(--t-fast) var(--ease-out);
+}
+:root[data-theme="light"] .nav-link[aria-current="page"] { color: var(--ink-display); }
+
+.nav-tools { display: flex; align-items: center; gap: var(--s-2); }
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  /* Was 40px square: three of these sit in the nav on every page, and the
+     icon-only theme toggle was a 40×40 finger target. 44px is the minimum both
+     platform guidelines agree on, and the nav is 64px tall at this width so the
+     pill still has 10px of air above and below. */
+  height: 44px;
+  min-width: 44px;
+  padding-inline: 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out);
+}
+.tool-btn--icon { padding-inline: 0; width: 40px; }
+.tool-btn[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; font-size: 12.5px; }
+.nav-burger { display: none; }
+
+/* ---- mobile drawer -------------------------------------------------------
+   Transform and opacity only. Height is never animated, so opening it cannot
+   shift the page. Links stagger in from the left by 40ms each. */
+.drawer {
+  position: fixed;
+  inset: var(--nav-h) 0 auto 0;
+  z-index: 99;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: var(--s-5) var(--gutter) calc(var(--s-6) + env(safe-area-inset-bottom, 0px));
+  transform: translate3d(0, -14px, 0);
+  opacity: 0;
+  visibility: hidden;
+  /* §7: sheet open/close is 320ms. --ease-expo is cubic-bezier(.16,1,.3,1),
+     which decelerates to its end value without passing it, so this is the
+     "easing only, no overshoot" the brief asks for — a spring would rebound. */
+  transition: transform var(--t-sheet) var(--ease-expo), opacity var(--t-sheet) var(--ease-out),
+    visibility 0s linear var(--t-sheet);
+}
+.drawer.is-open {
+  transform: none; opacity: 1; visibility: visible;
+  /* DEFECT FIX: this rule re-declared the transition with --t-med (0.4s), so the
+     sheet OPENED in 400ms and closed in the 320ms its closed-state rule specifies
+     — §7 asks for 320ms, and an asymmetric pair is worse than a wrong constant
+     because it reads correctly in whichever state you happen to inspect. Both
+     directions now use --t-sheet. Measured in a real browser at 390×844: open and
+     closed both report 0.32s, 0.32s, 0s. */
+  transition: transform var(--t-sheet) var(--ease-expo), opacity var(--t-sheet) var(--ease-out), visibility 0s;
+}
+.drawer-tabs { display: flex; flex-direction: column; }
+.drawer-tabs a {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+  padding: 15px 0;
+  font-family: var(--font-display);
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+  transform: translate3d(-10px, 0, 0);
+  opacity: 0;
+  transition: transform 0.5s var(--ease-expo), opacity 0.4s var(--ease-out), color var(--t-fast) var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 40ms);
+}
+.drawer.is-open .drawer-tabs a { transform: none; opacity: 1; }
+.drawer-tabs a[aria-current="page"] { color: var(--accent-text); }
+.drawer-index { font-family: var(--font-body); font-size: 10px; letter-spacing: 0.16em; color: var(--muted); }
+.drawer-contact {
+  display: inline-flex; align-items: center; gap: 8px;
+  /* 25px tall in English and 28px in Kannada — under half the 44px minimum. It
+     sits in the mobile drawer, where every target is a finger target. */
+  min-height: 44px;
+  margin-top: var(--s-5);
+  font-size: var(--fs-small); font-weight: 500; color: var(--accent-text);
+}
+
+/* ---- section furniture --------------------------------------------------- */
+.section-alt {
+  background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
+  border-block: 1px solid var(--line);
+}
+
+.sec-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.72fr);
+  gap: var(--s-6);
+  align-items: end;
+  margin-bottom: clamp(40px, 6vh, 76px);
+}
+.sec-head h2 { margin-top: var(--s-4); }
+.sec-head .lede { padding-bottom: 8px; }
+.sec-head-link { padding-bottom: 14px; justify-self: end; }
+.sec-head-side { display: flex; flex-direction: column; gap: var(--s-5); align-items: flex-end; padding-bottom: 8px; }
+.sec-head-side .lede { text-align: right; }
+.sec-head--center { grid-template-columns: minmax(0, 1fr); text-align: center; justify-items: center; }
+.sec-head--center .eyebrow { justify-content: center; }
+
+.list-title {
+  font-family: var(--font-body);
+  font-size: var(--fs-eyebrow);
+  font-weight: 500;
+  letter-spacing: var(--ls-eyebrow);
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin-block: clamp(48px, 7vh, 84px) var(--s-4);
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+.list-title[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: var(--fs-micro); }
+
+/* ---- Scene 5: the Past / Upcoming segmented control -----------------------
+   One pill that glides between two labels, measured by useSlideIndicator — the
+   same hook that moves the nav underline, so both highlights are one mechanism
+   rather than two implementations of the same idea.
+
+   Only `transform` transitions, at --t-fast: §11 puts a toggle in the 120-200ms
+   band, deliberately quicker than the nav indicator's 280-320ms, because a filter
+   should feel like a switch and not like a journey. The pill's WIDTH is written as
+   a property and never animated — animating width is layout-property animation
+   (§12 forbids it), and animating scaleX instead would smear the background and
+   stretch the border-radius into an oval mid-flight.
+
+   `isolation: isolate` gives the container its own stacking context so the pill
+   can sit at z-index 0 behind labels at z-index 1 without either one escaping
+   into the page's stacking order. */
+.seg {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: var(--s-6);
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  isolation: isolate;
+}
+.seg-pill {
+  position: absolute;
+  top: 3px; bottom: 3px; left: 0;
+  width: var(--ind-w, 0px);
+  transform: translateX(var(--ind-x, 0px));
+  border-radius: 999px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  pointer-events: none;
+  z-index: 0;
+  transition: transform var(--t-fast) var(--ease-expo);
+}
+.seg-btn {
+  position: relative;
+  z-index: 1;
+  appearance: none;
+  border: 0;
+  background: none;
+  margin: 0;
+  padding: 0 clamp(12px, 1.8vw, 20px);
+  min-height: 44px;
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg-btn[aria-pressed="true"] { color: var(--accent-text); }
+/* Same pattern as .list-title: `.seg-btn` is (0,1,0) and components.css is
+   imported after base.css, so without this the Latin stack would win over
+   `[lang="kn"]`'s font on the Kannada labels. */
+.seg-btn[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; }
+
+/* A class rule beats the UA's `[hidden] { display: none }`, so the panels have to
+   say it themselves — otherwise the inactive panel would stay on screen and the
+   control would appear to do nothing. */
+.seg-panel[hidden] { display: none; }
+.list-title:first-child { margin-top: 0; }
+
+.fine-note { margin-top: var(--s-5); font-size: var(--fs-micro); line-height: 1.7; color: var(--muted); max-width: 68ch; }
+.fine-note--muted { opacity: 0.82; font-style: italic; }
+.empty-note {
+  padding: var(--s-6);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+/* ---- featured program ---------------------------------------------------- */
+.featured {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-1), var(--inset-hi);
+}
+.featured-media { position: relative; min-height: 340px; overflow: hidden; }
+.featured-media img {
+  width: 100%; height: 100%; object-fit: cover;
+  filter: var(--img-filter);
+  transition: transform 1.3s var(--ease-expo);
+}
+.featured-flag {
+  position: absolute; top: var(--s-4); left: var(--s-4); z-index: 2;
+  padding: 6px 13px;
+  border-radius: var(--r-pill);
+  background: var(--accent); color: var(--bg-deep);
+  font-size: 9.5px; letter-spacing: 0.17em;
+}
+.featured-body {
+  padding: clamp(26px, 3.6vw, 50px);
+  display: flex; flex-direction: column; gap: var(--s-4); justify-content: center;
+}
+.featured-body h3 { font-size: clamp(28px, 3.2vw, 42px); line-height: 1.08; letter-spacing: -0.02em; }
+.featured-actions { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-4); }
+
+.date-block { display: flex; align-items: baseline; gap: 12px; }
+.date-block .d {
+  font-family: var(--font-display);
+  font-size: 56px; font-weight: 300; line-height: 0.86;
+  color: var(--accent-text);
+}
+.date-block .m { font-size: 11px; font-weight: 500; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+
+.facts { display: flex; flex-direction: column; gap: 11px; }
+.fact { display: flex; gap: var(--s-4); align-items: baseline; font-size: var(--fs-small); color: var(--text-2); line-height: 1.6; }
+.fact .k {
+  flex: none; min-width: 62px;
+  font-size: 9.5px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+}
+.fact .k[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: 11.5px; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 13px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--accent-text);
+  font-size: 9.5px; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase;
+}
+.badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.badge-held { background: color-mix(in srgb, var(--muted) 15%, transparent); color: var(--muted); }
+
+/* ---- event rows ---------------------------------------------------------- */
+.event-list { display: grid; gap: var(--s-3); }
+/* The middle column. `min-width: 0` is load-bearing, not decorative: a grid item
+   defaults to `min-width: auto`, so a long venue or guest string would refuse to
+   shrink and push the row wider than its container — the usual cause of mobile
+   horizontal overflow in a three-column grid. */
+.event-main { min-width: 0; }
+.event-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  gap: var(--s-6);
+  align-items: center;
+  /* `relative` + `z-index: 0` makes this row a stacking context, which is what
+     keeps the hover plate painted UNDER the row's own content — otherwise an
+     absolutely positioned ::before would win the paint order against the
+     static-positioned columns and swallow their pointer events. */
+  position: relative;
+  z-index: 0;
+  padding: var(--s-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface) 48%, transparent);
+  transition: border-color var(--t-med) var(--ease-out), background-color var(--t-med) var(--ease-out),
+    transform 0.5s var(--ease-expo);
+}
+.event-row h3 { font-size: clamp(21px, 2vw, 27px); font-weight: 400; letter-spacing: -0.012em; line-height: 1.16; }
+.event-sub { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+.event-guest { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+
+/* ---- §5D hover preview on event rows --------------------------------------
+   Desktop only, and the "preview" is the row's own calendar control: a hovered
+   row answers within 100ms by lighting up and offering "Add to calendar", which
+   is the next thing a visitor hovering a date actually wants. Nothing is
+   invented and no row grows, so no layout is invalidated.
+
+   The plate is an absolutely positioned ::before rather than the row's own
+   background so that `transform: scale()` can grow it without scaling the text
+   inside — a scaled row would blur its type. It sits above the border-radius,
+   is `pointer-events: none`, and animates transform and opacity only.
+
+   TOUCH EQUIVALENT (§7 requires one for every hover effect): the gate below is
+   `@media (hover: hover)`, so on a coarse pointer none of this applies and the
+   control is simply always visible. That is the honest touch equivalent — there
+   is nothing to preview because there is nothing hidden. */
+@media (hover: hover) {
+  .event-row::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--surface);
+    opacity: 0;
+    transform: scale(0.985);
+    transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+    pointer-events: none;
+  }
+  .event-row:hover::before { opacity: 1; transform: scale(1); }
+  .event-row .ics-btn {
+    opacity: 0;
+    transform: translate3d(6px, 0, 0);
+    transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+  }
+  .event-row:hover .ics-btn { opacity: 1; transform: none; }
+}
+/* The keyboard half lives OUTSIDE the gate, because focus is not a pointer
+   capability: inside `@media (hover: hover)` it would never reach the keyboard
+   user who needs it. The row is an <article> and cannot itself take focus, so
+   `:focus-within` is the path that matters — tabbing to the calendar button
+   lights the plate and reveals the control exactly as hovering does. */
+.event-row:focus-within::before,
+.event-row:focus-visible::before { opacity: 1; transform: scale(1); }
+.event-row:focus-within .ics-btn,
+.event-row:focus-visible .ics-btn { opacity: 1; transform: none; }
+/* z-index keeps the row's own content above the plate painted at z-index: -1. */
+.event-side { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 11px; }
+.event-when { display: flex; flex-direction: column; gap: 3px; }
+.event-when .d { font-family: var(--font-display); font-size: 38px; font-weight: 300; line-height: 0.94; color: var(--accent-text); }
+.event-when .m { font-size: 9.5px; font-weight: 500; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+/* Held programs are quieted, never hidden: production keeps them as the year's
+   record (App.jsx:105). Opacity is paint-only, so dimming cannot reflow the list. */
+/* React owns `className` and overwrites the whole string on every re-render,
+   while the reveal observer adds `.is-in` straight to the DOM. Put a conditional
+   `is-*` state class on the same element as `data-reveal` and the two fight: the
+   element reveals, the component re-renders, `.is-in` is gone, and the element is
+   invisible again. A real browser walking the page measured three `.pillar-block`
+   articles and every `.event-row` stuck at opacity 0 for exactly this reason.
+   State therefore lives in a data attribute here, and CSS reaches it with
+   `:has()` — React re-renders the attribute, the observer keeps the class. */
+.event-row[data-held="true"] { opacity: 0.66; }
+.event-row[data-held="true"] h3 { color: var(--text-2); }
+.event-row[data-held="true"] .event-when .d { color: var(--muted); }
+
+/* ---- festival grid -------------------------------------------------------
+   Hairline-separated cells rather than cards: 28 items would become 28 boxes,
+   and 28 boxes is noise. A grid of rules stays calm at any count. */
+.fest {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Hairlines are drawn by the ITEMS (top + left) and closed off by the container
+     (right + bottom) — deliberately NOT the usual "1px gap over a coloured
+     container background" trick. There are 28 festivals, and 28 divides by
+     neither 3 (desktop) nor 2 (tablet), so that trick leaves the trailing empty
+     cells showing through as solid coloured blocks at the end of the grid.
+     With per-item hairlines an unfinished last row is simply open space, at any
+     column count, and nothing has to be measured in JS to work it out. */
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.fest-item {
+  padding: var(--s-5) var(--s-5) var(--s-6);
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  transition: background-color var(--t-med) var(--ease-out);
+}
+.fest-item h3 { font-size: 19px; font-weight: 400; margin-bottom: 7px; line-height: 1.28; }
+.fest-item p { font-size: 12.5px; line-height: 1.68; color: var(--muted); }
+.fest-more { margin-top: var(--s-6); display: flex; justify-content: center; }
+
+/* ---- gallery grid -------------------------------------------------------- */
+.gal { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
+.gal-item {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.gal-wide { grid-column: span 2; aspect-ratio: 16 / 10; }
+.gal-item img {
+  width: 100%; height: 100%; object-fit: cover;
+  filter: var(--img-filter);
+  transition: transform 1.2s var(--ease-expo), filter var(--t-med) var(--ease-out);
+}
+.gal-item::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(14, 6, 9, 0.82), transparent 54%);
+  opacity: 0;
+  transition: opacity var(--t-med) var(--ease-out);
+}
+.gal-cap {
+  position: absolute; left: var(--s-4); right: var(--s-4); bottom: var(--s-4); z-index: 2;
+  font-size: 12.5px; line-height: 1.55; color: rgba(244, 234, 216, 0.95);
+  opacity: 0; transform: translate3d(0, 9px, 0);
+  transition: opacity var(--t-med) var(--ease-out), transform 0.5s var(--ease-expo);
+}
+/* Hover does not exist on a phone, so the caption is permanently legible there
+   rather than being information a touch user never receives. */
+@media (hover: none) {
+  .gal-item::after { opacity: 1; }
+  .gal-cap { opacity: 1; transform: none; }
+}
+
+/* ---- lightbox ------------------------------------------------------------ */
+.lightbox {
+  position: fixed; inset: 0; z-index: 300;
+  display: grid; place-items: center;
+  padding: var(--s-7) var(--gutter);
+  background: rgba(8, 4, 6, 0.95);
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--t-med) var(--ease-out), visibility 0s linear var(--t-med);
+}
+.lightbox.is-open { opacity: 1; visibility: visible; transition: opacity var(--t-med) var(--ease-out), visibility 0s; }
+.lightbox figure { max-width: 1060px; width: 100%; }
+.lightbox img { width: 100%; max-height: 72vh; object-fit: contain; border-radius: var(--r-sm); }
+.lightbox figcaption { margin-top: var(--s-4); color: #f4ead8; font-size: var(--fs-small); text-align: center; line-height: 1.6; }
+.lb-hint { display: block; margin-top: 10px; color: rgba(244, 234, 216, 0.5); }
+.lightbox-close {
+  position: absolute; top: var(--s-5); right: var(--gutter);
+  height: 46px; min-width: 46px; padding-inline: 18px;
+  border: 1px solid rgba(244, 234, 216, 0.26);
+  border-radius: var(--r-pill);
+  background: transparent; color: #f4ead8;
+  font-size: 12.5px; font-weight: 500; cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out);
+}
+
+/* ---- the three annual lamps ----------------------------------------------
+   `Diya.jsx` is production's own component, copied byte-for-byte, so the markup
+   and the four colour tokens are not mine to change. What is designed here is how
+   the row sits in the hero and how the flame behaves.
+
+   Two deliberate departures from production's styling:
+
+   1. NO `filter: drop-shadow` on the flame. Production has one
+      (styles.css:1641). A filter on an element that animates every frame is
+      re-rasterised every frame, which is exactly the cost this prototype is
+      built to avoid. The glow is a static radial gradient on the button's own
+      pseudo-element instead: same read, no per-frame rasterisation.
+
+   2. The three flames are STAGGERED and the amplitude is small. Three lamps
+      pulsing in unison at production's 1.8s reads as a decorative effect; three
+      flames drifting out of phase at 3.4s read as three fires. Amplitude is
+      opacity 1 → 0.88 and scaleY 1 → 0.975 — visible if you look for it,
+      invisible if you do not.
+
+   And the whole row is a motion gate, so the flames only animate while the hero
+   is actually on screen. */
+.diya-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 16px;
+  margin-top: var(--s-6);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+}
+.diya-btn {
+  position: relative;
+  display: block;
+  /* The lamp is a 22×26 svg and the button wrapped it exactly, so the hero's
+     three lamps were 22×26 finger targets — half the 44px minimum. Padding grows
+     the hit area to 44×44 and the matching negative margin gives that space back,
+     so the row's layout footprint is unchanged and the glow (positioned at 50% /
+     40% of the button) stays over the flame. `Diya` is only used in the hero row;
+     the thread's flames are CSS shapes, not this component. */
+  padding: 11px;
+  margin: -11px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+/* The svg has to sit above its own glow. */
+.diya-btn svg { position: relative; z-index: 1; display: block; }
+
+/* The glow. `:has()` is how the button knows it is lit without production's
+   component having to say so — the lit flame is the one carrying `.diya-flicker`.
+   Where `:has()` is unavailable this simply does not render: a missing glow is a
+   graceful degradation, not a broken lamp. */
+.diya-btn:has(.diya-flicker)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(var(--diya-glow-rgb), 0.34), transparent 68%);
+  pointer-events: none;
+}
+
+/* The flame. Only runs while the row is on screen — see useMotionGates. */
+@keyframes flicker {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  42%      { opacity: 0.88; transform: scaleY(0.975) translate3d(0, 0.4px, 0); }
+  71%      { opacity: 1; transform: scaleY(1.02); }
+}
+.diya-flicker { transform-origin: center bottom; }
+.diya-row.is-inview .diya-flicker { animation: flicker 3.4s ease-in-out infinite; }
+/* Out of phase with each other, so the row does not pulse as one object. */
+.diya-row.is-inview .diya-btn:nth-child(2) .diya-flicker { animation-delay: -1.15s; }
+.diya-row.is-inview .diya-btn:nth-child(3) .diya-flicker { animation-delay: -2.3s; }
+
+/* ---- the .ics download control -------------------------------------------
+   Deliberately quieter than a button: it is a secondary action on a row whose
+   subject is the program itself. */
+.ics-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.ics-btn svg { flex: none; }
+
+/* Transient confirmation. `role="status"` in the markup, so it is announced
+   without stealing focus from the button that caused it. */
+.ics-flash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--s-5);
+  padding: 13px 18px;
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+/* ---- festival dates ------------------------------------------------------
+   The computed date is the row's lead, because it is the thing the calendar is
+   for. The panchang caveat stays attached to the grid so a calculated date is
+   never mistaken for a fixed one. */
+.fest-date {
+  display: block;
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin-bottom: 9px;
+}
+.fest-date[lang="kn"] {
+  font-family: var(--font-kn-body);
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: var(--fs-micro);
+}
+/* A rule with no answer must say so rather than show a blank or a guess. */
+.fest-date--none { color: var(--muted); font-style: italic; letter-spacing: 0.02em; text-transform: none; }
+
+.year-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  justify-content: flex-end;
+}
+.year-nav .year-value {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 400;
+  color: var(--text);
+  min-width: 4.4ch;
+  text-align: center;
+}
+:root[data-theme="light"] .year-nav .year-value { color: var(--ink-display); }
+.year-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+
+/* ---- forms --------------------------------------------------------------- */
+.form { display: flex; flex-direction: column; gap: var(--s-5); }
+.form-field { display: flex; flex-direction: column; gap: 9px; }
+.form-field label {
+  font-size: 10px; font-weight: 500; letter-spacing: 0.17em; text-transform: uppercase; color: var(--muted);
+}
+.form-field label[lang="kn"] { font-family: var(--font-kn-body); letter-spacing: normal; text-transform: none; font-size: var(--fs-micro); }
+.form-field input, .form-field textarea {
+  width: 100%;
+  padding: 14px 16px;
+  min-height: 48px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
+  resize: vertical;
+}
+.form-field input::placeholder, .form-field textarea::placeholder { color: var(--muted); opacity: 0.72; }
+.form-field input:focus, .form-field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+/* The honeypot is visually removed but present in the DOM, exactly as
+   production's is. `display:none` would stop some bots filling it. */
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+.form-note { font-size: var(--fs-micro); color: var(--muted); max-width: 40ch; line-height: 1.6; }
+.form-err { font-size: var(--fs-small); color: var(--terracotta); font-weight: 500; }
+.form-ok { font-size: var(--fs-small); color: var(--forest); font-weight: 500; }
+:root[data-theme="dark"] .form-ok { color: #7fae92; }
+
+/* ---- footer -------------------------------------------------------------- */
+/* §6 caps the desktop footer at about 70vh. Measured before this change it was
+   875px against a 900px viewport — 97vh — and 1392px against 844px on a phone,
+   which is 165vh: taller than the whole screen. The two things that ate it were
+   the brand occupying a full-height grid column, and the wordmark's two lines
+   running to 326px. Both are sized to a vh budget now, so the cap holds at any
+   viewport height instead of only at the one it was tuned on. */
+.footer { position: relative; padding-top: clamp(30px, 4.2vh, 58px); overflow: hidden; }
+/* The brand is a band, not a column: logo and name on one baseline, the greeting
+   pushed to the right where there is room for it. */
+.footer-brand {
+  display: flex; align-items: center; gap: clamp(14px, 2vw, 22px);
+  padding-bottom: clamp(10px, 1.4vh, 16px);
+  margin-bottom: clamp(10px, 1.6vh, 20px);
+  border-bottom: 1px solid var(--line);
+}
+.footer-brand img { width: 52px; height: 52px; object-fit: contain; flex: none; }
+.footer-brand-text { min-width: 0; }
+/* Row gap and column gap are set separately: four columns need air BETWEEN them,
+   but a 44px row gap is what pushed a single row of columns to 292px and blew the
+   vh budget. There is only ever one row on desktop, so the row gap is near zero. */
+.footer-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: clamp(22px, 3vw, 40px);
+  row-gap: clamp(14px, 2vh, 22px);
+  padding-bottom: clamp(10px, 1.5vh, 18px);
+}
+.footer-name { font-size: 23px; font-weight: 500; letter-spacing: 0.03em; margin-bottom: 8px; }
+.footer-org { font-size: 13px; line-height: 1.75; color: var(--text-2); max-width: 32ch; }
+.footer-pranaams { margin-top: var(--s-4); font-size: 12px; color: var(--muted); font-style: italic; }
+.footer-col-title { margin-bottom: var(--s-4); color: var(--accent-text); }
+/* Ten footer links measured 350×23 on a phone — a third of the 44px minimum, and
+   the most-tapped links on the site. Growing the target to 44 and taking the gap
+   from 11 to 2 keeps the column almost exactly the height it already was (five
+   links: 159px before, 158px after), so the footer's rhythm is unchanged and
+   only the hit area grows. justify-content keeps the label on its old baseline
+   rather than dropping to the middle of a taller box. */
+.footer-col ul { display: flex; flex-direction: column; gap: 2px; }
+.footer-col ul a {
+  display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  min-height: 44px;
+  font-size: 13.5px; color: var(--text-2);
+  transition: color var(--t-fast) var(--ease-out), transform 0.4s var(--ease-expo);
+}
+.footer-mail { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.footer-venue {
+  font-size: 13.5px; line-height: 1.6; color: var(--text-2);
+  padding-bottom: clamp(8px, 1.2vh, 14px);
+  max-width: 62ch;
+}
+/* Sits directly under the venue line, so it takes a small top gap rather than the
+   rhythm used between footer columns. */
+.footer-directions { margin-top: 2px; }
+
+/* The closing wordmark: one piece of ornament, clipped by its own container so
+   it can never become horizontal overflow. */
+/* Sized in vh as well as vw. The vw clamp alone made the wordmark 326px tall at
+   1440×900 and, on a phone held upright, the vw term is tiny while the STACK of
+   four columns is what overruns — so each line also carries a vh ceiling and the
+   Kannada line keeps `letter-spacing: normal` per its typography rules. */
+/* §6: "a very large wordmark ... CLIPPED BY THE BOTTOM EDGE". Clipping is the
+   point, not a compromise — the type is larger than its box and the box cuts it,
+   which is what makes it read as a closing gesture rather than as a heading. So
+   the height is a vh budget and `overflow: hidden` does the cutting. Before this
+   the two lines simply stacked to 231px at 1440 and nothing was clipped at all. */
+.footer-wordmark {
+  /* flex-start, not flex-end: §6 says the wordmark is "clipped by the bottom
+     edge", which means the type starts at the top of its box and the box cuts it
+     off at the bottom. With flex-end the overflow went the other way and the
+     footer showed the BASE of the letters while the Kannada line was cut off
+     entirely — the opposite of the intended read. */
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  gap: 0;
+  line-height: 0.82;
+  user-select: none;
+  overflow: hidden;
+  /* 10.2vh rather than 11vh, for headroom. At 1440×900 the footer measured 626px
+     against a 630px cap — four pixels of slack, on a build whose fonts are
+     FALLBACKS in this sandbox (the Google Fonts CDN is not reachable here). Real
+     Cormorant Garamond and Noto Serif Kannada have different metrics, and a label
+     that wraps in the real face would add a 44px row and blow the cap. Taking 7px
+     out of the one element that is purely decorative buys ~12px of slack without
+     touching a single link or target. The wordmark is still 92px of box holding
+     228px of type, so it reads as very large and clipped either way. */
+  height: clamp(64px, 10.2vh, 112px);
+  padding-bottom: 0;
+  border-top: 1px solid var(--line);
+  padding-top: clamp(8px, 1.2vh, 14px);
+}
+.footer-wordmark-kn {
+  font-family: var(--font-kn-display);
+  font-size: clamp(22px, min(5.4vw, 8vh), 64px);
+  font-weight: 500;
+  letter-spacing: normal;
+  color: var(--accent);
+  opacity: 0.3;
+  line-height: 1.24;
+}
+.footer-wordmark-en {
+  font-family: var(--font-display);
+  font-size: clamp(34px, min(11vw, 17vh), 140px);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  opacity: 0.13;
+  white-space: nowrap;
+}
+:root[data-theme="light"] .footer-wordmark-en { color: var(--ink-display); opacity: 0.14; }
+
+/* ---- §6's ONE animated detail --------------------------------------------
+   A single diya flame, reusing the hero's `flicker` keyframes, the shared
+   `--diya-glow-rgb` token and `transform-origin: center bottom` — the same fire
+   in three places at three sizes. The row carries `data-motion-gate`, so
+   useMotionGates adds `.is-inview` only while the footer is on screen and the
+   infinite animation costs nothing when it is not. It rides the wordmark's
+   border-top, which is why it sits in markup between the grid and the type.
+
+   Only opacity and transform animate, and under prefers-reduced-motion the block
+   at the end of motion.css pins both, leaving a steady lit flame. */
+.footer-flame-row {
+  display: flex; justify-content: center;
+  height: 0;                       /* it rides the rule, adding no footer height */
+  position: relative; z-index: 1;
+}
+.footer-flame {
+  display: block;
+  width: 7px; height: 15px;
+  margin-top: -15px;
+  border-radius: 50% 50% 46% 46% / 66% 66% 34% 34%;
+  background: linear-gradient(to top, rgba(var(--diya-glow-rgb), 0.95), rgba(var(--diya-glow-rgb), 0.12));
+  transform-origin: center bottom;
+  opacity: 0.9;
+}
+.footer-flame-row.is-inview .footer-flame { animation: flicker 3.4s ease-in-out infinite; }
+
+/* A button that performs an in-page jump. It inherits the column's link styling
+   so the four columns read as one list, and it is a button because this router
+   cannot address a fragment inside a hash route. */
+.footer-jump {
+  border: 0; background: none; padding: 0; margin: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  min-height: 44px;
+  display: flex; align-items: center;
+  width: 100%;
+}
+
+.footer-base {
+  display: flex; flex-wrap: wrap; gap: var(--s-3);
+  align-items: center; justify-content: space-between;
+  padding-block: clamp(8px, 1.1vh, 12px) calc(clamp(8px, 1.2vh, 14px) + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--muted);
+}
+.footer-proto { max-width: 44ch; line-height: 1.6; }
+.to-top {
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 12px; font-weight: 500; letter-spacing: 0.04em; color: var(--text-2);
+  padding: 8px 0;
+  /* measured 89×37 — padding alone left it 7px short of a finger target */
+  min-height: 44px;
+  transition: color var(--t-fast) var(--ease-out);
+}
+
+/* ---- prototype ribbon ---------------------------------------------------- */
+.proto-flag {
+  position: fixed; z-index: 400;
+  right: 14px; bottom: 14px;
+  padding: 8px 14px;
+  border-radius: var(--r-pill);
+  background: var(--terracotta); color: #fff8f2;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase;
+  box-shadow: var(--shadow-1);
+  pointer-events: none;
+}
+
+/* ---- hover, gated ---------------------------------------------------------
+   §5B/§7: hover-only effects live under `@media (hover: hover)`. On a phone a
+   hover rule fires on tap and then STICKS — the element stays lifted after the
+   finger leaves, which reads as a bug. None of these 29 rules were gated. The
+   declarations are unchanged; only the condition around them is new. */
+@media (hover: hover) {
+  .btn-solid:hover { transform: translate3d(0, -2px, 0); box-shadow: 0 16px 36px rgba(0, 0, 0, 0.26); }
+  .btn-ghost:hover { border-color: var(--accent); color: var(--accent-text); transform: translate3d(0, -2px, 0); }
+  .link-arrow:hover::after { transform: scaleX(1); }
+  .link-arrow:hover .arw { transform: translate3d(5px, 0, 0); }
+  .nav-link:hover { color: var(--text); }
+  .tool-btn:hover { border-color: var(--line-strong); color: var(--text); background: var(--accent-soft); }
+  .featured:hover .featured-media img { transform: scale(1.04); }
+  .event-row:hover { border-color: var(--line-strong); background: var(--surface); transform: translate3d(5px, 0, 0); }
+  .event-row[data-held="true"]:hover { opacity: 1; }
+  .fest-item:hover { background: color-mix(in srgb, var(--surface) 62%, transparent); }
+  .gal-item:hover img { transform: scale(1.055); }
+  .gal-item:hover::after { opacity: 1; }
+  .gal-item:hover .gal-cap { opacity: 1; transform: none; }
+  .lightbox-close:hover { border-color: rgba(244, 234, 216, 0.6); background: rgba(244, 234, 216, 0.08); }
+  .diya-btn:hover { transform: translate3d(0, -2px, 0); }
+  .ics-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  transform: translate3d(0, -1px, 0);
+}
+  .year-btn:hover { border-color: var(--accent); color: var(--accent-text); transform: scale(1.06); }
+  .footer-col ul a:hover { color: var(--accent-text); transform: translate3d(3px, 0, 0); }
+  .to-top:hover { color: var(--accent-text); }
+}
+
+/* ---- the keyboard and touch equivalents ------------------------------------
+   §7 requires every hover effect to have a touch equivalent, and a gated hover
+   leaves a keyboard user with nothing. These sit OUTSIDE the media query: focus
+   is not a pointer capability. Same declarations, so the two paths agree. */
+.btn-solid:focus-visible { transform: translate3d(0, -2px, 0); box-shadow: 0 16px 36px rgba(0, 0, 0, 0.26); }
+.btn-ghost:focus-visible { border-color: var(--accent); color: var(--accent-text); transform: translate3d(0, -2px, 0); }
+.link-arrow:focus-visible::after { transform: scaleX(1); }
+.link-arrow:focus-visible .arw { transform: translate3d(5px, 0, 0); }
+.nav-link:focus-visible { color: var(--text); }
+.tool-btn:focus-visible { border-color: var(--line-strong); color: var(--text); background: var(--accent-soft); }
+.featured:focus-visible .featured-media img { transform: scale(1.04); }
+.event-row:focus-visible { border-color: var(--line-strong); background: var(--surface); transform: translate3d(5px, 0, 0); }
+.event-row[data-held="true"]:focus-visible { opacity: 1; }
+.fest-item:focus-visible { background: color-mix(in srgb, var(--surface) 62%, transparent); }
+.gal-item:focus-visible img { transform: scale(1.055); }
+.gal-item:focus-visible::after { opacity: 1; }
+.gal-item:focus-visible .gal-cap { opacity: 1; transform: none; }
+.lightbox-close:focus-visible { border-color: rgba(244, 234, 216, 0.6); background: rgba(244, 234, 216, 0.08); }
+.diya-btn:focus-visible { transform: translate3d(0, -2px, 0); }
+.ics-btn:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  transform: translate3d(0, -1px, 0);
+}
+.year-btn:focus-visible { border-color: var(--accent); color: var(--accent-text); transform: scale(1.06); }
+.footer-col ul a:focus-visible { color: var(--accent-text); transform: translate3d(3px, 0, 0); }
+.to-top:focus-visible { color: var(--accent-text); }

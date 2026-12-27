@@ -14,7 +14,7 @@ import { useEffect, useRef } from "react";
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export default function useFocusTrap(ref, active, { onEscape, restoreRef } = {}) {
+export default function useFocusTrap(ref, active, { onEscape, restoreRef, initialFocus } = {}) {
   // Keep the latest Escape handler without re-binding the key listener
   // every render (ref writes belong in effects, not during render).
   const escRef = useRef(onEscape);
@@ -34,8 +34,12 @@ export default function useFocusTrap(ref, active, { onEscape, restoreRef } = {})
     const items = () =>
       Array.from(root.querySelectorAll(FOCUSABLE)).filter((el) => el.offsetParent !== null);
 
-    // Initial focus: first interactive child of the trapped surface.
-    const first = items()[0];
+    // Initial focus: the surface's own preference when it has one (the mobile
+    // menu hands over the row for the page you are ON, so opening the menu
+    // never paints two underlines — the focused row and the active one),
+    // otherwise the first interactive child of the trapped surface.
+    const chosen = initialFocus?.current;
+    const first = chosen && root.contains(chosen) ? chosen : items()[0];
     if (first) first.focus();
 
     const onKey = (e) => {
@@ -66,5 +70,5 @@ export default function useFocusTrap(ref, active, { onEscape, restoreRef } = {})
       document.removeEventListener("keydown", onKey, true);
       if (cameFrom && typeof cameFrom.focus === "function") cameFrom.focus();
     };
-  }, [active, ref, restoreRef]);
+  }, [active, ref, restoreRef, initialFocus]);
 }

@@ -12,6 +12,7 @@
  */
 
 import { annualOccurrence, dateOnly } from "./calendar.js";
+import { muscatDay } from "./muscat.js";
 import { listPublishedEvents, supabaseEnabled } from "./supabase.js";
 
 export const EVENT_TITLES = [
@@ -232,7 +233,12 @@ export function rollDates(events = [], now = new Date()) {
  */
 export function upcomingEvents(events = [], now = new Date()) {
   const list = Array.isArray(events) ? events : [];
-  const today = dateOnly(now.toISOString());
+  /* Section 12: this line used to be `dateOnly(now.toISOString())` — today in
+     UTC, and in practice the reader's own day once localised. A program that
+     has not started yet in Oman could therefore drop off the upcoming list
+     while a reader in India was already in the next day. Both sides of this
+     comparison are now plain Muscat calendar days. */
+  const today = muscatDay(now);
 
   return list
     .map((event, index) => ({ event, index }))

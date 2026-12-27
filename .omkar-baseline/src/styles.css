@@ -1,0 +1,3086 @@
+/* Fonts load from <link> in index.html (preconnected) — no late @import. */
+
+/* ------------------------------------------------------------------ base */
+* { box-sizing: border-box; }
+
+:root {
+  color-scheme: dark;
+
+  /* palette — original maroon/gold identity */
+  --bg: #170B10;
+  --panel: #231219;
+  --panel-light: #2C1620;
+  --field: #1B0E14;
+  --gold: #C9972C;
+  /* Round 64 (audit A5): the one colour a form error may wear — the same
+     soft red the admin's danger button already uses. */
+  --err: #E06A6A;
+  --gold-bright: #E8B84B;
+  --gold-deep: #8A6416;
+  /* The focus ring is its own token, for the same reason text gold is: a
+     keyboard user has to SEE it, and WCAG 2.1 asks for 3:1 against whatever is
+     behind it (SC 1.4.11, non-text contrast). On the dark ground the bright
+     metal is 10.43:1 and reads beautifully — so the dark theme keeps exactly
+     the ring it had. On cream the same colour is 1.79:1, which is no indicator
+     at all: the light theme overrides this with a deep gold (see the light
+     block below). Nothing decorative changed. */
+  --focus-ring: var(--gold-bright);
+  /* Gold as TEXT is a separate token from gold as DECORATION. Borders,
+     fills, hairlines and the lamps keep the bright metal in both themes; the
+     text token is what the light theme deepens, because bright gold on cream
+     is 1.8:1 — unreadable, and a WCAG AA failure. Dark values are the ones
+     the design already used, so the dark theme is unchanged. */
+  --gold-text: var(--gold);
+  --gold-text-bright: var(--gold-bright);
+  --gold-text-hot: var(--gold-hot);
+  --gold-text-deep: var(--gold-deep);
+  --muted: #B7A28A;
+  --ivory: #F3E9D6;
+  /* Gold is the accent, not the ground: hairlines stay faint until something
+     is actually selected, and elevation comes from shadow rather than glow. */
+  --line: rgba(201, 151, 44, 0.095);
+  --line-strong: rgba(201, 151, 44, 0.22);
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.2);
+  --shadow-2: 0 6px 16px rgba(0, 0, 0, 0.32), 0 18px 44px rgba(0, 0, 0, 0.28);
+  --glow-gold: 0 8px 24px rgba(201, 151, 44, 0.06);
+
+  /* shape */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  /* motion */
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --t-fast: 0.18s;
+  --t-med: 0.32s;
+
+  /* type scale (fluid) */
+  /* Kannada set in the display face used to fall through to whatever serif the
+     device happens to have — a different face from the body, and empty boxes on a
+     phone with no Kannada system font. Cinzel has no Kannada, so Kannada glyphs
+     take the loaded webfont; Latin still takes Cinzel. */
+  --font-display: 'Cinzel', 'Noto Sans Kannada', serif;
+  --font-body: 'Karla', 'Noto Sans Kannada', sans-serif;
+  --text-hero: clamp(1.45rem, 1rem + 1.8vw, 2.25rem);
+  --text-h2: clamp(1.2rem, 1rem + 0.9vw, 1.55rem);
+  --text-h3: clamp(1rem, 0.9rem + 0.4vw, 1.15rem);
+}
+
+/* round 50: the rubber-band overscroll on iOS shows the html ground, so it
+   wears the same themed background as the body — no white flash above or
+   below the page on an iPhone. */
+html { scroll-behavior: smooth; background: var(--bg); }
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+.app {
+  background: var(--bg);
+  min-height: 100vh;
+  color: var(--ivory);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.display { font-family: var(--font-display); }
+
+::selection { background: rgba(var(--gold-rgb), 0.85); color: var(--on-gold); }
+
+* { scrollbar-width: thin; scrollbar-color: rgba(var(--gold-rgb), 0.45) var(--bg); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb {
+  background: rgba(var(--gold-rgb), 0.4);
+  border-radius: 999px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(var(--gold-rgb), 0.65); }
+
+button, a { -webkit-tap-highlight-color: transparent; }
+/* Taps are taps. Without this a quick second tap on a button or a chevron is read
+   as double-tap-to-zoom by iOS Safari and by Chrome for Android: the page zooms,
+   and the fixed mark and the sticky header stop lining up until the visitor
+   pinches back out. Pinch-zoom itself is untouched, so text can still be enlarged. */
+button, a, summary, label, input, select, textarea, [role="button"] { touch-action: manipulation; }
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Skip link — first tab stop, visible only on focus */
+.skip-link {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 4000;
+  background: var(--gold-bright);
+  color: var(--on-gold);
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 9px 16px;
+  border-radius: var(--r-pill);
+  text-decoration: none;
+  transform: translateY(-64px);
+  opacity: 0;
+  transition: transform var(--t-med) var(--ease), opacity var(--t-med) var(--ease);
+}
+.skip-link:focus {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+/* Tab views fade+rise in on every switch (content is keyed by tab) */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.view {
+  /* `backwards`, NEVER `both`/`forwards`. Those keep the animation's end state
+     applied after it has finished, and the end state of a transform animation is
+     an identity transform — `matrix(1, 0, 0, 1, 0, 0)`, not `none`. An ancestor
+     with ANY transform becomes the containing block for `position: fixed`
+     descendants and traps their z-index in its own stacking context, so the
+     photo viewer — a fixed overlay inside this element — was laid out against the
+     PAGE instead of the screen (a 2,500px-tall panel on a phone, with the photo
+     and the arrows far below the fold and only the close button in view) and was
+     painted under the header and the logo. `backwards` plays the identical
+     entrance and then leaves the element exactly as the stylesheet describes it. */
+  animation: viewIn 0.45s var(--ease) backwards;
+}
+
+/* Scroll-reveal primitives — hydrated by the observer in App.jsx */
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+.reveal { opacity: 0; }
+.reveal.in { animation: riseIn 0.6s var(--ease) both; }
+
+/* ------------------------------------------------------------------ diya */
+@keyframes flicker {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  45% { opacity: 0.85; transform: scaleY(0.94) translateY(0.5px); }
+  70% { opacity: 1; transform: scaleY(1.05); }
+}
+.diya-flicker { animation: flicker 1.8s ease-in-out infinite; transform-origin: center bottom; }
+.diya-btn { background: none; border: none; padding: 0; cursor: pointer; transition: transform 0.15s; }
+.diya-btn:hover { transform: translateY(-2px); }
+
+/* ---------------------------------------------------------------- header */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 1100;
+  /* exact same opaque ground as .app/.view/body — no alpha, no blur,
+     no saturate, no edge shadow: header + content read as ONE surface */
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* round 50: on notched iPhones the installed app runs edge-to-edge
+     (viewport-fit=cover), so the sticky header grows by the top inset and
+     never sits under the notch or the Dynamic Island. App.jsx measures
+     offsetHeight into --header-h, so the drawer and the bell panel, which
+     hang off that variable, follow for free. Desktop insets are 0. */
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 22px 14px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+/* The left group yields before it collides: on mid-width phones the wordmark
+   used to run underneath the theme/language buttons, because neither the group
+   nor the text could shrink. Now the text shrinks and ellipsises instead. */
+.header-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 0 1 auto; }
+.header-actions { flex: 0 0 auto; }
+
+/* The single logo: fixed-positioned, starts centred in the viewport at
+   scrollY=0 (matching the JS animation's starting geometry exactly) and is
+   driven by scroll into .logo-slot in the navbar. Never duplicated. */
+.app-logo {
+  position: fixed;
+  left: 50%;
+  /* The rest line is HALF THE SMALL VIEWPORT (svh), not 50%.
+     `50%` of a fixed box is half the DYNAMIC viewport: in a phone browser it is
+     recomputed every time the address bar or toolbar slides, so the mark drifted
+     20-45px by itself and the flight — which cannot know that — landed 28-43px
+     off its slot. `svh` is the viewport with the toolbar shown: constant while
+     the toolbar moves, and exactly the visible height when the page opens. On a
+     desktop and in an installed app there is no toolbar, so every one of these
+     units is the same number and nothing changes there. The hero's clearance
+     (.hero::after) uses the same unit. Engines without svh get the old 50% from
+     the @supports block below the rule — a block, not a repeated declaration,
+     because the minifier drops a fallback it believes the build targets do not
+     need. */
+  top: 50svh;
+  z-index: 1200;
+  /* The design size, full stop: the mark does not shrink to make room for the
+     copy — the copy is laid out below the mark instead (.hero::after). The
+     effect mirrors this exact expression, and a test asserts the two match. */
+  height: clamp(88px, 30vh, 220px);
+  width: auto;
+  /* The rest position is this anchor and nothing else: the flight is applied as
+     an offset on top of it, so at the top of the page the mark is centred by
+     the stylesheet even if no script has run. */
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  /* transform + opacity only: both are compositable, so the mark keeps one
+     layer and the flight never triggers layout or a repaint. The old
+     `will-change: transform, height` promised a size animation the compositor
+     can never perform — every frame re-rasterised the image on the CPU. */
+  will-change: transform;
+}
+
+@supports not (top: 1svh) {
+  .app-logo { top: 50%; }
+}
+
+/* Reserves the logo's final navbar position so the flight has a target. */
+.logo-slot {
+  display: inline-block;
+  width: 45px;
+  height: 45px;
+  flex-shrink: 0;
+}
+
+.wordmark { color: var(--gold-text-bright); letter-spacing: 0.05em; font-size: 1rem; }
+
+.lang-btn,
+.notif-btn {
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  color: var(--ivory);
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-body);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.lang-btn:hover,
+.notif-btn:hover {
+  background: var(--gold);
+  color: var(--on-gold);
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+.notif-btn.active {
+  background: var(--gold);
+  color: var(--on-gold);
+  border-color: var(--gold);
+}
+
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Desktop/tablet: the tabs own the middle of the bar and spread
+   evenly across it — the drawer only exists below 768px. */
+.tabs--desktop { flex: 1 1 auto; justify-content: space-evenly; min-width: 0; }
+.tab-btn {
+  padding: 7px 15px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: var(--font-body);
+  background: transparent;
+  color: var(--muted);
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.tab-btn:hover {
+  color: var(--ivory);
+  background: rgba(var(--gold-rgb), 0.1);
+  border-color: var(--line);
+  transform: translateY(-1px);
+}
+.tab-btn:active { transform: translateY(0); }
+.tab-btn.active {
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  color: var(--on-gold);
+  border-color: rgba(var(--on-gold-rgb), 0.14);
+  box-shadow: 0 2px 8px rgba(var(--gold-rgb), 0.1);
+}
+
+.header-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+/* ------------------------------------------------------------------ hero */
+/* Full-screen first view (first-deployment composition): the hero copy is
+   anchored to the BOTTOM of the screen while the big fixed logo sits
+   exactly at the viewport centre at scrollY=0, over the empty upper stage —
+   so it never covers real content. The `.hero::after` spacer below reserves
+   the mark's space in the layout, so the copy cannot reach it; the mark docks
+   into the navbar as you scroll. */
+.hero {
+  text-align: center;
+  /* svh, never dvh. `dvh` is the dynamic viewport: it changes size every frame
+     the browser toolbar slides, which re-laid the hero out in the middle of the
+     scroll (and fired the ResizeObserver) — in a phone browser only; an
+     installed app has no toolbar, which is why only the website glitched. The
+     first declaration is the fallback for engines without svh. */
+  min-height: calc(100vh - var(--header-h, 80px));
+  min-height: calc(100svh - var(--header-h, 80px));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0 20px clamp(24px, 7vh, 90px);
+  position: relative;
+  isolation: isolate;
+}
+/* The mark's clearance, reserved in the LAYOUT.
+   The mark is fixed at the viewport centre and never gives way: it keeps the
+   full clamp() size and the stylesheet's centre line. So the copy must clear it
+   instead. This spacer is the hero's first flex item: it takes all the slack
+   (which keeps the copy bottom-anchored, as before) but can never shrink below
+   the line where the mark ends — the viewport centre, half the mark, and the
+   rest gap:
+
+     copy top >= 50svh + clamp(...)/2 + REST_GAP
+
+   On a window too short for both, the hero grows a few pixels and the page
+   scrolls; it never shrinks the mark and never lifts it off centre. */
+.hero::after {
+  content: "";
+  order: -1; /* first in the column, above the copy */
+  flex: 1 1 auto; /* absorbs the slack on a tall screen */
+  width: 100%;
+  /* The same line the mark rests on: half the SMALL viewport (svh), the unit
+     `.app-logo` anchors to, so the two cannot disagree. This used to say 50vh
+     "because top: 50% resolves against the same box" — true only where there is
+     no toolbar: vh is the LARGE viewport and 50% the dynamic one. The mark's
+     SIZE keeps 30vh (the large viewport): that is the design size on a phone,
+     220px, and it is constant while the toolbar moves. The first declaration is
+     the fallback for engines without svh. */
+  min-height: calc(50vh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);
+  min-height: calc(50svh - var(--header-h, 80px) + clamp(88px, 30vh, 220px) / 2 + 28px);
+}
+/* Ambient gold halo + vignette behind the centred logo (decorative only) */
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 34% at 50% 42%, rgba(var(--gold-rgb), 0.07), transparent 72%),
+    radial-gradient(80% 60% at 50% 100%, rgba(var(--panel-light-rgb), 0.4), transparent 74%);
+}
+.hero-content { display: flex; flex-direction: column; align-items: center; position: relative; }
+.hero h1 {
+  font-size: var(--text-hero);
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  margin: 8px 0 3px;
+  /* One colour, set solid: the organisation's name reads as a nameplate, not
+     as a logo treatment. The gold stays on the wordmark and the lamps. */
+  color: var(--ivory);
+}
+.hero p {
+  color: var(--muted);
+  font-size: clamp(0.85rem, 0.8rem + 0.25vw, 0.98rem);
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+/* Thin gold rule between the tagline and the diyas */
+.diya-row { display: flex; justify-content: center; gap: 14px; margin-top: 16px; }
+
+/* --------------------------------------------------------------- section */
+.section {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 20px 56px;
+}
+.section--narrow { max-width: 760px; }
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  /* glowing hairline drawn on ::after — bright gradient LINE with a tight
+     halo (the line glows; no smudge under the whole block) */
+  position: relative;
+}
+.section-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    var(--gold-bright) 0%,
+    rgba(var(--gold-rgb), 0.8) 55%,
+    rgba(var(--gold-rgb), 0.16) 100%
+  );
+  box-shadow: 0 1px 6px rgba(var(--gold-rgb), 0.7);
+}
+.section-title {
+  font-size: var(--text-h2);
+  letter-spacing: 0.02em;
+  margin: 0;
+  background: linear-gradient(180deg, var(--display-grad-from) 10%, var(--display-grad-to) 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: var(--gold-text-bright);
+}
+.note {
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  padding: 4px 12px;
+  border: 1px solid rgba(var(--ivory-rgb), 0.12);
+  border-radius: var(--r-pill);
+  background: rgba(var(--ivory-rgb), 0.04);
+}
+
+/* ---------------------------------------------------------------- videos */
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 40px;
+}
+.video-card {
+  display: block;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  text-decoration: none;
+  transition: transform 0.15s;
+}
+.video-card:hover { transform: scale(1.02); }
+.video-thumb {
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--panel-light), var(--bg));
+  position: relative;
+  overflow: hidden;
+}
+.video-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.play-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.3);
+  transition: background 0.3s ease;
+}
+.video-card:hover .play-overlay { background: rgba(0, 0, 0, 0.15); }
+.play-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.3s ease;
+  box-shadow: 0 4px 15px rgba(var(--gold-rgb), 0.18);
+}
+.video-card:hover .play-circle {
+  transform: scale(1.18);
+  box-shadow: 0 8px 26px rgba(var(--gold-rgb), 0.5);
+}
+.video-body { padding: 10px 12px; }
+.video-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ivory);
+  margin: 0;
+  transform-origin: left center;
+  transition: transform var(--t-med) var(--ease);
+}
+.video-card:hover .video-title { transform: scale(1.06); }
+.video-meta { display: flex; justify-content: space-between; margin-top: 6px; }
+.video-date { font-size: 0.65rem; color: var(--muted); }
+.video-tag { font-size: 0.6rem; color: var(--gold-text); }
+
+/* ------------------------------------------- round 70: the watch shelves */
+/* Three tiles, one per standing program; the open shelf lists the playlist
+   in place and scrolls inside itself, so fifty videos never stretch the
+   page. Wide auto-fill columns, not a single stacked line. */
+/* ---- round 70, final ruling: THE STACKS. One card per program,
+   overlapping like scattered prints; each fans the three newest thumbnails
+   of its playlist, newest added on top. Hover (or keyboard focus) springs
+   the fan open with a stagger and lifts the card — the reference motion
+   rebuilt in pure CSS, so no animation library enters the bundle. The whole
+   card is one door to the program's YouTube playlist. */
+.watch-stacks {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 26px; /* the cards stand apart, exactly like the mobile stack */
+  padding: 10px 0 6px;
+}
+.stack-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 88vw);
+  min-height: 320px;
+  padding: 22px 22px 0;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-2);
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden; /* the deck stays in the box — nothing drools out */
+  transition:
+    transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+.stack-card:hover,
+.stack-card:focus-visible {
+  transform: translateY(-14px) scale(1.04);
+  z-index: 6;
+  border-color: var(--gold);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+}
+.stack-kicker {
+  margin: 0;
+  color: var(--gold-text);
+  font-size: 0.66rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.stack-title { margin: 4px 0 2px; color: var(--ivory); font-size: 1.45rem; line-height: 1.15; }
+.stack-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.stack-fan { position: relative; margin: 20px 14px 16px; height: 168px; }
+/* A held deck: the top card sits straight, the two behind peek a few
+   pixels out at the shoulders — playing cards, not a spill. */
+.stack-photo {
+  position: absolute;
+  left: 13%;
+  bottom: 0;
+  width: 74%;
+  /* the box is the fan's own height, whatever the source thumb's shape —
+     portrait Shorts crop to the frame instead of climbing into the text */
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 3px solid var(--bg);
+  box-shadow: var(--shadow-1);
+  transform-origin: bottom center;
+  transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.stack-photo:nth-child(3) { transform: rotate(6deg) translate(12px, 4px); z-index: 1; }
+.stack-photo:nth-child(2) { transform: rotate(-5deg) translate(-12px, 0); z-index: 2; }
+.stack-photo:nth-child(1) { transform: rotate(0deg) translateY(-8px); z-index: 3; }
+/* Hover: the deck breathes open — a few degrees, a few pixels, all of it
+   still inside the card's own box. */
+.stack-card:hover .stack-photo:nth-child(1),
+.stack-card:focus-visible .stack-photo:nth-child(1) {
+  transform: rotate(-2deg) translateY(-16px) scale(1.03);
+  transition-delay: 0s;
+}
+.stack-card:hover .stack-photo:nth-child(2),
+.stack-card:focus-visible .stack-photo:nth-child(2) {
+  transform: rotate(-8deg) translate(-16px, -6px) scale(1.03);
+  transition-delay: 0.09s;
+}
+.stack-card:hover .stack-photo:nth-child(3),
+.stack-card:focus-visible .stack-photo:nth-child(3) {
+  transform: rotate(8deg) translate(16px, -4px) scale(1.03);
+  transition-delay: 0.18s;
+}
+/* Round 82 (S5): the shimmer moved onto a composited pseudo-element — see
+   `shimmerSlide` under the shelf skeletons for the why and for the arithmetic
+   that makes the sweep identical. `.stack-photo` is already `position:
+   absolute`, so this adds the clip and NOTHING else: a `position: relative`
+   here would take the skeleton out of the fan and break the stack. */
+.stack-skeleton { overflow: hidden; }
+/* Desktop keeps all three cards in one horizontal row, whatever the width:
+   they shrink gracefully instead of wrapping into a second line. */
+@media (min-width: 768px) {
+  .watch-stacks { flex-wrap: nowrap; }
+  .stack-card { width: auto; flex: 1 1 0; min-width: 0; max-width: 380px; }
+}
+@media (max-width: 767px) {
+  .watch-stacks { flex-direction: column; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stack-card,
+  .stack-photo { transition: none; }
+}
+
+/* While a shelf reads its playlist: six shimmering placeholders, the same
+   shimmer the gallery tiles use — the wait reads as loading, not as broken. */
+.shelf-skeleton { pointer-events: none; }
+.skeleton-thumb {
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  position: relative;
+  overflow: hidden;
+}
+.skeleton-line {
+  height: 12px;
+  margin: 10px 12px 12px;
+  border-radius: 4px;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Round 82 (S5): the same sweep, moved off the main thread.
+
+   `background-position` is a PAINT-only property. An infinite 1.4s animation on
+   it repaints its box every frame, on the CPU, and these placeholders appear in
+   groups — six per shelf while it reads a playlist over the network, three per
+   fanned stack — exactly while the visitor is at the top of the homepage and
+   the logo flight is running. So the loading state was competing with the one
+   animation the site is built around.
+
+   A translated layer is composited instead, and the travel is identical. With
+   `background-size: 200% 100%` on a box of width w, `background-position: P%`
+   puts the gradient's left edge at (w - 2w) * P/100 = -w*P/100:
+
+     P = 200%  ->  -2w        P = -200%  ->  +2w
+
+   On a pseudo-element that is itself 2w wide, `translateX(Q%)` is a percentage
+   of ITS OWN width, so Q = -100% -> -2w and Q = +100% -> +2w. Same gradient,
+   same 200% width, same 1.4s, same linear timing, same direction — including
+   the quarter of the cycle where the gradient has travelled clear of the box
+   and the placeholder shows through, which is the pause in the existing sweep.
+
+   `.gallery-card img.ph` keeps the background-position version below. An <img>
+   is a replaced element: it renders no ::before and no ::after in any browser,
+   so giving it a layer would mean adding a DOM node for it, which this round's
+   charter rules out as unnecessary. Its shimmer is also the shortest-lived of
+   the four — same-origin curated photographs — and it is already covered by
+   prefers-reduced-motion. */
+@keyframes shimmerSlide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+.stack-skeleton::after,
+.skeleton-thumb::after,
+.skeleton-line::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 100%;
+  background-size: 100% 100%;
+  animation: shimmerSlide 1.4s linear infinite;
+}
+.stack-skeleton::after {
+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--field) 50%, var(--panel-light) 75%);
+}
+.skeleton-thumb::after,
+.skeleton-line::after {
+  background-image: linear-gradient(90deg, var(--panel-light) 25%, var(--panel) 50%, var(--panel-light) 75%);
+}
+/* Round 70 — the in-page player: a video previews where the visitor stands,
+   in a dialog over the page; YouTube itself is one button away. */
+button.video-card { cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.video-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(8, 4, 2, 0.85);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  animation: lbIn 0.18s ease-out;
+}
+.video-lightbox-box {
+  width: min(960px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-2);
+}
+.video-lightbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.video-lightbox-head .video-title { margin: 0; font-size: 0.95rem; }
+.video-lightbox-actions { display: flex; align-items: center; gap: 8px; }
+.video-lightbox-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  display: block;
+  background: #000;
+}
+
+/* ---------------------------------------------------------------- events */
+.event-list { display: flex; flex-direction: column; gap: 14px; margin-bottom: 24px; }
+.event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  flex-wrap: wrap;
+}
+.event-date { min-width: 56px; text-align: center; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
+.event-day { display: block; font-size: clamp(1.7rem, 3vw, 2.05rem); color: var(--gold-text); line-height: 1.05; }
+.event-mon { font-size: 0.62rem; color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase; }
+.event-info { flex: 1; min-width: 140px; }
+.event-title {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: var(--ivory);
+  margin: 0;
+}
+.event-sub { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 7px; }
+.event-sub span { display: flex; align-items: center; gap: 5px; font-size: 0.72rem; color: var(--muted); }
+
+.countdown-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(var(--ivory-rgb), 0.05);
+  border: 1px solid rgba(var(--ivory-rgb), 0.16);
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+.countdown-chip.muted-chip {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.event-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: center; }
+.bell-btn { background: none; border: none; cursor: pointer; padding: 4px; }
+.ics-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+.ics-btn:hover { color: var(--on-gold); background: var(--gold); border-color: var(--gold); }
+.ics-label::after { content: " \2192"; }
+/* Date not yet announced: same button, just dimmer until a date is published */
+.ics-btn.dimmed { opacity: 0.4; }
+.ics-btn.dimmed:hover { opacity: 1; }
+
+/* ---------------------------------------------------- festival calendar */
+/* Dark wall-calendar with a Google-Calendar-style month grid, matching the
+   site's maroon/gold theme. Announced festivals/programs appear as chips
+   under their dates; today's date is highlighted in solid gold. */
+.festival-cal {
+  background: var(--field);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 24px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
+}
+.cal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--panel-light);
+  color: var(--gold-text-bright);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.cal-month { font-size: 1rem; font-weight: 800; letter-spacing: 0.02em; color: var(--gold-text-bright); }
+.cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  border: 1px solid var(--gold);
+  color: var(--gold-text-bright);
+  border-radius: 3px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.cal-nav:hover { background: var(--gold); color: var(--on-gold); }
+.cal-weekhead {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cal-grid {
+  /* minmax(0, 1fr), never plain 1fr: a 1fr track's minimum is its content, so ONE
+     long chip ("Omkar Naadamrutha", a festival name) widened its own column and
+     starved the others — measured on a 390px phone: 72/23/110/23/65/23/88px inside
+     a 348px wrapper, with the Saturday column sliced off by the calendar's
+     overflow: hidden (the "Mahalaya" chip cut mid-word). With a zero minimum the
+     seven tracks are equal and the chips' own ellipsis does the truncating. */
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.cal-cell {
+  min-width: 0; /* belt and braces for the track minimum, above */
+  min-height: 64px;
+  padding: 4px 4px 6px;
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cal-cell:nth-child(7n) { border-right: none; }
+.cal-cell.blank { background: var(--cal-blank); }
+.cal-cell.today { background: rgba(var(--gold-rgb), 0.13); }
+.cal-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ivory);
+  border-radius: 50%;
+  align-self: flex-start;
+}
+.cal-num.has { background: rgba(var(--gold-rgb), 0.3); }
+/* Today = solid gold circle so it reads at a glance */
+.cal-cell.today .cal-num { background: var(--gold); color: var(--on-gold); }
+.cal-chip {
+  display: block;
+  width: 100%;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.3;
+  padding: 2px 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-body);
+}
+.cal-chip.festival { background: var(--gold); color: var(--on-gold); }
+.cal-chip.festival:hover { background: var(--gold-bright); }
+.cal-chip.event { background: transparent; border-color: var(--gold); color: var(--gold-text-bright); }
+.cal-chip.event:hover { background: rgba(var(--gold-rgb), 0.25); color: var(--ivory); }
+
+/* --------------------------------------------------------------- gallery */
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.gallery-card {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.15s, box-shadow 0.15s;
+  display: block;
+}
+.gallery-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-1);
+  border-color: var(--line-strong);
+}
+.gallery-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+}
+.gallery-caption {
+  display: block;
+  padding: 10px 12px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-family: var(--font-body);
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------------- lightbox */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  /* Rendered into <body> (see GalleryView), outside .app — so it sets its own
+     type instead of inheriting it. */
+  font-family: var(--font-body);
+  color: var(--ivory);
+  -webkit-font-smoothing: antialiased;
+  background: rgba(10, 4, 7, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.lightbox-figure {
+  margin: 0;
+  max-width: min(960px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lightbox-figure img {
+  max-width: 100%;
+  max-height: 72vh;
+  min-width: 220px;
+  min-height: 150px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  /* The placeholder is the 480px variant set as a background (GalleryView),
+     which the grid has already fetched — so opening a photograph shows it
+     immediately on a slow connection instead of an empty panel, and the full
+     source paints over it when it arrives. */
+  background-color: var(--panel);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+.lightbox-figure img.lb-loading { animation: lbPulse 1.5s ease-in-out infinite; }
+@keyframes lbPulse { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
+.lightbox-retry {
+  margin-top: 10px;
+  padding: 9px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ivory);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lightbox-retry:hover { border-color: var(--gold); color: var(--gold-text-bright); }
+.lightbox-figure figcaption {
+  color: var(--ivory);
+  font-size: 0.85rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lightbox-hint { color: var(--muted); font-size: 0.65rem; }
+.lightbox-close {
+  position: absolute;
+  /* round 50: keep the close button out of the notch / status-row corner on
+     installed iOS, where the lightbox spans the whole screen */
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  color: var(--ivory);
+  border-radius: 4px;
+  padding: 8px;
+  cursor: pointer;
+  display: flex;
+}
+.lightbox-close:hover { background: var(--gold); color: var(--on-gold); }
+.lightbox-nav {
+  background: rgba(var(--panel-light-rgb), 0.8);
+  border: 1px solid var(--line);
+  color: var(--gold-text-bright);
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0 10px;
+}
+.lightbox-nav:hover { background: var(--gold); color: var(--on-gold); }
+.lightbox-dots {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+}
+.lightbox-dots .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.lightbox-dots .dot.on { background: var(--gold-bright); }
+
+/* Round 56: the blog-fed gallery — the grid pages in batches, and past the
+   dot limit the lightbox wears a counter instead of a row of hundreds of
+   dots. The counter sits exactly where the dot row sat; it is not a
+   control, so it takes no pointer events. */
+.gallery-more { display: flex; justify-content: center; margin-top: 18px; }
+.lightbox-count {
+  position: absolute;
+  bottom: 18px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+/* ----------------------------------------------------------------- about */
+.about-prose { color: var(--muted); font-size: 0.9rem; line-height: 1.7; }
+.about-prose p { margin: 0 0 14px; }
+/* Item-7 About sections — gold-ruled headings, balanced display type */
+.about-block { margin-top: 1.7rem; }
+.about-block:first-child { margin-top: 0; }
+.about-block h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.02rem;
+  color: var(--gold-text-bright);
+  letter-spacing: 0.045em;
+  line-height: 1.45;
+  margin: 0 0 0.55rem;
+  text-wrap: balance;
+}
+.about-block h2::before {
+  content: "";
+  flex: none;
+  width: 24px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--gold-bright), rgba(var(--gold-bright-rgb), 0.15));
+}
+.about-block:last-child p { margin-bottom: 0; }
+.pillar-icon { color: var(--gold-text); }
+.pillar-title { font-size: 0.95rem; color: var(--gold-text-bright); margin: 10px 0 8px; }
+.pillar-body { font-size: 0.8rem; color: var(--muted); margin: 0; line-height: 1.6; }
+
+.support-card {
+  margin-top: 44px;
+  background: linear-gradient(135deg, var(--panel-light), var(--panel));
+  border: 1px solid rgba(var(--gold-rgb), 0.26);
+  border-radius: 8px;
+  padding: 24px;
+  text-align: center;
+}
+.support-card .pillar-icon { margin-bottom: 4px; }
+.support-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 8px 18px;
+  background: var(--gold);
+  color: var(--on-gold);
+  font-weight: 700;
+  font-size: 0.8rem;
+  border-radius: 3px;
+  text-decoration: none;
+  transition: background 0.15s;
+}
+.support-cta:hover { background: var(--gold-bright); }
+
+/* --------------------------------------------------------------- contact */
+.contact-section {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 40px 20px 30px;
+  border-top: 1px solid var(--line);
+}
+.contact-title {
+  font-size: 1.2rem;
+  color: var(--gold-text-bright);
+  text-align: center;
+  margin-bottom: 8px;
+}
+.contact-sub {
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-bottom: 24px;
+}
+.contact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.contact-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 18px 20px;
+  text-align: center;
+  transition: transform 0.15s, box-shadow 0.15s;
+  text-decoration: none;
+  color: var(--ivory);
+}
+.contact-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-1);
+  border-color: var(--gold);
+}
+.contact-card .icon {
+  color: var(--gold-text);
+  margin-bottom: 8px;
+  display: inline-block;
+}
+.contact-card .label { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+.contact-card .value { font-size: 0.85rem; font-weight: 600; color: var(--ivory); word-break: break-word; }
+.contact-card .value a { color: var(--gold-text-bright); text-decoration: none; }
+.contact-card .value a:hover { text-decoration: underline; }
+.contact-emails { display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------------------------------------------------------------- footer */
+.footer { text-align: center; padding: 20px; border-top: 1px solid var(--line); padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.footer p { color: var(--muted); font-size: 0.7rem; margin: 0; }/* ----------------------------------------------------------------- toast */
+.toast {
+  position: fixed;
+  /* round 50: clear the iPhone home-indicator swipe zone */
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--gold);
+  color: var(--on-gold);
+  font-weight: 600;
+  font-size: 0.8rem;
+  padding: 8px 16px;
+  border-radius: 3px;
+  z-index: 3000;
+  max-width: 90%;
+  text-align: center;
+}
+
+/* --------------------------------------------------------------- responsive */
+@media (max-width: 600px) {
+  /* Round-10: header stays ONE row on phones — tabs live in the drawer. */
+  .header { flex-wrap: nowrap; gap: 8px; padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px; }
+  .header-left { justify-content: flex-start; gap: 6px; min-width: 0; }
+  .header-left .wordmark { font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .header-actions { flex-wrap: nowrap; margin-left: auto; gap: 5px; }
+  .video-grid { grid-template-columns: 1fr; }
+  .contact-grid { grid-template-columns: 1fr; }
+  .app-logo { height: clamp(88px, 30vh, 220px); } /* matches the JS sizing, so there is no jump at first paint */
+  .event-row { flex-direction: column; align-items: flex-start; }
+  .event-actions { margin-left: 0; width: 100%; justify-content: flex-end; }
+  .cal-cell { min-height: 48px; padding: 3px 2px 4px; gap: 2px; }
+  .cal-num { width: 18px; height: 18px; font-size: 0.68rem; }
+  .cal-chip { font-size: 0.5rem; padding: 1px 2px; }
+  .cal-month { font-size: 0.88rem; }
+  .cal-weekhead { font-size: 0.55rem; letter-spacing: 0.06em; }
+  .lightbox-nav { position: absolute; bottom: 50px; z-index: 1; }
+  .lightbox-nav.left { left: 12px; }
+  .lightbox-nav.right { right: 12px; }
+  .lightbox-figure { max-height: 70vh; }
+  .lightbox-figure img { max-height: 55vh; }
+}
+
+/* ---------------------------------------------- Seva / Contact form views */
+.view-sub {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: -6px 0 20px;
+  line-height: 1.6;
+}
+
+.form-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 26px 28px;
+  max-width: 720px;
+}
+
+.field { margin-bottom: 18px; }
+.field label {
+  display: block;
+  color: var(--gold-text-bright);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  background: var(--field);
+  border: 1px solid rgba(var(--gold-rgb), 0.35);
+  border-radius: 8px;
+  color: var(--ivory);
+  padding: 12px 14px;
+  font-size: 0.9rem;
+  font-family: var(--font-body);
+  transition: border-color 0.15s;
+}
+.field input::placeholder,
+.field textarea::placeholder { color: #7d6a58; }
+/* round-10: duplicate focus rule removed (superseded by the glow rule below) */
+.field textarea { resize: vertical; min-height: 110px; }
+.field select {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.form-note {
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+
+/* Round 64 (audit A5 + B3): the per-field error line sits under the field
+   it belongs to (wired with aria-describedby), and the honeypot lives
+   off-screen where no human can see, reach or tab to it — while a bot
+   parsing the HTML finds a perfectly ordinary input to fill. */
+.field-err {
+  margin: 6px 0 0;
+  color: var(--err);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.btn-primary {
+  display: block;
+  width: 100%;
+  background: var(--gold);
+  color: var(--on-gold);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.92rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 14px 18px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
+}
+.btn-primary:hover { background: var(--gold-bright); }
+.btn-primary:active { transform: scale(0.99); }
+
+/* Seva opportunity cards */
+.seva-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.seva-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid rgba(var(--gold-rgb), 0.35);
+  border-radius: 10px;
+  padding: 16px 40px 16px 18px;
+  cursor: pointer;
+  color: inherit;
+  font-family: var(--font-body);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.seva-card:hover { transform: translateY(-2px); border-color: var(--gold); }
+.seva-card.selected {
+  border-color: var(--gold-bright);
+  background: linear-gradient(160deg, var(--panel-light), var(--panel));
+  box-shadow: 0 4px 18px rgba(var(--gold-rgb), 0.18);
+}
+.seva-card-title {
+  color: var(--gold-text-bright);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.seva-card-sub { color: var(--muted); font-size: 0.75rem; }
+.seva-radio {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 18px;
+  height: 18px;
+  /* Round 40: the seva cards are a multi-select now, so the mark reads as
+     a checkbox (rounded square) rather than a radio dot. */
+  border-radius: 5px;
+  border: 2px solid var(--ivory);
+  background: transparent;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.seva-card.selected .seva-radio {
+  border-color: var(--gold-bright);
+  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 9px var(--gold-bright);
+}
+
+/* Yearly programs strip (read-only dates above the seva cards) */
+.seva-programs { margin: 0 0 20px; }
+.seva-programs-label {
+  display: block;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.seva-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.seva-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--gold);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 0.72rem;
+  color: var(--ivory);
+}
+.seva-chip b { color: var(--gold-text-bright); font-weight: 700; font-size: 0.68rem; }
+
+/* Fixed "Function: Sri Anjaneya Pooja" row (no dropdown, no date field) */
+.function-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.function-key { font-size: 0.72rem; color: var(--muted); }
+.function-val { font-size: 0.85rem; font-weight: 700; color: var(--gold-text-bright); }
+
+.note-card {
+  margin-top: 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--gold);
+  border-radius: 6px;
+  padding: 16px 20px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+/* ======================================================= premium polish */
+/* Consolidated elevation, motion and micro-interaction layer. Rules here
+   intentionally follow the component blocks above so they win ties. */
+
+/* Brand wordmark — gilded, not flat */
+.wordmark {
+  background: linear-gradient(180deg, var(--display-grad-from) 10%, var(--display-grad-to) 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: var(--gold-text-bright);
+  /* It shrinks and truncates rather than sliding under the icons. */
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 1.05rem;
+  letter-spacing: 0.08em;
+}
+
+/* On phones the wordmark keeps the WHOLE name by wrapping to two lines.
+   Beside the four controls it gets W - 305px (English) or W - 320px (Kannada):
+   85px at 390px wide, while "OMKAR SAMITHI" needs ~129px on one line. An earlier
+   round stepped the name down to its first word there — which read as the owner's
+   name losing half of itself. Two lines cost nothing: the header row is 44px tall
+   for the buttons, and two 0.8rem lines are ~30px, so the header keeps one row and
+   its height. Below 360px even two lines cannot fit ("SAMITHI" alone needs ~55px
+   and only ~15px remain), so there the wordmark yields — the logo's alt text and
+   the menu's label still carry the name. The ellipsis on the base rule stays as
+   the last line of defence for widths where one line is expected to fit. */
+/* Selectors match .header-left .wordmark on purpose: the <=600px rule uses that
+   pair and forces nowrap, and a plainer selector would lose to it. */
+@media (max-width: 27.4375em) { /* 439px */
+  .header-left .wordmark {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-size: 0.8rem;
+    line-height: 1.15;
+    letter-spacing: 0.04em;
+  }
+}
+@media (max-width: 23.375em) { /* 374px */
+  .header-left .wordmark { font-size: 0.72rem; }
+}
+@media (max-width: 22.4375em) { /* 359px */
+  .header-left .wordmark { display: none; }
+}
+
+/* Sub section headings inside Content Hub */
+.section-head--gap { margin-top: 36px; }
+
+/* ---- unified card system ---- */
+.video-card,
+.event-row,
+.gallery-card,
+.contact-card,
+.form-card {
+  transition: transform var(--t-med) var(--ease), box-shadow var(--t-med) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.video-card:hover,
+.contact-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+  border-color: var(--line-strong);
+}
+.event-row:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+}
+.video-card:active { transform: translateY(-1px); }
+
+/* ---- gallery: shimmer while loading, zoom on hover, graceful failure ---- */
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.gallery-card img {
+  transition: transform 0.5s var(--ease);
+}
+.gallery-card img.ph {
+  background-image: linear-gradient(100deg, var(--panel) 30%, #341b26 50%, var(--panel) 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.gallery-card:hover img { transform: scale(1.03); }
+.photo-failed {
+  aspect-ratio: 3 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  background: linear-gradient(135deg, var(--panel-light), var(--bg));
+  text-align: center;
+  padding: 12px;
+}
+.photo-failed svg { color: var(--gold-text); opacity: 0.8; }
+.photo-failed--big { aspect-ratio: auto; min-height: 240px; font-size: 0.85rem; }
+
+/* ---- lightbox entrance ---- */
+@keyframes lbIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lbFig {
+  from { opacity: 0; transform: scale(0.96) translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.lightbox { animation: lbIn 0.22s var(--ease) both; }
+.lightbox-figure { animation: lbFig 0.32s var(--ease) both; }
+
+/* ---- toast: slides in, pill-shaped, glowing ---- */
+@keyframes toastIn {
+  from { opacity: 0; transform: translate(-50%, 18px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.toast {
+  border-radius: var(--r-pill);
+  padding: 10px 20px;
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow-2);
+  animation: toastIn 0.32s var(--ease) both;
+}
+
+/* ---- primary button: one surface, one honest hover ---- */
+.btn-primary {
+  position: relative;
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  box-shadow: 0 4px 14px rgba(var(--gold-rgb), 0.1);
+  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+.btn-primary:hover {
+  background: linear-gradient(180deg, var(--gold-hot), var(--gold-bright));
+  box-shadow: 0 7px 20px rgba(var(--gold-rgb), 0.13);
+  transform: translateY(-1px);
+}
+.btn-primary:active { transform: translateY(0); }
+
+/* ---- form fields: focus glow + honest invalid state ---- */
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 0 3px rgba(var(--gold-rgb), 0.12);
+  outline: none;
+}
+.field input:invalid:not(:placeholder-shown),
+.field textarea:invalid:not(:placeholder-shown) {
+  border-color: rgba(224, 100, 100, 0.65);
+}
+
+/* ---- support CTA ---- */
+.support-cta {
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  box-shadow: 0 4px 14px rgba(var(--gold-rgb), 0.1);
+  padding: 10px 22px;
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.support-cta:hover {
+  background: linear-gradient(180deg, var(--gold-hot), var(--gold-bright));
+  transform: translateY(-2px);
+  box-shadow: 0 7px 20px rgba(var(--gold-rgb), 0.13);
+}
+
+/* ---- festival calendar: cell affordances + today ring ---- */
+.cal-cell { transition: background var(--t-fast) var(--ease); }
+.cal-cell:not(.blank):hover { background: rgba(var(--gold-rgb), 0.06); }
+.cal-cell.today { box-shadow: inset 0 0 0 1px rgba(var(--gold-rgb), 0.45); }
+.cal-num { transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.cal-cell:hover .cal-num {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(var(--gold-rgb), 0.26);
+}
+.cal-chip {
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.cal-chip:hover { transform: translateY(-1px); }
+
+/* ---- event row buttons ---- */
+.bell-btn {
+  border-radius: var(--r-pill);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.bell-btn:hover { transform: scale(1.06); background: rgba(var(--gold-rgb), 0.1); }
+.ics-btn { border-radius: var(--r-pill); }
+.ics-btn:hover { transform: translateY(-1px); }
+
+/* ---- lit diya: warm glow ---- */
+.diya-flicker { filter: drop-shadow(0 0 4px rgba(var(--gold-bright-rgb), 0.32)); }
+.diya-btn { transition: transform var(--t-fast) var(--ease); border-radius: var(--r-sm); }
+
+/* ---- footer: gilded rule, identity line, back-to-top ---- */
+.footer {
+  position: relative;
+  text-align: center;
+  padding: 40px 20px 32px;
+  border-top: none;
+}
+.footer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(620px, 82%);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
+}
+.footer .footer-pranaams {
+  font-family: var(--font-display);
+  color: var(--muted);
+  font-size: 0.88rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.to-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 8px 18px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.to-top:hover {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--on-gold);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(var(--gold-rgb), 0.08);
+}
+
+/* ---- hero cue polish: tagline rule ---- */
+.hero-content::after {
+  content: '';
+  display: block;
+  width: min(160px, 34vw);
+  height: 1px;
+  margin: 12px auto 0;
+  background: linear-gradient(90deg, transparent, rgba(var(--gold-rgb), 0.28), transparent);
+}
+
+/* The hero copy sits a little lower on short or narrow screens, and its own
+   gaps tighten by a few pixels each: every one of those pixels is room for the
+   mark above it. The height threshold covers the common laptop windows (900px
+   and 864px tall as well as 768px), because that is where the mark and the copy
+   most need the space between them. */
+@media (max-height: 940px), (max-width: 700px) {
+  .hero { padding-bottom: clamp(12px, 2.5vh, 32px); }
+  .hero .hero-eyebrow { margin-bottom: 5px; }
+  .hero h1 { margin: 6px 0 2px; }
+  .hero .hero-line { margin-top: 6px; }
+  .hero-ctas { margin-top: 12px; }
+  .diya-row { margin-top: 10px; }
+  .hero-content::after { margin-top: 8px; }
+}
+
+/* ---- responsive tap targets & rhythm ---- */
+@media (max-width: 600px) {
+  .tab-btn {
+    padding: 10px 16px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .lang-btn,
+  .notif-btn { padding: 10px 15px; min-height: 44px; }
+  .section { padding-bottom: 46px; }
+  .footer { padding: 32px 16px 26px; }
+}
+
+/* ------------------------------------------------------- accessibility */
+/* ================================================================
+   Round 10 — motion system: spring curves, cascading grids,
+   expressive focus, GPU shine sweep (audit items 1–4, 9, 12, 14)
+   ================================================================ */
+:root {
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);      /* snappy overshoot */
+  --spring-soft: cubic-bezier(0.25, 1.35, 0.4, 1);   /* gentle settle */
+  --t-hover: 0.22s;
+}
+
+/* ---- theme tokens — dark is default; light overrides below ---------- */
+:root {
+  --on-gold: #170B10;                 /* text/icon on gold fills — BOTH themes */
+  --on-gold-rgb: 23, 11, 16;
+  --bg-rgb: 23, 11, 16;
+  --panel-light-rgb: 44, 22, 32;
+  --ivory-rgb: 243, 233, 214;
+  --gold-rgb: 201, 151, 44;
+  --gold-bright-rgb: 232, 184, 75;
+  --gold-hot: #F2C660;
+  --grid-line: #3A2430;
+  --display-grad-from: #F6DFA8;
+  --display-grad-to: #E8B84B;
+  --cal-blank: rgba(16, 8, 12, 0.6);
+  --diya-base: #2C1620;
+  --diya-base-stroke: #C9972C;
+  --diya-flame: #E8B84B;
+  --diya-flame-stroke: #E8B84B;
+}
+
+/* ---- light theme — Omkar Samithi brand palette (user spec) -----------
+   Warm light cream ground, off-white cards, warm golden borders, deep
+   gold accents. data-theme is set pre-paint by index.html: OS preference
+   on first visit, persisted user choice afterwards. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  /* Round 40: the owner's silk ivory — the light ground warms from paper
+     white to #F6EBDD; panels and fields keep their own creams on top. */
+  --bg: #F6EBDD;
+  --bg-rgb: 246, 235, 221;
+  --panel: #FFFBF0;
+  --panel-light: #FFF9EE;
+  --panel-light-rgb: 255, 249, 238;
+  --field: #FFFFFF;
+  /* Round 64: a deeper terracotta so the error line keeps its contrast on
+     the silk-ivory ground. */
+  --err: #9C3B2E;
+  --ivory: #2E1A10;
+  --ivory-rgb: 46, 26, 16;
+  --muted: #6F5C43;
+  --gold: #D4AF37;
+  --gold-rgb: 212, 175, 55;
+  --gold-bright: #DCB849;
+  --gold-bright-rgb: 220, 184, 73;
+  --gold-deep: #A8842A;
+  /* Text gold — deep enough to read on the cream ground (5.0:1, 6.1:1,
+     6.8:1). The bright gold stays on borders, fills and the lamps. */
+  --gold-text: #8A6416;
+  --gold-text-bright: #7A5713;
+  --gold-text-hot: #6E5210;
+  --gold-text-deep: #A8842A;
+  /* The focus ring on cream: the bright metal measured 1.79:1 here, so the
+     ring uses the deepest text gold instead — 6.83:1 on the ground, 7.30:1 on
+     a white field, and 3.47:1 even on a gold-filled button, so it clears the
+     3:1 SC 1.4.11 bar on every surface it can be drawn against. Buttons, tabs,
+     cards and links all keep the two-pixel ring they had. */
+  --focus-ring: var(--gold-text-hot);
+  --gold-hot: #E9CB6B;
+  --line: rgba(212, 175, 55, 0.28);
+  --line-strong: rgba(212, 175, 55, 0.5);
+  --grid-line: #F0E6D2;
+  --shadow-1: 0 1px 2px rgba(64, 42, 12, 0.06), 0 6px 16px rgba(64, 42, 12, 0.06);
+  --shadow-2: 0 6px 16px rgba(64, 42, 12, 0.08), 0 18px 44px rgba(64, 42, 12, 0.1);
+  --glow-gold: 0 8px 24px rgba(212, 175, 55, 0.12);
+  --display-grad-from: #8A6416;
+  --display-grad-to: #6E5210;
+  --cal-blank: rgba(46, 26, 16, 0.05);
+  --diya-base: #D4AF37;
+  --diya-base-stroke: #A8842A;
+  --diya-flame: #FF9800;
+  --diya-flame-stroke: #E65100;
+}
+
+/* Spring-settling interactive surfaces (overrides every flat list above) */
+.video-card, .event-row, .gallery-card,
+.contact-card, .form-card, .support-card, .ics-btn {
+  transition:
+    transform var(--t-hover) var(--ease),
+    box-shadow var(--t-hover) var(--ease),
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+/* Cards that never lifted before now join the system */
+.form-card:hover, .support-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+  border-color: var(--line-strong);
+}
+
+/* Cascading children inside revealed containers — grids now ripple in
+   (the container itself arrives instantly; its children do the motion) */
+.reveal.in { animation: none; opacity: 1; }
+.reveal.in > * { animation: riseIn 0.55s var(--ease) backwards; }
+.reveal.in > *:nth-child(2) { animation-delay: 0.05s; }
+.reveal.in > *:nth-child(3) { animation-delay: 0.10s; }
+.reveal.in > *:nth-child(4) { animation-delay: 0.15s; }
+.reveal.in > *:nth-child(5) { animation-delay: 0.20s; }
+.reveal.in > *:nth-child(6) { animation-delay: 0.25s; }
+.reveal.in > *:nth-child(7) { animation-delay: 0.30s; }
+.reveal.in > *:nth-child(8) { animation-delay: 0.35s; }
+.reveal.in > *:nth-child(9) { animation-delay: 0.40s; }
+.reveal.in > *:nth-child(10) { animation-delay: 0.45s; }
+.reveal.in > *:nth-child(n + 11) { animation-delay: 0.50s; }
+
+/* Focus: gold halo with a breathing offset — shape-agnostic, unmistakable.
+   The RING is --focus-ring (deepened on cream, see the light block); the halo
+   stays the decorative bright metal, as it always was. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(var(--gold-bright-rgb), 0.16);
+}
+
+/* Programmatic focus targets (the view container) never need a ring */
+[tabindex="-1"]:focus { outline: none; box-shadow: none; }
+
+/* ================================================================
+   Round 10 — premium layer: the scroll-progress hairline
+   (the magnetic CTAs that lived here were removed in the redesign)
+   ================================================================ */
+
+/* Hairline across the sticky header — raw page progress. App's rAF scroll loop
+   writes this element's transform directly (no custom property, so nothing
+   else in the header is invalidated per frame). */
+.scroll-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold), var(--gold));
+  /* Written per frame by App's scroll loop (see the logo effect): a direct
+     transform on this one element instead of an inherited custom property. */
+  transform: scaleX(0);
+  transform-origin: left center;
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------- responsive */
+/* Tablet band (601–1023px): keep the header to a single confident row.
+   The logo in its slot carries the brand; the wordmark yields first, tabs
+   tighten, and the utility buttons get real touch height (audit item 11) */
+@media (min-width: 768px) and (max-width: 1023px) {
+  /* wordmark stays visible at every desktop/tablet width (user report:
+     the brand name must precede the tabs) */
+  .header { padding: 12px 16px; gap: 8px; }
+  .wordmark { font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 42vw; }
+  .tabs { gap: 4px; }
+  .tab-btn { padding: 7px 10px; font-size: 0.74rem; }
+  .lang-btn,
+  .notif-btn { min-height: 36px; padding: 6px 10px; }
+}
+
+/* ---------------------------------------------------------- mobile drawer */
+/* Below 768px the tabs collapse into a focus-trapped slide-down drawer;
+   the header keeps one confident row: slot · lang · bell · menu (audit A1). */
+.menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--ivory);
+  cursor: pointer;
+  flex: none;
+}
+.menu-btn:hover { border-color: var(--line-strong); }
+
+.nav-drawer {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: rgba(var(--bg-rgb), 0.97);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+  padding: 10px 14px 16px;
+  animation: drawerIn 0.28s var(--ease) both;
+}
+@keyframes drawerIn {
+  from { opacity: 0; transform: translateY(-12px); }
+  to { opacity: 1; transform: none; }
+}
+.app-logo { transition: opacity 0.25s var(--ease); }
+/* Round 51: these two rules used to be `.app:has(.nav-drawer)` and
+   `body:has(.nav-drawer)`. Safari's :has() invalidation is document-wide:
+   every per-frame style write the scroll loop makes inside .app or <body>
+   (the logo's transform, the hairline's scaleX) re-ran both selectors
+   against the whole document, mid-gesture — the iPhone-only stutter in
+   the logo flight. One class on <html>, toggled by Header.jsx when the
+   drawer opens or closes, carries the same two meanings without any
+   selector watching the subtree. */
+html.drawer-open .app-logo { opacity: 0; }
+/* An open menu owns the screen: the page behind it must not scroll underneath
+   (very obvious on iOS, where the body rubber-bands behind a fixed panel), and
+   the menu itself scrolls if the viewport is too short for five rows. */
+html.drawer-open body { overflow: hidden; }
+/* Round 82 (S6) found, correctly, that the rule above is not enough on iOS
+   Safari: touch scrolling there is driven by the viewport, so a document made
+   unscrollable by `overflow` still pans under a finger — the page sliding
+   around behind the open menu. Its remedy was `html.drawer-open { touch-action:
+   none }` on the root, and that remedy did work.
+
+   Charter B (B7) takes it back out, because of what it cost. `touch-action:
+   none` removes EVERY touch gesture on the document — pinch-zoom included — so
+   for as long as the menu was open the visitor could not zoom the page at all.
+   That is an accessibility regression on a low-vision visitor's path, paid for
+   a cosmetic gain, and the menu is the element covering the screen anyway.
+
+   The two obvious CSS replacements were both examined and rejected here, so the
+   next reader does not have to redo it:
+
+   `touch-action: pinch-zoom` would allow the zoom and refuse the pan, but
+   Safari's support for that value is unreliable and an engine drops a value it
+   does not understand WHOLE — which would silently remove the lock in the one
+   browser round 82 was written for.
+
+   `body { position: fixed; top: -<offset> }`, the standard iOS body lock, is
+   worse in THIS app specifically. `.header` is `position: sticky`, so fixing
+   the body slides the header out of the viewport along with the page it is
+   offset against. And it forces `window.scrollY` to 0, which resets App.jsx's
+   rAF scroll loop — the logo flight and the scroll-progress bar — on open and
+   again on close. Both are visible defects traded for the one being fixed.
+
+   So the lock moved into Header.jsx: a non-passive `touchmove` listener that
+   prevents the default single-finger pan while the drawer is open and does
+   nothing at all when two fingers are down, because two fingers is a pinch.
+   `overflow: hidden` above stays, and still covers the scrollbar, the wheel and
+   keyboard scrolling it has always covered.
+
+   STATED IN THE FILE THAT SHIPS, because it is easy to lose: no automated test
+   can observe an iOS gesture. That the listener is registered non-passively,
+   that it exempts multi-touch, that it stands down for the bell panel and that
+   it is removed on close are all tested. Whether iOS Safari then holds the page
+   still AND still zooms is a physical-device question, and it is recorded as
+   outstanding verification rather than claimed here. */
+.nav-drawer {
+  max-height: calc(100dvh - var(--header-h, 80px) - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Round 82 (S6) declared the drawer's own gesture so the root `none` could
+     not be read as covering it. Charter B (B7) keeps the declaration and adds
+     `pinch-zoom`: the drawer still pans vertically and never horizontally, and
+     a pinch inside it is now allowed rather than swallowed. An engine that does
+     not understand `pinch-zoom` drops the whole declaration and the drawer
+     falls back to `auto`, which permits both — so the failure mode here is
+     permissive. It can degrade to slightly looser panning; it cannot degrade to
+     a lock. */
+  touch-action: pan-y pinch-zoom;
+}
+.nav-drawer-tabs { display: flex; flex-direction: column; gap: 6px; }
+.nav-drawer .tab-btn {
+  width: 100%;
+  min-height: 44px;
+  font-size: 0.9rem;
+  background: var(--panel-light);
+  border-color: var(--line);
+  color: var(--ivory);
+}
+
+@media (max-width: 767px) {
+  .menu-btn { display: inline-flex; }
+  .tabs--desktop { display: none; }
+  .header { flex-wrap: nowrap; gap: 8px; }
+  .header-actions { flex-wrap: nowrap; margin-left: auto; }
+  .lang-btn,
+  .notif-btn { min-height: 40px; }
+}
+
+/* Lightbox dots: keep the 9px visual, expand the touch target to ~23px */
+.lightbox-dots .dot { position: relative; }
+.lightbox-dots .dot::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
+
+/* Display typography: balanced ragging on EN and Kannada headings */
+h1, .section-title, .pillar-title, .video-title, .blog-title, .fest-title, .cal-month {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .diya-flicker { animation: none; }
+  * { transition: none !important; }
+  .reveal { opacity: 1 !important; animation: none !important; }
+  .reveal.in > * { animation: none !important; }
+  .nav-drawer { animation: none !important; }
+  .view { animation: none !important; }
+  .toast { animation: none !important; transform: translateX(-50%) !important; }
+  .lightbox, .lightbox-figure, .lightbox-figure img { animation: none !important; }
+  .gallery-card img.ph { animation: none !important; }
+  /* Round 82 (S5): three of the four shimmer sites were MISSING from this
+     block — `.stack-skeleton`, `.skeleton-thumb` and `.skeleton-line` kept
+     animating forever for a visitor who had asked the system not to move
+     things. An infinite animation is precisely what this preference exists to
+     stop. They animate on a pseudo-element now, so that is what must be named.
+     `transform: none` parks the layer at the same offset the gallery
+     placeholder already sits at under this preference (background-position's
+     initial 0%), so a loading shelf still reads as loading — it just holds
+     still, and all four sites hold still identically. */
+  .stack-skeleton::after,
+  .skeleton-thumb::after,
+  .skeleton-line::after { animation: none !important; transform: none !important; }
+}
+
+/* ================================================================
+   Admin dashboard (#/admin) — a separate surface from the public site.
+   Built entirely from the existing theme tokens, so it follows the
+   light/dark toggle with no extra work and stays on-brand.
+   ================================================================ */
+.admin {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ivory);
+  font-family: var(--font-body);
+  padding-bottom: 64px;
+}
+
+.admin-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.admin-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.admin-back:hover { color: var(--ivory); border-color: var(--line-strong); }
+.admin-bar-title {
+  font-family: var(--font-display);
+  color: var(--gold-text-bright);
+  letter-spacing: 0.04em;
+  font-size: 0.92rem;
+}
+.admin-who { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+.admin-email { color: var(--muted); font-size: 0.78rem; }
+
+.admin-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 14px 22px 0;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 15px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: var(--font-body);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.admin-tab:hover { color: var(--ivory); background: rgba(var(--gold-rgb), 0.1); border-color: var(--line); }
+.admin-tab.is-active {
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  color: var(--on-gold);
+  border-color: rgba(var(--on-gold-rgb), 0.14);
+}
+
+.admin-main { max-width: 1180px; margin: 0 auto; padding: 20px 22px 0; }
+/* The three fixed program tiles (round 31): the dashboard's whole events
+   section is these three cards — nothing to add, nothing to delete, only the
+   date and the guests to update. Plain panel cards in the admin's own grid. */
+.admin-tile {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 14px 16px 16px;
+  margin: 0 0 14px;
+}
+.admin-tile h3 {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: var(--ivory);
+}
+.admin-tile-kn { color: var(--muted); font-weight: 400; }
+.admin-tile .admin-btn { margin-top: 12px; }
+
+/* The push panel's subscription readout: the one place a long machine string
+   (the endpoint URL plus the two key halves) is shown verbatim, so it wraps
+   anywhere and stays monospace for copying. */
+.admin-push .admin-filters { margin: 10px 0; }
+.admin-sub-wrap { margin-top: 12px; }
+.admin-sub {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- controls ---- */
+.admin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 15px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: var(--font-body);
+  color: var(--ivory);
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.admin-btn:hover:not(:disabled) { border-color: var(--line-strong); transform: translateY(-1px); }
+.admin-btn:disabled { opacity: 0.6; cursor: default; }
+.admin-btn--primary {
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  color: var(--on-gold);
+  border-color: transparent;
+}
+.admin-btn--quiet { padding: 5px 11px; font-size: 0.72rem; color: var(--muted); background: transparent; }
+.admin-btn--quiet:hover:not(:disabled) { color: var(--ivory); }
+.admin-btn--danger { padding: 5px 9px; color: var(--muted); background: transparent; border-color: var(--line); }
+.admin-btn--danger:hover:not(:disabled) { color: #E06A6A; border-color: #E06A6A; }
+/* Round 67: a card's actions (Save + Delete/Discard) sit side by side. */
+.admin-tile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.admin-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: var(--font-body);
+  text-transform: capitalize;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.admin-chip:hover { color: var(--ivory); }
+.admin-chip.is-active { color: var(--on-gold); background: var(--gold-bright); border-color: transparent; }
+.admin-chip-n { opacity: 0.75; font-variant-numeric: tabular-nums; }
+
+/* ---- sign-in / notices ---- */
+.admin-signin { max-width: 460px; margin: 60px auto 0; text-align: center; }
+.admin-signin-title {
+  font-family: var(--font-display);
+  font-size: var(--text-h2);
+  color: var(--gold-text-bright);
+  margin: 0 0 10px;
+}
+.admin-signin .admin-btn { margin-top: 18px; }
+
+.admin-notice {
+  max-width: 560px;
+  margin: 56px auto 0;
+  padding: 20px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.admin-notice--warn { border-color: var(--line-strong); }
+.admin-notice-title {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  color: var(--gold-text-bright);
+  margin: 0 0 10px;
+}
+.admin-notice-body p { margin: 0 0 10px; font-size: 0.86rem; line-height: 1.6; }
+.admin-notice code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  background: var(--panel-light);
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+}
+
+/* ---- text helpers ---- */
+.admin-muted { color: var(--muted); font-size: 0.82rem; }
+.admin-strong { font-weight: 700; }
+.admin-ok { color: var(--gold-text-bright); font-size: 0.8rem; font-weight: 600; }
+.admin-error { color: #E06A6A; font-size: 0.82rem; white-space: pre-line; margin: 12px 0; }
+.admin-empty {
+  color: var(--muted);
+  font-size: 0.86rem;
+  padding: 26px 0;
+  max-width: 60ch;
+  line-height: 1.6;
+}
+.admin-inline-loading { display: inline-flex; align-items: center; gap: 8px; padding: 24px 0; }
+.admin-nowrap { white-space: nowrap; }
+.admin-wrap { max-width: 380px; white-space: pre-line; }
+.admin-link { color: var(--gold-text-bright); text-decoration: none; font-size: 0.82rem; }
+.admin-link:hover { text-decoration: underline; }
+
+/* ---- tables ---- */
+.admin-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+.admin-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.admin-table th {
+  text-align: left;
+  padding: 11px 14px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.admin-table td { padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin-table tr:last-child td { border-bottom: 0; }
+.admin-row-actions { display: flex; gap: 6px; }
+.admin-select {
+  font-family: var(--font-body);
+  font-size: 0.76rem;
+  padding: 5px 9px;
+  color: var(--ivory);
+  background: var(--panel-light);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+/* ---- messages ---- */
+.admin-messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.admin-message {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 14px 16px;
+}
+.admin-message.is-new { border-color: var(--line-strong); }
+.admin-message-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+.admin-message-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+.admin-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold-bright);
+  margin-right: 7px;
+  vertical-align: middle;
+}
+.admin-message-subject { margin: 10px 0 4px; font-size: 0.84rem; color: var(--gold-text-bright); }
+.admin-message-body { margin: 0; font-size: 0.84rem; color: var(--muted); line-height: 1.6; white-space: pre-line; }
+
+/* ---- forms ---- */
+.admin-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 18px 20px;
+  margin-bottom: 18px;
+}
+.admin-card-title {
+  font-family: var(--font-display);
+  color: var(--gold-text-bright);
+  font-size: 0.98rem;
+  margin: 0 0 12px;
+}
+.admin-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 720px) { .admin-grid-2 { grid-template-columns: 1fr; } }
+.admin-field { display: block; margin-bottom: 12px; }
+.admin-field > span { display: block; font-size: 0.74rem; color: var(--muted); margin-bottom: 5px; }
+.admin-input {
+  width: 100%;
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+  color: var(--ivory);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 9px 12px;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.admin-input:focus { outline: none; border-color: var(--line-strong); }
+
+/* A native <select> keeps the operating system's own appearance on Windows,
+   which would drop two white boxes into the middle of the dark form. Resetting
+   it and drawing our own chevron keeps the dropdowns on theme. */
+select.admin-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23C9972C' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5 6 6.5l5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  background-size: 11px;
+}
+select.admin-input::-ms-expand { display: none; }
+/* The open list is drawn by the OS, so give it theme-appropriate colours too. */
+.admin-input option { background: var(--panel-light); color: var(--ivory); }
+
+/* A small note under a field — quieter than a label, never a placeholder that
+   disappears the moment someone types. */
+.admin-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.73rem;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.admin-file { padding: 8px; }
+.admin-check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; margin: 4px 0 14px; cursor: pointer; }
+.admin-check--tight { margin: 0; font-size: 0.74rem; }
+.admin-check input { accent-color: var(--gold); width: 15px; height: 15px; cursor: pointer; }
+.admin-form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ---- photos ---- */
+.admin-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
+}
+.admin-photo {
+  margin: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.admin-photo.is-hidden { opacity: 0.62; }
+.admin-photo img { width: 100%; height: 150px; object-fit: cover; display: block; }
+.admin-photo-ph { height: 150px; background: var(--panel-light); }
+.admin-photo figcaption { padding: 10px 12px; display: grid; gap: 6px; }/* Per-photo captions: the card is small, so these fields are compact and the
+   label sits above the input rather than beside it. */
+.admin-photo-field > span {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.admin-input--tight { padding: 6px 9px; font-size: 0.76rem; }
+.admin-photo-state { font-style: italic; }
+.admin-photo-when { margin: 0; font-size: 0.7rem; }
+.admin-photo-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ================================================================
+   Institutional layer — hierarchy over ornament.
+
+   The page now has levels. Level 1 is who the Samithi is and what is
+   happening next. Level 2 is what it does and the community around it.
+   Level 3 is the About page. Level 4 is the watch shelves and the
+   photographs. Gold marks level 1 and the
+   things a visitor can act on; everything else is ground, type, rule
+   and space. See the tokens at the top for the reduced accent values.
+   ================================================================ */
+
+/* ---- section furniture -------------------------------------------------- */
+/* The rule under a heading marks a section. It does not glow. */
+.section-head::after {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--gold-rgb), 0.5) 0%,
+    rgba(var(--gold-rgb), 0.14) 55%,
+    transparent 100%
+  );
+  box-shadow: none;
+}
+/* Section titles are gold, set solid — a gradient reads as decoration. */
+.section-title {
+  color: var(--gold-text-bright);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+/* A heading is a heading everywhere: the same rule sits under it on the About
+   page as on the homepage. --plain only changes the alignment. */
+.section-head--plain { justify-content: flex-start; }
+.section-lede {
+  max-width: 62ch;
+  margin: -8px 0 22px;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.65;
+}
+
+/* ---- hero: the org, the sentence, two ways in --------------------------- */
+.hero .hero-eyebrow {
+  margin: 0 0 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--gold-text);
+}
+.hero .hero-line {
+  /* Wider than a body measure on purpose: this is ONE lead sentence, and on a
+     wide screen it has to read as one line. The hero's whole vertical budget is
+     the mark plus this stack, and a second line costs the composition 26px for
+     nothing. It wraps normally on a narrow screen, where it must. */
+  max-width: min(920px, 94vw);
+  margin: 8px auto 0;
+  line-height: 1.65;
+}
+.hero-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+/* Short phones (around 745px and below): the CTA row — already one row from
+   700px down — sat 15-40px below the first screen, because the mark's reserved
+   clearance plus the copy is taller than the viewport. The mark's size and
+   centre are untouchable, so the recoverable height is spacing: this tightens
+   only margins and padding, on phones, on short viewports. Nothing changes on
+   a tall phone, a tablet or a desktop. */
+@media (max-width: 700px) and (max-height: 790px) {
+  .hero { padding-bottom: 14px; } /* was clamp(24px, 7vh, 90px): ~38px at 745px tall */
+  .hero h1 { margin: 5px 0 2px; }
+  .hero-ctas { margin-top: 10px; gap: 8px; }
+}
+
+/* Very short phones (iPhone SE class, ~640-700px tall): after round 24's
+   tightening the CTA row still sat 23-29px below the first screen there. The
+   last recoverable line is the eyebrow — and on phones it is now a duplicate:
+   round 25 put the FULL name in the header, so within ~90px the name appeared
+   twice. On short viewports the header's copy wins and the hero's eyebrow steps
+   aside. Nothing else in the composition moves: the mark keeps its size and its
+   centre, the h1, the lead sentence and the lamps all stay exactly as they are.
+   On a tall phone, a tablet or a desktop the eyebrow is untouched. */
+@media (max-width: 700px) and (max-height: 46.5em) { /* 744px: measured hole ran 701-744 */
+  .hero .hero-eyebrow { display: none; }
+  .hero { padding-bottom: 10px; }
+  .hero h1 { margin: 4px 0 2px; }
+  .hero .hero-line { margin-top: 4px; line-height: 1.5; }
+  .hero-ctas { margin-top: 8px; }
+}
+
+/* The empty upcoming list (round 30): one plain line where the rows would be,
+   so a visitor never reads an invented year and never reads nothing at all. */
+.events-empty {
+  display: block;
+  margin: 4px 0 18px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* The reminder line (round 28): one quiet notice under the header, never
+   more than one at a time. It sits in the flow between the sticky header and
+   the view, so nothing jumps when it appears or is dismissed mid-read. The
+   gold dot is the only decoration — the line itself is body-muted text on the
+   panel ground, in both themes, and it animates nothing. */
+.remind-strip {
+  /* Out of flow on purpose: the hero's vertical budget is exactly
+     100svh - header, so a strip in the flow would push the CTA row below the
+     fold by its own height — on the very phones round 27 just rescued. Parked
+     absolutely under the sticky header it overlays the hero's empty sky,
+     costs nothing, and scrolls away like any other line. */
+  position: absolute;
+  top: var(--header-h, 80px);
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.remind-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold-text-bright);
+}
+.remind-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remind-x {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.remind-x:hover { color: var(--gold-text-bright); }
+.remind-x:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* Round 35: a push that arrives while the site is open is never shown as an
+   OS notification (round 33's rule) — the service worker hands it to the open
+   window instead. Until now nothing listened, so the message vanished and an
+   owner staring at his open app saw silence and called it a broken sender.
+   This strip is the listening half: the same quiet line under the header,
+   carrying the push's own title and body, fading by itself. Parked one rank
+   above .remind-strip so it wins the slot while it lives. */
+.push-inline {
+  position: absolute;
+  top: var(--header-h, 80px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ivory);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  animation: viewIn 0.3s var(--ease) backwards;
+}
+.push-inline .remind-text strong {
+  color: var(--gold-text-bright);
+  font-weight: 600;
+}
+/* Round 37: inside the sticky admin bar (a positioned ancestor), the strip
+   hangs off the bar's own bottom edge instead of the public header's. */
+.admin-bar .push-inline {
+  top: 100%;
+}
+
+/* Buttons that sit in a row rather than filling a form */
+.btn-inline { display: inline-flex; width: auto; align-items: center; justify-content: center; gap: 6px; }
+.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 11px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ivory);
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.btn-quiet:hover {
+  border-color: var(--gold);
+  color: var(--gold-text-bright);
+  background: rgba(var(--gold-rgb), 0.06);
+  transform: translateY(-1px);
+}
+.btn-quiet.dimmed { opacity: 0.55; }
+.hero-ctas .btn-primary { min-height: 44px; padding: 11px 22px; border-radius: var(--r-pill); font-size: 0.86rem; }
+
+/* ---- the next program is the star --------------------------------------- */
+.next-program {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 20px 56px;
+}
+.feature-card {
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--r-lg);
+  padding: clamp(22px, 4vw, 34px);
+  box-shadow: var(--shadow-1);
+}
+.feature-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.feature-kicker {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold-text);
+}
+.feature-title {
+  font-size: clamp(1.5rem, 1.15rem + 1.7vw, 2.05rem);
+  line-height: 1.2;
+  letter-spacing: 0.015em;
+  margin: 0 0 8px;
+  color: var(--ivory);
+}
+.feature-guest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.feature-facts {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0 24px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+.feature-fact { margin: 0; }
+.feature-fact dt {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 7px;
+}
+.feature-fact dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ivory);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.feature-date-text { font-weight: 600; }
+.feature-venue { display: inline-flex; align-items: flex-start; gap: 6px; }
+.feature-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* ---- and the ones after it, listed quietly ------------------------------ */
+.also-coming { margin-top: 22px; }
+.also-heading {
+  font-size: 0.74rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+.also-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.also-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 2px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ivory);
+  font-family: var(--font-body);
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), padding-left var(--t-fast) var(--ease);
+}
+.also-row:hover { color: var(--gold-text-bright); padding-left: 6px; }
+.also-row:hover .also-arrow { transform: translateX(3px); }
+.also-date { display: flex; flex-direction: column; align-items: center; min-width: 40px; }
+.also-date b { font-size: 0.98rem; color: var(--gold-text-bright); }
+.also-date span {
+  font-size: 0.58rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.also-title { font-weight: 600; }
+.also-meta { color: var(--muted); font-size: 0.78rem; }
+.also-arrow { color: var(--muted); transition: transform var(--t-fast) var(--ease); }
+
+/* The program a group appears in — proper nouns from the About copy */
+.voices-program {
+  margin: -4px 0 10px;
+  font-size: 0.76rem;
+  letter-spacing: 0.06em;
+  color: var(--gold-text);
+}
+
+/* ---- what we do: three lines, three rules ------------------------------- */
+.pillar-grid {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.pillar { padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.pillar-mark { color: var(--gold-text); }
+.pillar-heading {
+  margin: 10px 0 6px;
+  font-size: 1.02rem;
+  color: var(--ivory);
+  letter-spacing: 0.02em;
+}
+.pillar-line { margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.65; }
+
+/* ---- gallery: a composition, not a grid of equals ----------------------- */
+/* Two section wrappers that only carry spacing — kept as named hooks so the
+   grid and the invite card can be restyled without touching markup. */
+.gallery-strip,
+.seva-invite { padding-bottom: 46px; }
+
+.link-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--gold-text-bright);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  transition: color var(--t-fast) var(--ease), gap var(--t-fast) var(--ease);
+}
+.link-cta:hover { color: var(--gold-text-hot); gap: 10px; }
+.strip-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+.strip-support { display: grid; gap: 12px; }
+.strip-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+.strip-tile {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.strip-tile:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+.strip-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.strip-lead img { aspect-ratio: 16 / 10; }
+.strip-small img { aspect-ratio: 16 / 10; }
+.strip-support .strip-small img { aspect-ratio: 16 / 9; }
+.strip-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 22px 12px 10px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  text-align: left;
+  color: #F3E9D6;
+  background: linear-gradient(180deg, transparent, rgba(10, 4, 7, 0.85));
+}
+
+/* ---- seva: one card, one sentence, one way through ---------------------- */
+.invite-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 22px 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.invite-mark { color: var(--gold-text); flex: none; }
+.invite-text { flex: 1 1 260px; min-width: 0; }
+.invite-title { margin: 0 0 4px; font-size: 1.05rem; color: var(--ivory); }
+.invite-line { margin: 0; color: var(--muted); font-size: 0.9rem; line-height: 1.6; }
+.invite-next { margin: 8px 0 0; color: var(--muted); font-size: 0.78rem; letter-spacing: 0.02em; }
+.invite-next b { color: var(--ivory); font-weight: 600; }
+.seva-what { max-width: 62ch; margin: 6px 0 22px; color: var(--muted); font-size: 0.9rem; line-height: 1.6; }
+
+/* ---- distinguished voices ----------------------------------------------- */
+/* The names are the Samithi's cultural credentials and they read as a set, so
+   the box is centred — labels, programs and the pills alike. */
+.voices-groups {
+  display: grid;
+  gap: 26px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  text-align: center;
+}
+.voices-label {
+  margin: 0 0 10px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold-text);
+}
+/* The names are the Samithi's cultural credentials and they must READ as
+   names. The roll-of-honour treatment that replaced the chips left two problems
+   in the owner's screenshots: the separator dot sat INSIDE each name, so every
+   line of the wrapped flex row ended with a stray "·", and with no container at
+   all the names floated unanchored. Back to a visible tile per name — same
+   markup, same list semantics, centred as before — with the separator carried
+   by the GAP instead of by a character, so wrapping can never leave one behind. */
+.voices-names {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px 10px;
+}
+.voices-name {
+  padding: 8px 17px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--ivory);
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.voices-note { max-width: 62ch; margin: 24px 0 0; color: var(--muted); font-size: 0.86rem; line-height: 1.65; }
+
+/* ---- the About headings lose their gold rules, keep the gold ------------ */
+.about-block h2::before { background: rgba(var(--gold-rgb), 0.45); width: 18px; }
+
+
+/* ---- Kannada: the small, widely-tracked labels were unreadable ------------
+   Kannada has no upper case and sets taller and wider than Latin at the same
+   font size, so the uppercase-style treatment (0.66rem with 0.2em tracking,
+   used for the footer headings, the voices labels and the fact labels) is
+   legible in English and not in Kannada. Only those labels change, and only
+   when the document is Kannada — the owner's report was about the footer's
+   ಅನ್ವೇಷಿಸಿ / ಸಂಪರ್ಕ headings specifically. */
+:root[lang="kn"] .footer-col-title { font-size: 0.86rem; letter-spacing: 0.05em; }
+:root[lang="kn"] .footer-link { font-size: 0.92rem; }
+:root[lang="kn"] .footer-pranaams { font-size: 0.82rem; letter-spacing: 0.08em; }
+:root[lang="kn"] .voices-label { font-size: 0.82rem; letter-spacing: 0.06em; }
+:root[lang="kn"] .also-heading { font-size: 0.86rem; letter-spacing: 0.04em; }
+:root[lang="kn"] .feature-fact dt { font-size: 0.78rem; letter-spacing: 0.06em; }
+
+/* The Om mark beside the Seva function: a real glyph, not an emoji, so it
+   keeps the page's own colour and a transparent background on every device. */
+
+/* ---- the watch shelves are level 4: usefulness, not presence ------------ */
+.section--watch .section-title { font-size: clamp(1.02rem, 0.95rem + 0.45vw, 1.28rem); }
+.section--watch .note { border-color: var(--line); }
+
+/* ---- footer: identity, then two columns of links ------------------------ */
+.footer { padding: 44px 20px 28px; text-align: left; }
+.footer::before { width: min(880px, 92%); background: linear-gradient(90deg, transparent, var(--line-strong), transparent); }
+.footer-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  display: grid;
+  gap: 28px;
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+}
+.footer-brand { min-width: 0; }
+.footer-name { margin: 0 0 6px; font-size: 1.1rem; letter-spacing: 0.08em; color: var(--gold-text-bright); }
+.footer-org { margin: 0; color: var(--muted); font-size: 0.82rem; line-height: 1.6; }
+.footer-pranaams {
+  margin: 12px 0 0;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.footer-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.footer-col-title {
+  margin: 0 0 8px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold-text);
+}
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+  text-align: left;
+  text-decoration: none;
+  transition: color var(--t-fast) var(--ease);
+}
+.footer-link:hover { color: var(--gold-text-bright); }
+.footer-base {
+  max-width: 880px;
+  margin: 26px auto 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.footer-copy { color: var(--muted); font-size: 0.72rem; letter-spacing: 0.04em; }
+.footer .to-top { margin-top: 0; }
+
+/* ---- small screens: the same hierarchy, stacked -------------------------- */
+@media (max-width: 700px) {
+  .next-program { padding: 0 16px 46px; }
+  .feature-actions .btn-primary,
+  .feature-actions .btn-quiet { width: 100%; }
+  .hero-ctas { width: 100%; }
+  .hero-ctas .btn-primary,
+  .hero-ctas .btn-quiet { flex: 1 1 45%; }
+  .section-lede,
+  .seva-what,
+  .voices-note { max-width: none; }
+  .also-row { grid-template-columns: auto 1fr auto; gap: 10px; }
+  .also-meta { display: none; }
+  .strip-grid { grid-template-columns: 1fr; }
+  .strip-support { grid-template-columns: 1fr 1fr; }
+  .strip-row { grid-template-columns: repeat(2, 1fr); }
+  .invite-card { padding: 20px; }
+  .invite-card .link-cta { min-height: 44px; }
+  /* Round 62: the phone footer used to be a whole screen — eleven 44px
+     links stacked under the brand. Same hierarchy, compact flow: the
+     brand centres, Explore wraps as one text line, Connect wraps as
+     hairline chips. The desktop three columns are untouched. */
+  .footer { padding: 30px 16px 22px; text-align: center; }
+  .footer-inner { grid-template-columns: 1fr; gap: 16px; justify-items: center; }
+  .footer-name { font-size: 1rem; }
+  .footer-org { font-size: 0.78rem; max-width: 34ch; }
+  .footer-pranaams { margin-top: 8px; }
+  .footer-col {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0 6px;
+  }
+  .footer-col-title { flex-basis: 100%; margin: 0 0 6px; text-align: center; }
+  .footer-link { min-height: 36px; padding: 7px 11px; }
+  .footer-col--connect { gap: 8px; }
+  .footer-col--connect .footer-link {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 0.8rem;
+  }
+  .footer-base { justify-content: center; margin-top: 18px; padding-top: 12px; }
+}
+
+/* ---- Round 33: the public notifications page ------------------------- */
+.alerts-box {
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
+}
+.alerts-note { margin: 0; color: var(--muted); }
+.alerts-quiet { margin: 14px 0 0; color: var(--muted); font-size: 0.9rem; }
+
+/* Round 33: the custom-notification textareas in the push panel. */
+textarea.admin-input { resize: vertical; min-height: 74px; font: inherit; color: var(--ivory); }
+
+/* ---- Round 34: the bell's panel — one door, no tab ------------------- */
+.notify-scrim {
+  /* Round 35: above the flying logo (z 1200) and the header (z 1100), below
+     the lightbox (z 2000). At z 70 the scrim and the panel painted UNDER the
+     fixed hero mark, so the big centred Omkar seal floated on top of the open
+     panel and made its text unreadable — the panel is a modal door, nothing
+     decorative may outrank it. */
+  position: fixed; inset: 0; z-index: 1300;
+  background: rgba(10, 4, 7, 0.55);
+}
+.notify-panel {
+  /* round 50: hang off the measured header height, not a frozen 76px, so on
+     notched iPhones the panel lands under the (now taller) header instead of
+     under its bottom edge; the max-height leaves room for the home indicator
+     so the Enable button is never in the swipe-up zone. */
+  position: fixed; z-index: 1301; top: calc(var(--header-h, 80px) + 8px); right: 12px;
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100svh - var(--header-h, 80px) - 32px); overflow: auto;
+  background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 14px; padding: 18px 18px 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+.notify-close {
+  position: absolute; top: 10px; right: 10px;
+  width: 32px; height: 32px; display: grid; place-items: center;
+  background: transparent; border: 1px solid var(--line);
+  border-radius: 50%; color: var(--muted); cursor: pointer;
+}
+.notify-close:hover { border-color: var(--line-strong); color: var(--ivory); }
+.notify-panel .section-title { font-size: 1.25rem; margin-bottom: 10px; }
+@media (max-width: 480px) {
+  .notify-panel { top: 64px; right: 8px; }
+}
